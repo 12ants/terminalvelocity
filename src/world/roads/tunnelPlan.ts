@@ -82,6 +82,12 @@ const JOIN_HEIGHT = 0.5;
  * two ramps side by side a metre apart in height keep the wall between them. */
 const LANE_INSET = 1;
 const LANE_JOIN_HEIGHT = 2;
+/** Two dug carriageways that run side by side with no more than this between them, metres, are
+ * one cutting: what is between is dug with them and is their middle strip. Left, it stood as a
+ * wall of ground two metres thick between the halves of a street, railed on both sides. */
+const MEDIAN_MAX = 5;
+/** How alike two ways' directions are for side by side (cosine). */
+const SIDE_BY_SIDE = 0.94;
 /** A cutting whose way ends this far under the ground, with nothing to run on into, is
  * closed by a wall: the ground's edge stood open there to what is under the world. */
 const DEAD_END_DEPTH = 0.5;
@@ -177,6 +183,9 @@ export interface TunnelMedian {
   room: number[];
   /** The height at its far edge: halfway between the two roads, or the other road's. */
   far: number[];
+  /** Between two carriageways that stand apart, wider than their shoulders: paved whatever the
+   * road, since nothing else floors it. */
+  apart?: true;
 }
 
 export interface TunnelCeiling {
@@ -354,6 +363,15 @@ function positionAt(profile: RoadElevationProfile, along: number, out: { x: numb
 
 const behind = { x: 0, z: 0 };
 const ahead = { x: 0, z: 0 };
+
+/** Whether the road at station `b` runs the same way as the one at `a`, or the opposite way,
+ * and further out from it than `offset`, on that side: the way that carries `a`'s own on past a
+ * node is as near its wall as the other half of a divided street. */
+function runsAlongside(a: Station, b: Station, offset: number): boolean {
+  if (Math.abs(a.dirX * b.dirX + a.dirZ * b.dirZ) < SIDE_BY_SIDE) return false;
+  const out = (b.z - a.z) * a.dirX - (b.x - a.x) * a.dirZ;
+  return out * Math.sign(offset) > Math.abs(offset);
+}
 
 function stationAt(profile: RoadElevationProfile, along: number): Station {
   const length = lengthOf(profile);
@@ -654,6 +672,67 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
   const cuttingRings: LocalPoint[][] = [];
   const tubeRings: LocalPoint[][] = [];
   const sunkenRings: LocalPoint[][] = [];
+  /** Where the ground between two carriageways begins, this road's half of it: from the line of
+   * its own wall out to the middle, with the ground on `onward` along the road. */
+  interface MedianEnd {
+    roadId: string; station: Station; floor: number; onward: -1 | 1; side: -1 | 1;
+    from: LocalPoint; middle: LocalPoint; kerb: LocalPoint; median: { room: number; far: number };
+  }
+  const medianEnds: MedianEnd[] = [];
+  function endMedian(
+    roadId: string, { station, floor, median }: { station: Station; floor: number; median: MedianEnd['median'] | null },
+    onward: -1 | 1, side: -1 | 1, halfWidth: number,
+  ): void {
+    if (!median || median.room - TUNNEL_SHOULDER < WALL_GAP_INSET) return;
+    const at = (offset: number): LocalPoint => ({ x: station.x - station.dirZ * offset * side, z: station.z + station.dirX * offset * side });
+    medianEnds.push({
+      roadId, station, floor, onward, side, median, from: at(halfWidth + TUNNEL_SHOULDER), middle: at(halfWidth + median.room), kerb: at(halfWidth),
+    });
+  }
+  /** The walls across those. The two halves are found each from its own road, a little apart
+   * along it: they are one wall, by way of the middle that lies further on, or there was a slot
+   * between them out of the world. The half that stopped short is dug and floored up to it. */
+  function closeMedians(): void {
+    const done = new Set<MedianEnd>();
+    for (const end of medianEnds) {
+      if (done.has(end)) continue;
+      done.add(end);
+      const { station, onward, middle } = end;
+      const beyond = (point: LocalPoint, { x, z }: LocalPoint) => ((x - point.x) * station.dirX + (z - point.z) * station.dirZ) * onward;
+      const other = medianEnds.find((it) => !done.has(it) && it.roadId !== end.roadId
+        && Math.hypot(it.middle.x - middle.x, it.middle.z - middle.z) <= MEDIAN_MAX);
+      if (other) done.add(other);
+      const far = other && beyond(middle, other.middle) > 0 ? other.middle : middle;
+      const halves = other ? [end, other] : [end];
+      for (const half of halves) {
+        const { station: { dirX, dirZ }, from, kerb } = half;
+        const back = ({ x, z }: LocalPoint): LocalPoint => ({ x: x + dirX * half.onward * TUNNEL_WALL_THICKNESS, z: z + dirZ * half.onward * TUNNEL_WALL_THICKNESS });
+        const ring = [back(far), back(from), from, ...(far === half.middle ? [] : [half.middle]), far];
+        // Wound as the footprints are, or the two would cancel where they overlap.
+        cuttingRings.push(half.onward * half.side === 1 ? ring : ring.reverse());
+        const short = ((far.x - half.middle.x) * dirX + (far.z - half.middle.z) * dirZ) * half.onward;
+        if (short < WALL_GAP_INSET) continue;
+        const on = { x: kerb.x + dirX * half.onward * short, z: kerb.z + dirZ * half.onward * short };
+        // Carried on, not a strip of its own: one so short is not laid (cuttingWalks.ts).
+        const last = half.onward === 1 ? -1 : 0;
+        const strip = plan.medians.find(({ roadId, side, points }) => roadId === half.roadId && side === half.side
+          && Math.hypot(points.at(last)!.x - kerb.x, points.at(last)!.z - kerb.z) < MEDIAN_MAX);
+        if (!strip) continue;
+        const add = half.onward === 1 ? 'push' : 'unshift';
+        strip.points[add](on);
+        strip.floor[add](half.floor);
+        strip.room[add](half.median.room);
+        strip.far[add](half.median.far);
+      }
+      const points = [end.from, far, ...(other ? [other.from] : [])];
+      const floor = [end.floor, Math.min(...halves.map((half) => Math.min(half.floor, half.median.far))), ...(other ? [other.floor] : [])];
+      // Walked with the ground behind it on its left, side 1 (TunnelWallLine).
+      if (onward * end.side === 1) { points.reverse(); floor.reverse(); }
+      const top = points.map((point, at) => Math.max(floor[at], context.groundAt(point.x, point.z)));
+      if (Math.max(...top) - Math.min(...floor) < KERB_MIN_DEPTH) continue;
+      plan.walls.push({ roadId: end.roadId, kind: 'cutting', side: 1, across: true, points, floor, top });
+    }
+  }
   /** A wall across the end of a cutting that nothing runs on from, clear of any way beside
    * it, with the ground cut to its back as along the sides. */
   function closeDeadEnd(wayIndex: number, along: number, last: boolean): void {
@@ -732,10 +811,14 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
           const station = stationAt(profile, along);
           const point = { x: station.x - station.dirZ * wallOffset * side, z: station.z + station.dirX * wallOffset * side };
           const floor = sampleRoadElevation(profile, along, side);
-          const other = nearestOther(point.x, point.z, wayIndex, widestStrip);
+          const other = nearestOther(point.x, point.z, wayIndex, run.kind === 'cutting' ? widestStrip + MEDIAN_MAX : widestStrip);
           const atEnd = Math.min(along, lengthOf(profile) - along) < widestStrip;
           const beside = other !== null && other.distance < usable[other.way].width / 2 + TUNNEL_SHOULDER - WALL_GAP_INSET;
-          const over = beside ? sampleRoadElevation(usable[other.way].profile, other.along) - floor : Infinity;
+          const apart = !beside && run.kind === 'cutting' && other !== null
+            && TUNNEL_SHOULDER + other.distance - usable[other.way].width / 2 <= MEDIAN_MAX
+            && openAt(other.way, other.along)
+            && runsAlongside(station, stationAt(usable[other.way].profile, other.along), wallOffset * side);
+          const over = beside || apart ? sampleRoadElevation(usable[other!.way].profile, other!.along) - floor : Infinity;
           const joins = Math.abs(over)
             < (atEnd && beside && other.distance < usable[other.way].width / 2 - LANE_INSET ? LANE_JOIN_HEIGHT : JOIN_HEIGHT);
           // Merging with a road still well over it, a cutting keeps its wall up to that road:
@@ -749,7 +832,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
           const median = between > 0 && run.kind === 'cutting' ? { room: shared ? between / 2 : between, far: floor + (shared ? over / 2 : over) } : null;
           // The shoulder of the upper of the two falls to the lower's kerb, and on under its lanes.
           const fall = opened && over < 0 ? Math.max(over * TUNNEL_SHOULDER / Math.max(between, 0.01), over - UNDER_LANES) : 0;
-          return { along, station, point, floor, opened, cap, median, fall };
+          return { along, station, point, floor, opened, cap, median, fall, apart: apart && opened };
         };
         // Where a wall opens or closes is found by halving, so it runs right up to the wall
         // of the way it opens to: left at the nearer station, the inside of every slight bend
@@ -774,18 +857,36 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
               if (mid.opened) open = mid;
               else closed = mid;
             }
-            if (closed !== before && closed !== place) places.push(closed);
+            // A strip dug with the road ends at a wall across it, so there both sides are kept.
+            const found = open.apart ? (before.opened ? [open, closed] : [closed, open]) : [closed];
+            places.push(...found.filter((at) => at !== before && at !== place));
           }
           places.push(place);
         }
+        // What is between two carriageways that stand apart, dug with them; and where that
+        // begins and ends, a wall across it, this road's half of it.
+        for (let index = 1; index < places.length; index += 1) {
+          const a = places[index - 1];
+          const b = places[index];
+          if (a.apart && b.apart) {
+            const out = ({ station }: typeof a, offset: number): LocalPoint => ({ x: station.x - station.dirZ * offset * side, z: station.z + station.dirX * offset * side });
+            const inner = [out(a, wallOffset - TUNNEL_SHOULDER / 2), out(b, wallOffset - TUNNEL_SHOULDER / 2)];
+            const outer = [out(a, halfWidth + a.median!.room + UNDER_LANES / 2), out(b, halfWidth + b.median!.room + UNDER_LANES / 2)];
+            cuttingRings.push(side === 1 ? [...outer, inner[1], inner[0]] : [...inner, outer[1], outer[0]]);
+          } else if (a.apart !== b.apart && !(a.opened && b.opened)) {
+            const [open, closed] = a.apart ? [a, b] : [b, a];
+            endMedian(way.id, open, closed === b ? 1 : -1, side, halfWidth);
+          }
+        }
         let line: TunnelWallLine | null = null;
         let strip: TunnelMedian | null = null;
-        const layMedian = ({ station, floor }: ReturnType<typeof wallAt>, { room, far }: { room: number; far: number }) => {
+        const layMedian = ({ station, floor, apart }: ReturnType<typeof wallAt>, { room, far }: { room: number; far: number }) => {
           if (!strip) plan.medians.push(strip = { roadId: way.id, side, points: [], floor: [], room: [], far: [] });
           strip.points.push({ x: station.x - station.dirZ * halfWidth * side, z: station.z + station.dirX * halfWidth * side });
           strip.floor.push(floor);
           strip.room.push(room);
           strip.far.push(far);
+          if (apart) strip.apart = true;
         };
         for (const [index, place] of places.entries()) {
           const { along, station, point, floor, opened, cap, median } = place;
@@ -935,6 +1036,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
       }
     }
   }
+  closeMedians();
   yield;
   // The outside of a bend at a node: the wall carried across from one way's to the next's.
   // A tube's to a tube's and a cutting's to a cutting's first; then what is left of the two,

@@ -4,6 +4,7 @@ import {
   carriesOnPastRailing,
   buildLineRailingGeometry,
   lineRailingSectionsJob,
+  withoutKnots,
   railingLookFor,
   roadRailingSections,
   RAILING_HEIGHT,
@@ -390,5 +391,18 @@ describe('railingLookFor', () => {
   it('puts motorways and trunk roads behind a guardrail, a motorway\'s two beams high', () => {
     for (const look of looks('motorway')) expect(look).toMatchObject({ style: 'guardrail', beams: 2 });
     for (const look of looks('trunk')) expect(look).toMatchObject({ style: 'guardrail', beams: 1 });
+  });
+});
+
+describe('withoutKnots', () => {
+  const at = (x: number, z = 0) => ({ x, y: 5, z, lift: 5 });
+
+  it('goes straight past a tooth in a deck\'s edge', () => {
+    const tooth = [at(0), at(10), at(10.1, 0.8), at(10.3, 0.8), at(10.4), at(20)];
+    expect(withoutKnots(tooth)).toEqual([at(0), at(10), at(10.4), at(20)]);
+  });
+
+  it('leaves a corner, a narrow end and a plain line as they are', () => {
+    for (const line of [[at(0), at(10), at(10, 10)], [at(0), at(10), at(10, 3), at(0, 3)], [at(0), at(10), at(20)]]) expect(withoutKnots(line)).toBe(line);
   });
 });

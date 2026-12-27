@@ -309,7 +309,7 @@ function deckBanks({ scene, roads, near }) {
 }
 
 function measure({ world, scene, data, center, radius, modules }) {
-  const { getRoadFamily, findRoadCrossings, sampleRoadElevation, sampleRoadLift, roadElevationAtPoint, CROSSING_VERTICAL_CLEARANCE, elevationSamplerFor, composeGroundHeight, terrainHeightAtXZIndexed, terrain } = modules;
+  const { getRoadFamily, findRoadCrossings, sampleRoadElevation, sampleRoadLift, roadElevationAtPoint, CROSSING_VERTICAL_CLEARANCE, TOWN_CLEARANCE, elevationSamplerFor, composeGroundHeight, terrainHeightAtXZIndexed, terrain } = modules;
   const ground = elevationSamplerFor(data.elevation, 1);
   const groundAt = (point) => (ground ? ground.heightAt(point.x, point.z) : 0);
   const profiles = world.getRoadElevationProfiles();
@@ -658,7 +658,8 @@ function measure({ world, scene, data, center, radius, modules }) {
     const lowerProfile = profiles.get(lower.id);
     const gap = sampleRoadElevation(upperProfile, crossing.distanceAlong)
       - (lowerProfile ? sampleRoadElevation(lowerProfile, crossing.otherDistanceAlong) : groundAt(crossing.point));
-    const shortBy = CROSSING_VERTICAL_CLEARANCE - 0.3 - gap;
+    // A town's street bridge stands lower over its street than one in the open (townBridges.ts).
+    const shortBy = (upperProfile.level ? TOWN_CLEARANCE : CROSSING_VERTICAL_CLEARANCE) - 0.3 - gap;
     if (shortBy > 0) {
       counts.short += 1;
       note('short', shortBy, `short ${shortBy.toFixed(1)}@${at(crossing.point)} ${upper.kind}/${upper.structure ?? 'ground'}>${lower.kind}/${lower.structure ?? 'ground'}`);
@@ -684,12 +685,13 @@ async function main() {
     const { startSnapshotElevation } = await load('/src/world/providers/snapshotGround.ts');
     const { getRoadFamily } = await load('/src/world/roads/roadStyle.ts');
     const { findRoadCrossings, sampleRoadElevation, sampleRoadLift, roadElevationAtPoint, CROSSING_VERTICAL_CLEARANCE } = await load('/src/world/roads/roadElevationProfile.ts');
+    const { TOWN_CLEARANCE } = await load('/src/world/roads/townBridges.ts');
     const { elevationSamplerFor } = await load('/src/world/terrain/elevation.ts');
     const { composeGroundHeight } = await load('/src/world/roads/tunnelGround.ts');
     const { buildGroundIndex, terrainHeightAtXZIndexed } = await load('/src/world/terrain/terrain.ts');
     const { applyWorldGeneration, DEFAULT_WORLD_GENERATION } = await load('/src/world/worldGeneration.ts');
     const THREE = await load('three');
-    const modules = { getRoadFamily, findRoadCrossings, sampleRoadElevation, sampleRoadLift, roadElevationAtPoint, CROSSING_VERTICAL_CLEARANCE, elevationSamplerFor, composeGroundHeight, terrainHeightAtXZIndexed };
+    const modules = { getRoadFamily, findRoadCrossings, sampleRoadElevation, sampleRoadLift, roadElevationAtPoint, CROSSING_VERTICAL_CLEARANCE, TOWN_CLEARANCE, elevationSamplerFor, composeGroundHeight, terrainHeightAtXZIndexed };
     const totals = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0, bumps: 0, warps: 0, banks: 0, ledges: 0, pairs: 0, footways: 0, driven: 0, jolts: 0, leans: 0, leaning: 0, errors: 0, buildMs: 0 };
     const report = [];
     for (const [name, [lng, lat]] of places) {

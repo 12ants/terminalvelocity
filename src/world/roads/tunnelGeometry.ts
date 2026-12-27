@@ -23,6 +23,10 @@ import type { LocalPoint } from '@/world/types';
 
 /** A cutting shallower than this has no parapet: a kerb-high drop is not one to fence. */
 const PARAPET_MIN_DROP = 1;
+/** On asphalt it starts only over a drop of this, metres. Where a cutting comes up in the
+ * middle of a junction its wall runs out under the lanes, and the parapet's first metres
+ * reached over them: at Sergels torg one stuck out past its traffic island into the road. */
+const PARAPET_DROP_ON_ASPHALT = 1.5;
 /** The lower band of a wall is darker, as road dirt leaves it, which is what reads as a
  * wall rather than a lit sheet at the speed a tunnel is driven through. */
 const DIRT_BAND = 1.2;
@@ -446,10 +450,22 @@ function acrossEnds({ points, across }: TunnelCeiling, index: number, length: nu
   return [across?.[index - 1] ?? square, across?.[index] ?? square].map(({ x, z }) => ({ x: x * reach, z: z * reach })) as [LocalPoint, LocalPoint];
 }
 
-/** `onRoad` says where a road runs at a height: no parapet stands on one. */
+/** `line` without the ends of it that lie on `asphalt` over a drop too small to fence there. */
+export function offTheAsphalt(line: readonly RailingLinePoint[], asphalt: (x: number, z: number) => boolean): readonly RailingLinePoint[] {
+  const open = ({ x, z, lift }: RailingLinePoint) => lift < PARAPET_DROP_ON_ASPHALT && asphalt(x, z);
+  let from = 0;
+  let to = line.length;
+  while (from < to && open(line[from])) from += 1;
+  while (to > from && open(line[to - 1])) to -= 1;
+  return from === 0 && to === line.length ? line : line.slice(from, to);
+}
+
+/** `onRoad` says where a road runs at a height: no parapet stands on one. `asphalt` says
+ * where there is carriageway at all, a junction's corners included. */
 export function* buildTunnelGeometryJob(
   plan: TunnelPlan,
   onRoad: (x: number, y: number, z: number) => boolean = () => false,
+  asphalt: (x: number, z: number) => boolean = () => false,
 ): Generator<void, TunnelGeometry, void> {
   const tube = new Builder();
   const cutting = new Builder();
@@ -463,7 +479,7 @@ export function* buildTunnelGeometryJob(
   const cuttingFloors = new Builder();
   const ends = new Builder();
   const portals = new Builder();
-  const parapetLines: RailingLinePoint[][] = [];
+  const parapetLines: Array<readonly RailingLinePoint[]> = [];
 
   for (let index = 0; index < plan.walls.length; index += 1) {
     if (index % WALLS_PER_YIELD === WALLS_PER_YIELD - 1) yield;
@@ -471,7 +487,8 @@ export function* buildTunnelGeometryJob(
     addWall(wall.kind === 'cutting' ? cutting : throatRoads.has(wall.roadId) ? throatWalls : tube, wall);
     if (wall.kind === 'cutting') {
       addCoping(cutting, wall);
-      parapetLines.push(wall.points.map((point, at) => ({ x: point.x, y: wall.top[at], z: point.z, lift: wall.top[at] - wall.floor[at] })));
+      const line = wall.points.map((point, at) => ({ x: point.x, y: wall.top[at], z: point.z, lift: wall.top[at] - wall.floor[at] }));
+      parapetLines.push(offTheAsphalt(line, asphalt));
     }
   }
   yield;

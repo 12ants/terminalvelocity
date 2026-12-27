@@ -30,7 +30,7 @@ import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type Sta
 import { mergedTriangles, surfaceGeometry, tileTrianglesJob, type SurfaceGround, type SurfaceTriangles } from '@/world/roads/roadSurfaceMesh';
 import { widthTapersJob } from '@/world/roads/widthTapers';
 import { gravelEdges } from '@/world/roads/gravelEdges';
-import { GRADE_TOLERANCE, offGradeSpans, passageMouths, surfaceWaysForJob } from '@/world/roads/surfaceWays';
+import { deckSeat, GRADE_TOLERANCE, offGradeSpans, passageMouths, surfaceWaysForJob } from '@/world/roads/surfaceWays';
 import { reliefContoursIn } from '@/world/roads/reliefContours';
 import { deckGuttersJob } from '@/world/roads/deckEdges';
 import { carriagewayReach, nearWays, type EdgePoint } from '@/world/roads/roadEdges';
@@ -521,10 +521,12 @@ function* buildTunnelsInto(
   source: WorldData['source'],
   cuttingLightMaterial: THREE.Material,
   profiles: Map<string, RoadElevationProfile> | null,
+  surface: RoadSurfacePlan | null,
   fogCulled?: FogCullEntry[],
 ): Generator<void, readonly CuttingLight[], void> {
   const built = yield* buildTunnelGeometryJob(plan, (x, y, z) => profiles !== null
-    && roadElevationAtPoint(x, z, profiles, 0, y + PARAPET_ROAD_OVER, y - PARAPET_ROAD_UNDER) !== null);
+    && roadElevationAtPoint(x, z, profiles, 0, y + PARAPET_ROAD_OVER, y - PARAPET_ROAD_UNDER) !== null,
+  (x, z) => surface !== null && onCarriageway(surface, x, z));
   const record: WorldInspectionRecord = {
     id: 'tunnels',
     category: 'road',
@@ -1224,6 +1226,8 @@ const DECK_SIDEWALK_REACH = 0.5;
  * lanes where the street is on every side of the foot this far out: a street that only runs
  * edge to edge with a ramp is what the railing is there to part it from. */
 const RAILING_GROUND_LEVEL = 0.6;
+/** Where a drop beside a level bridge is looked for, metres off its railing's foot. */
+const RAILING_DROP_PROBES = [[1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5], [1, 1], [-1, 1], [1, -1], [-1, -1], [0, 0]] as const;
 const RAILING_GROUND_PROBES = [[0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]] as const;
 /** How far a deck's faces can be from the heights they are fitted to, metres, with some to
  * spare (bridgeDecks.ts's DECK_FIT): paint looks for the face it lies on within this, so
@@ -4180,6 +4184,8 @@ export function createThreeWorld(
         boundaryEdge,
         carriageway: (road) => !railIds.has(road.id),
         track: (road) => railIds.has(road.id),
+        inTown: (road) => !!density && takesDeckSidewalk(road)
+          && road.points.some((point) => densityAt(density, point.x, point.z) >= PAVEMENT_MIN_DENSITY),
       })
       : null;
     /** The ground opened over this build's tunnel cuttings, or null with none. */
@@ -4484,17 +4490,18 @@ export function createThreeWorld(
         if (!decked.has(road)) continue;
         const base = roadSurfaceElevation(road);
         const liftAt = (along: number) => sampleRoadLift(profile, along, base);
+        const seated = profile.level ? deckSeat(profile, base) : null;
         deckWays.push({
           road,
           points: profile.samples.map((sample) => sample.point),
           heightAt: (along, across) => sampleRoadElevation(profile, along, across),
           liftAt,
           thicknessAt: (along) => (road.structure === 'bridge'
-            ? BRIDGE_DECK_THICKNESS
+            ? BRIDGE_DECK_THICKNESS * (seated?.(along) ?? 1)
             : BRIDGE_DECK_THICKNESS * Math.min(1, Math.max(0, liftAt(along) / ROAD_DECK_LIFT))),
           sidewalks: walkedOn.get(road),
           // A tagged bridge is a deck end to end; anything else only where it leaves the ground.
-          spans: road.structure === 'bridge' ? undefined : offGradeSpans(profile, base),
+          spans: road.structure === 'bridge' && !profile.level ? undefined : offGradeSpans(profile, base),
         });
       }
       // A footway mapped on a bridge of its own is the sidewalk of the street beside it.
@@ -4509,15 +4516,16 @@ export function createThreeWorld(
         if (!profile || profile.samples.length < 2) return null;
         const base = roadSurfaceElevation(road);
         const liftAt = (along: number) => sampleRoadLift(profile, along, base);
+        const seated = profile.level ? deckSeat(profile, base) : null;
         return {
           road,
           points: profile.samples.map((sample) => sample.point),
           heightAt: (along, across) => sampleRoadElevation(profile, along, across),
           liftAt,
           thicknessAt: (along) => (road.structure === 'bridge'
-            ? BRIDGE_DECK_THICKNESS
+            ? BRIDGE_DECK_THICKNESS * (seated?.(along) ?? 1)
             : BRIDGE_DECK_THICKNESS * Math.min(1, Math.max(0, liftAt(along) / ROAD_DECK_LIFT))),
-          spans: road.structure === 'bridge' ? undefined : offGradeSpans(profile, base),
+          spans: road.structure === 'bridge' && !profile.level ? undefined : offGradeSpans(profile, base),
           footway: true,
         };
       }));
@@ -4695,7 +4703,7 @@ export function createThreeWorld(
        * the surface it overlaps.
        */
       const ribbonPieces = (road: WorldRoad, profile: RoadElevationProfile | undefined): THREE.BufferGeometry[] => {
-        const whole = !profile || profile.samples.length < 2 || road.structure === 'bridge' || road.structure === 'tunnel'
+        const whole = !profile || profile.samples.length < 2 || (road.structure === 'bridge' && !profile.level) || road.structure === 'tunnel'
           || road.kind === PIER_KIND || (roadSurfaceOverride(road.surface) === 'wood' && getRoadFamily(road.kind) === 'path');
         const last = profile ? profile.samples.length - 1 : 0;
         const spans = whole ? [] : offGradeSpans(profile, roadSurfaceElevation(road));
@@ -4792,6 +4800,12 @@ export function createThreeWorld(
       const meetsGroundRoad = (x: number, y: number, z: number) =>
         y - terrainHeightAtXZIndexed(x, z, terrainIndex()) < RAILING_GROUND_LEVEL && onGroundRoad(x, z)
         && RAILING_GROUND_PROBES.every(([dx, dz]) => onGroundRoad(x + dx, z + dz));
+      /** Whether a level bridge's edge has the ground beside it, and no cutting: a town's
+       * bridge is mapped to a few metres past the wall it stands on, and railed that far its
+       * railings stood out in the pavement. */
+      const standsOnGround = (x: number, y: number, z: number) =>
+        y - terrainHeightAtXZIndexed(x, z, terrainIndex()) < RAILING_GROUND_LEVEL
+        && !RAILING_DROP_PROBES.some(([dx, dz]) => cuts?.contains(x + dx, z + dz) || overWater?.contains(x + dx, z + dz));
       const gutters: EdgePoint[][] = [];
       const bedded = nearbyRails.filter((rail) => hasBallastBed(rail.kind));
       const beddedRails = new Set(bedded.map((rail) => rail.id));
@@ -4809,7 +4823,9 @@ export function createThreeWorld(
         else byBucket.set(key, { styleKey, elevated: true, entries: [{ road, geometry: sheet.geometry }] });
         if (!sheet.ways.some((way) => roadReaches(way.road, buildAnchor, pathReach))) continue;
         const own = `deck-sheet:${index}`;
+        const level = sheet.ways.some((way) => roadElevationProfiles.get(way.road.id)?.level);
         const railing = yield* lineRailingSectionsJob(sheet.railingLines, RAILING_NEED_LIFT, (x, y, z, joint) => meetsGroundRoad(x, y, z)
+          || (level && standsOnGround(x, y, z))
           || carriesOnPastRailing(x, y, z, roadElevationProfiles, own, joint)
           // A railway's deck level with the road's is not more road, but where the road crosses it.
           && (beddedRails.size === 0 || carriesOnPastRailing(x, y, z, roadElevationProfiles, own, joint, beddedRails)
@@ -5119,7 +5135,7 @@ export function createThreeWorld(
       }
     }
     const wallLights = staging.tunnelPlan
-      ? yield* buildTunnelsInto(group('tunnels'), staging.tunnelPlan, staging.bridgeColliders, data.source, cuttingLightMaterial, builtProfiles,
+      ? yield* buildTunnelsInto(group('tunnels'), staging.tunnelPlan, staging.bridgeColliders, data.source, cuttingLightMaterial, builtProfiles, surfacePlan,
         terrainIndex().elevation ? staging.fogCulled : undefined)
       : [];
     /** How the track is laid, kept for the street layer, which draws its rails and sleepers

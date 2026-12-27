@@ -10,6 +10,7 @@ import {
   createTunnelLights,
   createTunnelMaterial,
   cuttingLights,
+  offTheAsphalt,
   createCuttingLightMaterial,
   setCuttingLightNight,
 } from '@/world/roads/tunnelGeometry';
@@ -427,6 +428,22 @@ describe('buildTunnelGeometry', () => {
     // The fitting's long side is its local z: along a road running east, that is world x.
     const long = new THREE.Vector3(0, 0, 1).transformDirection(matrix);
     expect(Math.abs(long.x)).toBeCloseTo(1, 6);
+  });
+});
+
+describe('offTheAsphalt', () => {
+  /** A cutting's wall coming up along x, asphalt past x = 6. */
+  const wall = [3.6, 2.8, 2, 1.2, 0.4].map((lift, at) => ({ x: at * 2, y: 10, z: 0, lift }));
+  const from = (edge: number) => (x: number) => x > edge;
+
+  it('ends a parapet where its wall runs out under a junction', () => {
+    expect(offTheAsphalt(wall, from(5)).map(({ x }) => x)).toEqual([0, 2, 4]);
+    expect(offTheAsphalt([...wall].reverse(), from(5)).map(({ x }) => x)).toEqual([4, 2, 0]);
+  });
+
+  it('keeps it over a drop to fall down, and beside a pavement', () => {
+    expect(offTheAsphalt(wall, from(-1)).map(({ x }) => x)).toEqual([0, 2, 4]);
+    expect(offTheAsphalt(wall, () => false)).toBe(wall);
   });
 });
 
