@@ -465,7 +465,7 @@ describe('clampToBusFloor', () => {
     expect(BUS_AISLE_HALF_WIDTH).toBeLessThan(BUS_INTERIOR_HALF_WIDTH);
   });
 
-  it('clamps z to the low floor: the riser behind the door, and the dashboard', () => {
+  it('clamps z to the floor: the back row, and the dashboard', () => {
     expect(clampToBusFloor(0, 9)).toEqual({ x: 0, z: BUS_FLOOR_FRONT_Z });
     expect(clampToBusFloor(0, -9)).toEqual({ x: 0, z: BUS_FLOOR_BACK_Z });
   });
@@ -491,7 +491,7 @@ describe('resolveAgainstBusInterior', () => {
     expect(result.x < seat.minX || result.x > seat.maxX || result.z < seat.minZ || result.z > seat.maxZ).toBe(true);
   });
 
-  it('boxes in every seat and housing the model has on the low floor', () => {
+  it('boxes in every seat and housing the model has beside the floor', () => {
     // Read off the model, so a new one without new colliders fails here.
     const model = createBusModel();
     try {
@@ -650,7 +650,10 @@ describe('bus driver', () => {
       expect(body.min.y).toBeCloseTo(BUS_FLOOR_Y, 1);
       expect(body.min.z).toBeGreaterThan(3.95);
       expect(body.max.z).toBeLessThan(4.85);
-      expect(driver.children.map((child) => child.name).sort()).toEqual(['bus:driver-body', 'bus:driver-skin']);
+      // A silhouette: one shape, near black, that no light falls on.
+      const material = (driver as THREE.Mesh).material as THREE.MeshBasicMaterial;
+      expect(material).toBeInstanceOf(THREE.MeshBasicMaterial);
+      expect(Math.max(material.color.r, material.color.g, material.color.b)).toBeLessThan(0.01);
     } finally {
       model.dispose();
     }
@@ -677,7 +680,7 @@ describe('the SL bus model file', () => {
   it('is what the whole bus is drawn with: only the signs and the driver are built', () => {
     const bare = createScaledBusModel();
     const built = descendants(bare).filter((object) => object instanceof THREE.Mesh).map((mesh) => mesh.name).sort();
-    expect(built).toEqual(['bus:display', 'bus:driver-body', 'bus:driver-skin', 'bus:interior-sign', 'bus:proximity-sign']);
+    expect(built).toEqual(['bus:display', 'bus:driver', 'bus:interior-sign', 'bus:proximity-sign']);
     bare.dispose();
   });
 
@@ -688,7 +691,12 @@ describe('the SL bus model file', () => {
       expect(body.max.z - body.min.z).toBeCloseTo(BUS_DIMENSIONS.length, 1);
       expect(body.max.y).toBeCloseTo(BUS_DIMENSIONS.height, 2);
       expect(boxOf(model, 'body-paint').max.x).toBeCloseTo(BUS_DIMENSIONS.width / 2, 1);
-      expect(boxOf(model, 'body-floor').min.y).toBeCloseTo(BUS_FLOOR_Y, 2);
+      // One level floor, from the back row to the dashboard.
+      const floor = model.group.getObjectByName('body-floor')!;
+      for (const z of [BUS_FLOOR_BACK_Z, -2.6, 0, 2.9, BUS_FLOOR_FRONT_Z]) {
+        const down = new THREE.Raycaster(new THREE.Vector3(0, 1.5, z), new THREE.Vector3(0, -1, 0));
+        expect(down.intersectObject(floor)[0].point.y).toBeCloseTo(BUS_FLOOR_Y, 2);
+      }
     } finally {
       model.dispose();
     }
@@ -760,7 +768,7 @@ describe('the SL bus model file', () => {
   it('draws few meshes', () => {
     const model = createBusModel();
     try {
-      expect(descendants(model).filter((object) => object instanceof THREE.Mesh).length).toBeLessThanOrEqual(45);
+      expect(descendants(model).filter((object) => object instanceof THREE.Mesh).length).toBeLessThanOrEqual(35);
     } finally {
       model.dispose();
     }

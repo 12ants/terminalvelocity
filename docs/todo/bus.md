@@ -4,13 +4,11 @@ The bus: its saloon, suspension, blinds and touch controls. Part of the
 [backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
-- The raised rear of the saloon cannot be walked to: the model has a 0.6 m step up to it and
-  no stairs, so the rider is held on the low floor (`BUS_FLOOR_BACK_Z`). Steps would go in
-  `scripts/build-sl-bus.mjs`, and a floor height by `z` in the rider's walk.
 - Nothing shades the inside of the bus from the night's ambient light. The lining is left out
   of the night lift to compensate; a per-material ambient scale for interior surfaces would
   do it properly.
-- The signs' text and the driver are still made in code: the model has neither.
+- The signs' text and the driver's silhouette are made in code: the garage's bus is the same
+  file, and the player drives that one.
 - The front blind reads TERMINUS until the destination's name streams in.
 - Since `BUS_SCALE` (2026-11-01) the rider's collider radius in the saloon is the
   character's own in the bus's frame, so 12 % wider in the world than the body; the

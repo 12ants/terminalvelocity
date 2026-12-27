@@ -119,12 +119,13 @@ Part of the [progress folder](README.md).
   drawn, the corner probes and wheel travel, the wheelbase along the route, the door
   button, the physics box) goes through the scale. The rider's aisle pace is divided by it,
   so the walk is the same speed on screen.
-- The bus is one model, `bus_sl_red.glb`, inside and out (2026-12-25): the ride, the garage's
-  SL bus and other players' buses all draw it. Its doors, wheels and steering wheel are parts
-  that `busModel.ts` hangs on pivots; only the signs' text, the driver and the lights are made
-  in code. `scripts/build-sl-bus.mjs` cuts the parts and assigns the materials. The saloon
-  sign reads STOPPING in red once a stop is asked for. See
-  `docs/logs/2026-12-25-one-bus-model.md`.
+- The bus is one model, `bus_sl_red.glb`, inside and out: the ride, the garage's SL bus and
+  other players' buses all draw it. Since 2026-12-27 it is a plain one of flat panels and
+  boxes that `scripts/build-sl-bus.mjs` builds from scratch, after the downloaded model it
+  replaced. The floor is level, so the rider can walk to the back row. The doors, wheels and
+  steering wheel are parts that `busModel.ts` hangs on pivots; only the signs' text, the
+  lights and the driver, a dark silhouette, are made in code. The saloon sign reads STOPPING
+  in red once a stop is asked for. See `docs/logs/2026-12-27-a-simpler-bus.md`.
 - The bus's wheels roll about their own axle proportional to distance travelled
   (`BUS_WHEEL_RADIUS`), front ones included even at full steering lock — the roll axle
   nests inside the steer group, so the two rotations never fight.
