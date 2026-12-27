@@ -409,6 +409,11 @@ describe('visual wheels on the real models', () => {
     const darkGlass = fixTrafficMaterial(new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.77 }));
     expect(darkGlass.transparent).toBe(true);
     expect(darkGlass.opacity).toBeLessThanOrEqual(0.35);
+
+    // The SL bus's is dark on purpose, and says so in its material's extras.
+    const tinted = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.62, depthWrite: false });
+    tinted.userData.tinted = true;
+    expect(fixTrafficMaterial(tinted)).toMatchObject({ transparent: true, opacity: 0.62, depthWrite: false });
     expect(darkGlass.depthWrite).toBe(false);
   });
 

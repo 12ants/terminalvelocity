@@ -4,13 +4,13 @@ import { describe, expect, it } from 'vitest';
 import { VEHICLE_RIG, type BoomCaster } from '@/game/camera/cameraRig';
 import { createCinematicShot } from '@/game/camera/cinematicDirector';
 import {
-  createOpeningFilm, directOpeningFilm, FILM_ORDER, SIGN_FOV, SIGN_LANE_OFFSET, type FilmInput,
+  createOpeningFilm, directOpeningFilm, FILM_ORDER, SIGN_FOV, SIGN_LANE_OFFSET, SIGN_RUN_UP, type FilmInput,
 } from '@/game/camera/openingFilm';
 import { fovForAspect } from '@/game/camera/cameraSettings';
 import { chooseSignPlace } from '@/game/openingSign';
 
 /** Travelling along +z with the kerb on the right, which is -x. */
-const SIGN = { x: -SIGN_LANE_OFFSET, z: 95, heading: 0 };
+const SIGN = { x: -SIGN_LANE_OFFSET, z: 215, heading: 0 };
 const ACCELERATION = 1.15;
 const CRUISE = 12.5;
 const travelled = (seconds: number) => {
@@ -60,18 +60,35 @@ function film(seconds: number, overrides: Partial<FilmInput> = {}, fps = 30) {
 }
 
 describe('the opening film', () => {
-  it('begins on the sign: rises slowly to it, and only then the bus passes', () => {
+  /** Runs the film up to the cut to the sign, and returns it there. */
+  function atSign(overrides: Partial<FilmInput> = {}) {
     const state = createOpeningFilm();
     const shot = createCinematicShot();
-    const plate = new THREE.Vector3(SIGN.x, 2.3, SIGN.z);
-    directOpeningFilm(state, input(0), shot);
-    expect(shot.kind).toBe('sign');
+    for (let seconds = 0; seconds < 30; seconds += 1 / 30) {
+      directOpeningFilm(state, input(seconds, overrides), shot);
+      if (shot.kind === 'sign') return { state, shot, seconds };
+    }
+    throw new Error('the sign never came');
+  }
+
+  it('opens on the bus, and has the sign second', () => {
+    const cuts = film(40);
+    expect(cuts.slice(0, 3).map(({ kind }) => kind)).toEqual(['rise', 'sign', 'wheel']);
+    // The first shot is seen after the fade from black, which takes most of ten seconds.
+    expect(cuts[1].at).toBeGreaterThan(11);
+    expect(cuts[1].at).toBeLessThan(15);
+  });
+
+  it('rises slowly to the sign, and only then the bus passes', () => {
+    const { state, shot, seconds: began } = atSign();
+    const plate = new THREE.Vector3(SIGN.x, 2.2, SIGN.z);
     expect(shot.fov).toBe(SIGN_FOV);
+    expect(travelled(began)).toBeCloseTo(SIGN.z - SIGN_RUN_UP, -1);
     const start = shot.placement.position.clone();
     // The plate is over the top of the frame at first.
     expect(onScreen(shot, 16 / 9, plate).y).toBeGreaterThan(1);
     let previous = start.y;
-    for (let seconds = 0.1; seconds < 12; seconds += 0.1) {
+    for (let seconds = began + 0.1; seconds < began + 8.4; seconds += 0.1) {
       directOpeningFilm(state, input(seconds), shot);
       expect(shot.cut).toBe(false);
       // Slow: under half a metre a second, and only up.
@@ -79,38 +96,50 @@ describe('the opening film', () => {
       expect(shot.placement.position.y - previous).toBeLessThan(0.05);
       previous = shot.placement.position.y;
     }
-    // Up at the plate before the bus has reached the camera.
-    expect(travelled(12)).toBeLessThan(start.z);
+    // Up at the plate before the bus's nose has reached the camera.
+    expect(travelled(began + 8.4) + 6.2).toBeLessThan(start.z);
     expect(previous).toBeGreaterThan(start.y + 1);
-    const seen = onScreen(shot, 16 / 9, plate);
-    expect(Math.abs(seen.y)).toBeLessThan(0.6);
-    // To the kerb side, clear of WAKE UP in the middle.
-    expect(seen.x).toBeGreaterThan(0.25);
+    // All of it, inside the letterbox, to the kerb side and clear of WAKE UP in the middle.
+    for (const [x, y] of [[0, 3.6], [-1.35, 1.25], [1.35, 1.25]]) {
+      const corner = onScreen(shot, 16 / 9, new THREE.Vector3(SIGN.x + x, y, SIGN.z));
+      expect(Math.abs(corner.y)).toBeLessThan(0.74);
+      expect(corner.x).toBeGreaterThan(0.21);
+      expect(corner.x).toBeLessThan(1);
+    }
     // And it holds while the bus goes by, then cuts.
-    const cuts = film(30);
-    const next = cuts[1].at;
+    const next = film(40)[2].at;
     expect(travelled(next)).toBeGreaterThan(SIGN.z + 20);
     expect(travelled(next)).toBeLessThan(SIGN.z + 30);
   });
 
-  it('keeps the whole plate in the frame on an upright phone', () => {
-    const state = createOpeningFilm();
-    const shot = createCinematicShot();
+  it('keeps the whole plate over WAKE UP on an upright phone', () => {
     const aspect = 9 / 20;
-    directOpeningFilm(state, input(0, { aspect }), shot);
-    directOpeningFilm(state, input(11.5, { aspect }), shot);
-    for (const side of [-1.15, 1.15]) {
-      expect(Math.abs(onScreen(shot, aspect, new THREE.Vector3(SIGN.x + side, 2.3, SIGN.z)).x)).toBeLessThan(1);
+    const { state, shot, seconds } = atSign({ aspect });
+    directOpeningFilm(state, input(seconds + 8.4, { aspect }), shot);
+    for (const [x, y] of [[0, 3.6], [-1.35, 1.25], [1.35, 1.25]]) {
+      const corner = onScreen(shot, aspect, new THREE.Vector3(SIGN.x + x, y, SIGN.z));
+      expect(Math.abs(corner.x)).toBeLessThan(1);
+      expect(corner.y).toBeGreaterThan(0.05);
+      expect(corner.y).toBeLessThan(0.74);
     }
   });
 
   it('goes through every shot in order, and shows the sign once', () => {
-    const cuts = film(150);
-    expect(cuts.slice(0, FILM_ORDER.length).map(({ kind }) => kind)).toEqual(FILM_ORDER);
-    expect(cuts.slice(FILM_ORDER.length).map(({ kind }) => kind)).not.toContain('sign');
-    for (let index = 2; index < cuts.length; index += 1) {
-      expect(cuts[index].at - cuts[index - 1].at).toBeGreaterThan(4);
-      expect(cuts[index].at - cuts[index - 1].at).toBeLessThan(12);
+    const cuts = film(150).map(({ kind }) => kind);
+    expect(cuts.filter((kind) => kind === 'sign')).toHaveLength(1);
+    const rest = cuts.filter((kind) => kind !== 'sign');
+    expect(rest).toEqual(rest.map((_, index) => FILM_ORDER[index % FILM_ORDER.length]));
+    expect(rest.length).toBeGreaterThan(FILM_ORDER.length);
+  });
+
+  it('never flashes a shot by, wherever the sign stands', () => {
+    for (let z = 205; z <= 320; z += 5) {
+      const cuts = film(60, { sign: { ...SIGN, z } });
+      for (let index = 1; index < cuts.length; index += 1) {
+        const length = cuts[index].at - cuts[index - 1].at;
+        expect(length).toBeGreaterThan(5);
+        expect(length).toBeLessThan(19.1);
+      }
     }
   });
 
@@ -133,8 +162,8 @@ describe('the opening film', () => {
     }
   });
 
-  it('begins without the sign where none could stand', () => {
-    expect(film(1, { sign: null })[0].kind).toBe('wheel');
+  it('goes on without the sign where none could stand', () => {
+    expect(film(150, { sign: null }).map(({ kind }) => kind)).not.toContain('sign');
   });
 
   it('passes over a shot that is blocked, and cuts one that is hidden for more than a moment', () => {
@@ -157,17 +186,17 @@ describe('chooseSignPlace', () => {
   const straight = (metres: number) => ({ point: { x: 0, z: metres }, heading: 0 });
 
   it('takes the first clear place at the kerb, on either side of the road', () => {
-    const right = chooseSignPlace(straight, -1, ({ z }) => z > 100)!;
+    const right = chooseSignPlace(straight, -1, ({ z }) => z > 220)!;
     expect(right.x).toBeCloseTo(-SIGN_LANE_OFFSET);
-    expect(right.z).toBeGreaterThan(100);
-    expect(right.z).toBeLessThan(104);
+    expect(right.z).toBeGreaterThan(220);
+    expect(right.z).toBeLessThan(224);
     expect(chooseSignPlace(straight, 1, () => true)!.x).toBeCloseTo(SIGN_LANE_OFFSET);
   });
 
   it('keeps out of bends, and gives up rather than stand somewhere blocked', () => {
-    const bend = (metres: number) => ({ point: { x: 0, z: metres }, heading: metres < 110 ? 0 : 0.6 });
-    expect(chooseSignPlace(bend, -1, () => true)!.z).toBeLessThan(92.1);
-    expect(chooseSignPlace(bend, -1, ({ z }) => z > 95)!.z).toBeGreaterThan(127);
+    const bend = (metres: number) => ({ point: { x: 0, z: metres }, heading: metres < 230 ? 0 : 0.6 });
+    expect(chooseSignPlace(bend, -1, () => true)!.z).toBeLessThan(212.1);
+    expect(chooseSignPlace(bend, -1, ({ z }) => z > 213)!.z).toBeGreaterThan(247);
     expect(chooseSignPlace(straight, -1, () => false)).toBeNull();
   });
 });

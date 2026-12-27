@@ -302,8 +302,8 @@ export function fixTrafficMaterial(
     result.transparent = false;
     result.alphaTest = Math.max(result.alphaTest, 0.5);
     result.depthWrite = true;
-  } else if (result.transparent && result.opacity > 0.35) {
-    // Dark-tinted GLB glass (such as the SL bus's 0.77-alpha glazing) hides the seated driver
+  } else if (result.transparent && result.opacity > 0.35 && !result.userData.tinted) {
+    // Dark-tinted GLB glass that is not meant to be (`tinted` in the material's extras) hides the seated driver
     // from outside and dims the cab view; keep it at saloon-window clarity.
     result.opacity = 0.35;
     result.depthWrite = false;
