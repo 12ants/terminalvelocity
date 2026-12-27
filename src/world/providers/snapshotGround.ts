@@ -9,6 +9,8 @@
  * main thread to come back from drawing a frame, and the player stood on the old ground for
  * those seconds after the map data was in. In the worker it waits on nothing drawn.
  */
+import { landmarkRectsIn } from '@/world/landmarks/landmarkGround';
+import type { LandmarkRect } from '@/world/landmarks/landmarkPlaces';
 import { elevationLattice, type LocalBounds, type WorldElevation } from '@/world/terrain/elevation';
 import { taggedElevationJob, withTaggedTops } from '@/world/terrain/taggedHeights';
 import { gradeElevationUnderStreetsJob } from '@/world/terrain/roadGrading';
@@ -85,9 +87,9 @@ export function startSnapshotElevation(
   client: GroundWorkerClient = groundWorkerClient,
 ): Attach {
   const { bounds, options } = snapshotElevationArea(origin, center, radius, corridor, cellOrOptions);
-  if (options.tagged) return attachTaggedGround(bounds, options.outerCellSize, signal);
+  if (options.tagged) return attachTaggedGround(origin, bounds, options.outerCellSize, signal);
   const offloaded = signal.aborted ? null : client.load(origin, bounds, options);
-  if (!offloaded) return attachOnMainThread(loadOnMainThread(origin, bounds, options, signal), signal);
+  if (!offloaded) return attachOnMainThread(loadOnMainThread(origin, bounds, options, signal), landmarkRectsIn(origin, bounds), signal);
   const cancel = () => offloaded.cancel();
   signal.addEventListener('abort', cancel, { once: true });
 
@@ -101,7 +103,7 @@ export function startSnapshotElevation(
     } catch {
       if (signal.aborted) throw signal.reason;
       // The worker could not do it: this snapshot's ground is the main thread's after all.
-      return attachOnMainThread(loadOnMainThread(origin, bounds, options, signal), signal)(data);
+      return attachOnMainThread(loadOnMainThread(origin, bounds, options, signal), landmarkRectsIn(origin, bounds), signal)(data);
     } finally {
       signal.removeEventListener('abort', cancel);
     }
@@ -118,7 +120,7 @@ function loadOnMainThread(
   return loadWorldElevation(origin, bounds, signal, options).catch(() => undefined);
 }
 
-function attachOnMainThread(loading: Promise<WorldElevation | undefined>, signal: AbortSignal): Attach {
+function attachOnMainThread(loading: Promise<WorldElevation | undefined>, landmarks: readonly LandmarkRect[], signal: AbortSignal): Attach {
   return async (data) => {
     const elevation = await loading;
     if (signal.aborted) throw signal.reason;
@@ -126,9 +128,7 @@ function attachOnMainThread(loading: Promise<WorldElevation | undefined>, signal
     // Graded here, where the roads and the ground first meet: every reader of the snapshot's
     // ground, the renderer and the physics alike, then stands on the one surface.
     const streets = data.roads?.length ? gradingStreets(data.roads) : [];
-    const graded = streets.length
-      ? await runOnMainThread(gradeElevationUnderStreetsJob(elevation, streets), signal)
-      : elevation;
+    const graded = await runOnMainThread(gradeElevationUnderStreetsJob(elevation, streets, landmarks), signal);
     return { ...data, elevation: graded };
   };
 }
@@ -136,14 +136,14 @@ function attachOnMainThread(loading: Promise<WorldElevation | undefined>, signal
 /** The ground the map data itself says (terrain/taggedHeights.ts): nothing to load beside
  * it, so all of it waits for the data. Here rather than in the worker, which would need the
  * water sent to it as well as the streets. A place with no height tag stays flat. */
-function attachTaggedGround(bounds: LocalBounds, cellSize: number, signal: AbortSignal): Attach {
+function attachTaggedGround(origin: LngLat, bounds: LocalBounds, cellSize: number, signal: AbortSignal): Attach {
   return async (data) => {
     if (signal.aborted) throw signal.reason;
     const lattice = data.heights?.length ? elevationLattice(bounds, cellSize) : null;
     if (!lattice || !data.heights) return data;
     const raised = await runOnMainThread(taggedElevationJob(lattice, data.heights, data.water ?? []), signal);
     if (!raised) return data;
-    const grounded = await attachOnMainThread(Promise.resolve(raised.elevation), signal)(data);
+    const grounded = await attachOnMainThread(Promise.resolve(raised.elevation), landmarkRectsIn(origin, bounds), signal)(data);
     return grounded.elevation ? { ...grounded, elevation: withTaggedTops(grounded.elevation, raised.tops) } : grounded;
   };
 }

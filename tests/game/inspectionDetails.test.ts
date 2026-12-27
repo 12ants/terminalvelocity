@@ -49,6 +49,16 @@ describe('describeInspection', () => {
     expect(describeInspection(record({}), wall, world(shops)).title).toBe('Building on Götgatan');
   });
 
+  it('tells what a landmark is, and names one it has no note of by the place inside', () => {
+    const landmark = (properties: WorldInspectionRecord['properties']) => record({ category: 'landmark', properties, rings: building.rings });
+    expect(describeInspection(landmark({ name: 'Katarina kyrka', kind: 'Church', height: 65, built: '1695' }), wall, world([]))).toEqual({
+      title: 'Katarina kyrka', subtitle: 'Church by Götgatan',
+      facts: [{ label: 'Built', value: '1695' }, { label: 'Height', value: '65 m' }],
+    });
+    expect(describeInspection(landmark({ height: 40 }), wall, world([label('Rådhuset', 'townhall', 25, 10)])).title).toBe('Rådhuset');
+    expect(describeInspection(landmark({ height: 40 }), wall, null).title).toBe('Landmark');
+  });
+
   it('gives a street its name, and a footpath only the street it runs by', () => {
     const named = describeInspection(record({ id: 'r1', category: 'road', properties: { kind: 'tertiary' } }), { x: 0, z: 0 }, world([]));
     expect(named).toEqual({

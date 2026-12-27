@@ -82,12 +82,13 @@ async function loadProductionModules(offline) {
     const precomputedGround = await server.ssrLoadModule('/src/world/providers/precomputedGround.ts');
     const gradedStreets = await server.ssrLoadModule('/src/world/terrain/gradedStreets.ts');
     const renderOptions = await server.ssrLoadModule('/src/world/render/renderOptions.ts');
+    const landmarkGround = await server.ssrLoadModule('/src/world/landmarks/landmarkGround.ts');
     const areaPacking = await server.ssrLoadModule('/src/world/providers/areaPacking.ts');
     const buildMeta = await server.ssrLoadModule('/build-meta.ts');
     return {
       config, geo, elevation, provider, runtime, buildMeta, areaPacking,
       load: (module) => server.ssrLoadModule(module),
-      ground: { elevationSource, precomputedGround, gradedStreets, renderOptions },
+      ground: { elevationSource, precomputedGround, gradedStreets, renderOptions, landmarkGround },
       async close() {
         globalThis.fetch = originalFetch;
         await server.close();
@@ -321,7 +322,7 @@ const GROUND_FILE = /\.ground-[a-z]+\.[0-9a-f]+\.bin$/;
  * the browser may be able to fetch what this offline build could not.
  */
 async function bakeGrounds({ slug, center, origin, radius, roads, outputDir, ground }) {
-  const { elevationSource, precomputedGround, gradedStreets, renderOptions } = ground;
+  const { elevationSource, precomputedGround, gradedStreets, renderOptions, landmarkGround } = ground;
   const streets = gradedStreets.gradingStreets(roads);
   const entries = [];
   for (const groundDetail of BAKED_GROUND_DETAILS) {
@@ -334,7 +335,7 @@ async function bakeGrounds({ slug, center, origin, radius, roads, outputDir, gro
       console.warn(`No precomputed ${groundDetail} ground for '${slug}': its elevation tiles are not all committed.`);
       continue;
     }
-    const bytes = precomputedGround.encodeGround(gradedStreets.gradeElevationUnderRoads(loaded, roads));
+    const bytes = precomputedGround.encodeGround(gradedStreets.gradeElevationUnderRoads(loaded, roads, landmarkGround.landmarkRectsIn(origin, bounds)));
     const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
     const file = `${slug}.ground-${groundDetail}.${hash}.bin`;
     await mkdir(resolve(outputDir, 'areas'), { recursive: true });

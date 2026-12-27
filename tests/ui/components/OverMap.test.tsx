@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OverMap } from '@/ui/components/OverMap';
+import { LANDMARK_PLACES } from '@/world/landmarks/landmarkPlaces';
 import { START_LOCATION_NAME } from '@/game/config';
 
 const { handlers } = vi.hoisted(() => ({
@@ -55,6 +56,16 @@ describe('OverMap', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Close map' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes to the street beside a landmark found by name, not inside its walls', () => {
+    const onSelect = vi.fn();
+    render(<OverMap initialLng={18.1} initialLat={59.3} onSelect={onSelect} onClose={() => {}} />);
+    const field = screen.getByRole('searchbox', { name: 'Search landmarks' });
+    fireEvent.change(field, { target: { value: 'vasamus' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    const { stand } = LANDMARK_PLACES.find(({ name }) => name === 'Vasamuseet')!;
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(...stand);
   });
 
   it('calls onSelect with coordinates when a preset is clicked', () => {

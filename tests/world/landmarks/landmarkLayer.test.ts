@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createLandmarkLayer, landmarkTilesWithin } from '@/world/landmarks/landmarkLayer';
+import { INSPECTION_USER_DATA_KEY } from '@/world/inspection';
+import { createLandmarkLayer, landmarkInspection, landmarkTilesWithin } from '@/world/landmarks/landmarkLayer';
+import { buildTerrainIndex, type TerrainIndex } from '@/world/terrain/terrain';
+import { buildWaterIndex, waterHeightAtXZ } from '@/world/terrain/waterIndex';
+import type { WorldArea } from '@/world/types';
 import { resetLandmarkSource } from '@/world/landmarks/landmarkSource';
 
 const ORIGIN = { lng: 18.0686, lat: 59.3293 };
@@ -124,5 +128,34 @@ describe('world/landmarks/landmarkLayer', () => {
     expect(tiles.length).toBeGreaterThan(4);
     expect(tiles.length).toBeLessThan(13);
     expect(landmarkTilesWithin(ORIGIN, 1).length).toBeLessThanOrEqual(2);
+  });
+
+  it('gives each model a record the inspector can read, listed or not', async () => {
+    const layer = createLandmarkLayer(new THREE.Scene(), { fetchImpl: vi.fn<typeof fetch>().mockImplementation(async () => tileAnswer()) });
+    layer.setArea(ORIGIN, 10, ORIGIN);
+    await vi.waitFor(() => expect(layer.activeLandmarks()).not.toHaveLength(0));
+    const [landmark] = layer.activeLandmarks();
+    expect(landmark.group.userData[INSPECTION_USER_DATA_KEY]).toMatchObject({ category: 'landmark', title: 'Landmark', rings: landmark.footprints });
+    layer.dispose();
+
+    const hall = [{ x: -20, z: -20 }, { x: 20, z: -20 }, { x: 20, z: 20 }, { x: -20, z: 20 }];
+    expect(landmarkInspection({ id: 'a', footprints: [hall], maxY: 99.8 }, { lng: 18.0549, lat: 59.3275 })).toMatchObject({
+      title: 'Stockholms stadshus', properties: { kind: 'City hall', built: '1923', architect: 'Ragnar Östberg', height: 100 },
+    });
+  });
+
+  it('floats a landmark that lies in the water', async () => {
+    const layer = createLandmarkLayer(new THREE.Scene(), { fetchImpl: vi.fn<typeof fetch>().mockImplementation(async () => tileAnswer()) });
+    const ground = { ...buildTerrainIndex([]), elevation: { heightAt: () => 6 } } as unknown as TerrainIndex;
+    const around = (reach: number) => [{ x: -reach, z: -reach }, { x: reach, z: -reach }, { x: reach, z: reach }, { x: -reach, z: reach }];
+    const sea = buildWaterIndex([{ id: 'sea', kind: 'ocean', rings: [around(5_000)], properties: {} } as WorldArea], buildTerrainIndex([]));
+    layer.setTerrain(ground, sea);
+    layer.setArea(ORIGIN, 10, ORIGIN);
+    await vi.waitFor(() => expect(layer.activeLandmarks()).not.toHaveLength(0));
+    const [ship] = layer.activeLandmarks();
+    expect(ship.group.position.y).toBeCloseTo(waterHeightAtXZ(ship.anchor.x, ship.anchor.z, sea)!, 5);
+    layer.setTerrain(ground);
+    expect(ship.group.position.y).toBe(6);
+    layer.dispose();
   });
 });

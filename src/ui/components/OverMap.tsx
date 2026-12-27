@@ -11,6 +11,7 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 import { TELEPORT_LOCATIONS } from '@/game/config';
+import { LandmarkSearch } from '@/ui/components/LandmarkSearch';
 import { useDialogFocus } from '@/ui/hooks/useDialogFocus';
 import { peerColor } from '@/game/multiplayer/remoteAvatars';
 
@@ -99,6 +100,12 @@ export function OverMap({
         <button onClick={onClose} className="btn-close" aria-label="Close map">✕</button>
       </div>
 
+      <div className="teleport-search">
+        <LandmarkSearch
+          getHere={() => ({ lng: initialLng, lat: initialLat })}
+          onPick={({ place }) => onSelect(...place.stand)}
+        />
+      </div>
       <div ref={mapContainerRef} className="teleport-map-container" />
       {choice ? (
         <div
