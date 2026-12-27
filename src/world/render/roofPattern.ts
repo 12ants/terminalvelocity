@@ -15,6 +15,7 @@
 import * as THREE from 'three';
 
 import { NOISE_LATTICE_GLSL, noiseLatticeUniform } from './noiseLattice';
+import { HAZE_GLSL, SKY_COLOR_UNIFORMS } from './skyColor';
 
 export type RoofCovering = 'tile' | 'sheet' | 'flat';
 const COVERING_CODE: Readonly<Record<RoofCovering, number>> = { tile: 0, sheet: 1, flat: 2 };
@@ -35,7 +36,7 @@ varying vec3 vRoofWorld;
 varying vec3 vRoofUp;
 uniform float uRoofCovering;
 const vec3 ROOF_MOSS = vec3(0.078, 0.088, 0.045);
-${NOISE_LATTICE_GLSL}`;
+${NOISE_LATTICE_GLSL}${HAZE_GLSL}`;
 
 const ROOF_FRAGMENT = `
 {
@@ -84,6 +85,11 @@ const ROOF_FRAGMENT = `
 }
 `;
 
+/** Three's fog, ending on the sky where the sky is behind, as the wall under the roof does. */
+const ROOF_FOG = THREE.ShaderChunk.fog_fragment.replace(
+  /\bfogColor\b/, 'hazeBehind(fogColor, fogFactor, vRoofWorld - cameraPosition)',
+);
+
 /** Covers a roof's material, after whatever it already does before compiling. Every covering
  * is the one program: which it is is a uniform. */
 export function withRoofPattern(material: THREE.MeshStandardMaterial, covering: RoofCovering): THREE.MeshStandardMaterial {
@@ -94,12 +100,14 @@ export function withRoofPattern(material: THREE.MeshStandardMaterial, covering: 
     before(shader, renderer);
     shader.uniforms.uRoofCovering = code;
     shader.uniforms.uNoiseLattice = noiseLatticeUniform();
+    Object.assign(shader.uniforms, SKY_COLOR_UNIFORMS);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vRoofWorld;\nvarying vec3 vRoofUp;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${ROOF_VERTEX}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${ROOF_PARS}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>\n${ROOF_FRAGMENT}`);
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${ROOF_FRAGMENT}`)
+      .replace('#include <fog_fragment>', ROOF_FOG);
   };
   material.customProgramCacheKey = () => `${key()}|roof`;
   return material;

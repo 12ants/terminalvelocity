@@ -31,11 +31,11 @@ describe('sky dome', () => {
     const state = domeState(18.2);
     dome.update(state);
     const uniforms = materialOf(dome).uniforms;
-    expect((uniforms.uSunDirection.value as THREE.Vector3).toArray()).toEqual(state.sunDirection.toArray());
-    expect((uniforms.uSunColor.value as THREE.Color).getHex()).toBe(state.sunColor.getHex());
+    expect((uniforms.uSkySunDirection.value as THREE.Vector3).toArray()).toEqual(state.sunDirection.toArray());
+    expect((uniforms.uSkySunColor.value as THREE.Color).getHex()).toBe(state.sunColor.getHex());
     expect(uniforms.uSunGlow.value).toBe(state.sunGlow);
     // Copied, not aliased: the next skyState() call must not be able to reach into it.
-    expect(uniforms.uSunDirection.value).not.toBe(state.sunDirection);
+    expect(uniforms.uSkySunDirection.value).not.toBe(state.sunDirection);
     dome.dispose();
   });
 
