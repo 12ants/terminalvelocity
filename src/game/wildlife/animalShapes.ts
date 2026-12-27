@@ -31,11 +31,11 @@ export interface AnimalShape {
 
 type Vec3 = readonly [number, number, number];
 /** A ring of a loft: its middle, its half width and half height, and its colours. */
-interface Ring { at: Vec3; w: number; h: number; top: number; under?: number }
+export interface Ring { at: Vec3; w: number; h: number; top: number; under?: number }
 
 const _color = new THREE.Color();
 
-function createBuilder() {
+export function createBuilder() {
   const parts: AnimalPart[] = [];
   const positions: number[] = [];
   const colors: number[] = [];
@@ -110,12 +110,12 @@ function createBuilder() {
   };
 }
 
-type Builder = ReturnType<typeof createBuilder>;
+export type Builder = ReturnType<typeof createBuilder>;
 
-interface LegPlan { name: string; x: number; z: number; top: number; knee: number; thick: number; back: number; upper: number; lower: number; foot: number }
+export interface LegPlan { name: string; x: number; z: number; top: number; knee: number; thick: number; back: number; upper: number; lower: number; foot: number }
 
 /** Two bones to the ground; `back` is how far the joint sits behind the line of the leg. */
-function leg(b: Builder, { name, x, z, top, knee, thick, back, upper, lower, foot }: LegPlan): void {
+export function leg(b: Builder, { name, x, z, top, knee, thick, back, upper, lower, foot }: LegPlan): void {
   b.part(name, null, [x, top, z], () => b.loft([
     { at: [x, top + thick, z], w: thick * 1.1, h: thick * 2.3, top: upper },
     { at: [x, (top + knee) / 2, z - back * 0.3], w: thick * 0.85, h: thick * 1.35, top: upper },

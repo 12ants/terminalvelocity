@@ -16,6 +16,8 @@ import { setInstanceCount } from '@/world/render/instanceCount';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { gltfLoader } from '@/game/gltfLoaders';
 import { ENEMY, ENEMY_SPECS, type Enemy, type EnemyMoveState } from './enemies';
+import { isNightKind } from './haunts';
+import { createNightModels } from './nightModels';
 import type { WeaponKind } from './weapons';
 
 /** Instances allocated for boxes: the live cap plus room for those still shrinking. */
@@ -226,6 +228,9 @@ export function createCombatModels(): CombatModels {
   let bearmanRequested = false;
   let disposed = false;
 
+  const night = createNightModels();
+  group.add(night.group);
+
   // --- The weapons, built from boxes, each in its own pivot under the hand. -------------
   const hand = new THREE.Group();
   hand.name = 'combat:hand';
@@ -347,7 +352,9 @@ export function createCombatModels(): CombatModels {
     drawEnemies(enemies, now) {
       let boxCount = 0;
       let bearmanCount = 0;
+      night.draw(enemies, now);
       for (const enemy of enemies) {
+        if (isNightKind(enemy.kind)) continue;
         if (enemy.kind === 'bearman') {
           if (!bearmanTemplate) {
             if (!bearmanRequested) {
@@ -554,6 +561,7 @@ export function createCombatModels(): CombatModels {
         slot.root.removeFromParent();
       }
       bearmanSlots.length = 0;
+      night.dispose();
       group.removeFromParent();
       hand.removeFromParent();
       boxes.dispose();
