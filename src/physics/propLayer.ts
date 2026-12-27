@@ -10,13 +10,13 @@
  * actually moved a meaningful distance. Simulating a forest six hundred metres away that
  * nothing can reach is pure cost.
  *
- * **A prop that has been knocked over must stay knocked over.** Its pose is remembered by
- * id, so driving away and back — which rebuilds bodies, and can rebuild the rendered
- * world entirely — finds the post still lying where it was left rather than standing
- * innocently back up.
+ * **A prop that has been knocked over must not stand up again.** It lies for LIES_SECONDS
+ * and is then taken away, whole, for the session. Until then its pose, and after that its
+ * absence, is remembered by id, so driving away and back — which rebuilds bodies, and can
+ * rebuild the rendered world entirely — does not find it standing innocently back up.
  */
 import * as THREE from 'three';
-import { createBody, type RigidBody } from './rigidBody';
+import { createBody, wakeBody, type RigidBody } from './rigidBody';
 import { propHitColliders, propProfile, type PropKind } from '@/world/props/propProfiles';
 import { CATEGORY_ALL, CATEGORY_PROPS } from './types';
 import type { PhysicsWorld } from './world';
@@ -31,6 +31,8 @@ interface PropLayerOptions {
   maxBodies?: number;
   /** Fired once when a standing prop is knocked loose, before pieces split. */
   onBreak?: (propId: string, kind: PropKind) => void;
+  /** Fired once when a prop that was knocked over is taken away. */
+  onRemove?: (prop: WorldProp) => void;
 }
 
 export interface PropLayer {
@@ -38,14 +40,23 @@ export interface PropLayer {
   setProps(props: WorldProp[]): void;
   /** Rebuilds the active body set if `focus` has moved far enough. Cheap otherwise. */
   update(focus: THREE.Vector3): void;
-  /** Pushes every disturbed prop's pose back into its instanced meshes. Once per frame. */
-  sync(): void;
+  /** Pushes every disturbed prop's pose back into its instanced meshes, and takes away those
+   * that have lain long enough by `seconds`, the simulation's clock. Once per frame. */
+  sync(seconds?: number): void;
   /** How many props have been knocked over this session. */
   dislodgedCount(): number;
   dispose(): void;
 }
 
 const PROP_LAYER = 'props';
+
+/** How long a prop lies once it is knocked over (leonel, 2026-12-27). */
+export const LIES_SECONDS = 10;
+/** The last of that, over which it shrinks away rather than blinking out. */
+const SHRINK_SECONDS = 0.4;
+/** Metres round a prop taken away within which whatever sleeps is woken: it may have been
+ * lying on it, and asleep it would hang in the air. */
+const WAKE_REACH = 8;
 
 /** Poses are remembered by prop id, which the world generators derive from stable OSM
  * ids and placement indices — so the same post box is the same prop across rebuilds. */
@@ -98,6 +109,12 @@ export function createPropLayer(world: PhysicsWorld, options: PropLayerOptions =
    * the listener, which runs inside the step between finding contacts and solving them: the
    * whole prop takes the blow that step, and its pieces leave with what it was given. */
   const pendingSplits: Array<{ prop: WorldProp; body: RigidBody }> = [];
+  /** The simulation's clock at the last sync. */
+  let clock = 0;
+  /** When each prop still lying was knocked over, and the prop in the current world. */
+  const lying = new Map<string, { since: number; prop: WorldProp | null }>();
+  /** Those taken away. */
+  const gone = new Set<string>();
   const lastFocus = new THREE.Vector3(Infinity, 0, Infinity);
   let disposed = false;
 
@@ -107,6 +124,7 @@ export function createPropLayer(world: PhysicsWorld, options: PropLayerOptions =
     const entry = active.get(id);
     const kind = entry?.prop.kind ?? (body.userData.propKind as PropKind | undefined);
     if (kind) options.onBreak?.(id, kind);
+    if (!lying.has(id)) lying.set(id, { since: clock, prop: entry?.prop ?? null });
     if (entry && entry.body === body && entry.prop.pieces?.some((piece) => !piece.stays)) {
       pendingSplits.push({ prop: entry.prop, body });
       return;
@@ -171,6 +189,51 @@ export function createPropLayer(world: PhysicsWorld, options: PropLayerOptions =
       world.addBody(body);
       piecePoses.set(`${prop.id}#${piece.id}`, { piece, position: body.position.clone(), quaternion: body.quaternion.clone(), body });
       applyPieceTransform(piece, body.position, body.quaternion);
+    }
+  };
+
+  /** Draws a prop at its standing place at no size, which leaves it out of sight. */
+  const hide = (prop: WorldProp) => {
+    applyPropTransform(prop, prop.position, _standing.setFromAxisAngle(_up, prop.yaw), 0);
+  };
+
+  const remove = (id: string, prop: WorldProp | null) => {
+    const bodies: RigidBody[] = [];
+    const take = (pose: DislodgedPose | undefined) => {
+      if (pose?.body) bodies.push(pose.body);
+    };
+    take(dislodged.get(id));
+    dislodged.delete(id);
+    for (const key of [...piecePoses.keys()]) {
+      if (key.slice(0, key.lastIndexOf('#')) !== id) continue;
+      take(piecePoses.get(key));
+      piecePoses.delete(key);
+    }
+    broken.delete(id);
+    active.delete(id);
+    lying.delete(id);
+    gone.add(id);
+    for (const body of bodies) {
+      world.removeBody(body);
+      for (const other of world.bodies()) {
+        if (other.type === 'dynamic' && other.sleeping && other.position.distanceTo(body.position) < WAKE_REACH) wakeBody(other);
+      }
+    }
+    if (!prop) return;
+    hide(prop);
+    options.onRemove?.(prop);
+  };
+
+  /** The end of a prop's lying there, at `scale` of its size. */
+  const shrink = (prop: WorldProp, scale: number) => {
+    const whole = dislodged.get(prop.id);
+    if (whole) applyPropTransform(prop, whole.position, whole.quaternion, scale);
+    if (!broken.has(prop.id)) return;
+    const standing = _standing.setFromAxisAngle(_up, prop.yaw);
+    for (const piece of prop.pieces ?? []) {
+      const pose = piecePoses.get(`${prop.id}#${piece.id}`);
+      if (pose) applyPieceTransform(piece, pose.position, pose.quaternion, scale);
+      else if (piece.stays) applyPieceTransform(piece, _at.copy(piece.origin).applyQuaternion(standing).add(prop.position), standing, scale);
     }
   };
 
@@ -262,7 +325,7 @@ export function createPropLayer(world: PhysicsWorld, options: PropLayerOptions =
       const dx = prop.position.x - focus.x;
       const dz = prop.position.z - focus.z;
       const distanceSq = dx * dx + dz * dz;
-      if (distanceSq > radiusSq) continue;
+      if (distanceSq > radiusSq || gone.has(prop.id)) continue;
       candidates.push({ prop, distanceSq });
     }
     // Nearest first, so the cap costs the props furthest from the player rather than an
@@ -289,6 +352,15 @@ export function createPropLayer(world: PhysicsWorld, options: PropLayerOptions =
     setProps(next) {
       flushSplits();
       props = next;
+      if (lying.size || gone.size) {
+        for (const fallen of lying.values()) fallen.prop = null;
+        for (const prop of props) {
+          const fallen = lying.get(prop.id);
+          if (fallen) fallen.prop = prop;
+          // The new world draws it standing, however far off it is.
+          else if (gone.has(prop.id)) hide(prop);
+        }
+      }
       // Force the next update to rebuild: the bodies currently held refer to meshes that
       // the world has just replaced, and writing to those would draw nothing.
       lastFocus.set(Infinity, 0, Infinity);
@@ -302,7 +374,8 @@ export function createPropLayer(world: PhysicsWorld, options: PropLayerOptions =
       if (dx * dx + dz * dz < refreshDistance * refreshDistance) return;
       rebuildActive(focus);
     },
-    sync() {
+    sync(seconds = clock) {
+      clock = seconds;
       flushSplits();
       for (const pose of piecePoses.values()) {
         followBody(pose, (body) => applyPieceTransform(pose.piece, body.position, body.quaternion));
@@ -315,8 +388,13 @@ export function createPropLayer(world: PhysicsWorld, options: PropLayerOptions =
           if (entry) applyPropTransform(entry.prop, body.position, body.quaternion);
         });
       }
+      for (const [id, { since, prop }] of lying) {
+        const left = since + LIES_SECONDS - clock;
+        if (left <= 0) remove(id, prop);
+        else if (prop && left < SHRINK_SECONDS) shrink(prop, left / SHRINK_SECONDS);
+      }
     },
-    dislodgedCount: () => dislodged.size + broken.size,
+    dislodgedCount: () => dislodged.size + broken.size + gone.size,
     dispose() {
       disposed = true;
       clearBodies();

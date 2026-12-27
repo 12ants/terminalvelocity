@@ -169,15 +169,17 @@ export function propPoseRevision(): number {
 /**
  * Redraws a prop at a new pose. Only the instances belonging to this prop are uploaded —
  * marking the whole matrix buffer dirty would push a five-thousand-tree batch to the GPU
- * every frame one tree happened to be falling over.
+ * every frame one tree happened to be falling over. At a `scale` of 0 it is not seen, and
+ * keeps its place in the batch.
  */
 export function applyPropTransform(
   prop: WorldProp,
   position: THREE.Vector3,
   quaternion: THREE.Quaternion,
+  scale = 1,
 ): void {
   posesMoved += 1;
-  _base.compose(position, quaternion, _unitScale);
+  _base.compose(position, quaternion, _scale.setScalar(scale));
   for (const part of prop.parts) {
     _world.multiplyMatrices(_base, part.local);
     part.mesh.setMatrixAt(part.index, _world);
@@ -192,9 +194,10 @@ export function applyPieceTransform(
   piece: PropPiece,
   position: THREE.Vector3,
   quaternion: THREE.Quaternion,
+  scale = 1,
 ): void {
   posesMoved += 1;
-  _base.compose(position, quaternion, _unitScale);
+  _base.compose(position, quaternion, _scale.setScalar(scale));
   for (const part of piece.parts) {
     _world.multiplyMatrices(_base, part.local);
     part.mesh.setMatrixAt(part.index, _world);
@@ -206,4 +209,4 @@ export function applyPieceTransform(
 const _up = new THREE.Vector3(0, 1, 0);
 const _base = new THREE.Matrix4();
 const _world = new THREE.Matrix4();
-const _unitScale = new THREE.Vector3(1, 1, 1);
+const _scale = new THREE.Vector3();
