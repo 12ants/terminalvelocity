@@ -6,6 +6,7 @@
  * past then: what was picked for a view is good until it is outgrown, so the picking can be
  * spread over the frames between.
  */
+import { hypot3 } from '@/world/hypot';
 import * as THREE from 'three';
 
 /** How far the camera turns, radians, or moves, metres, before there is another view, and
@@ -88,7 +89,7 @@ export function createViewWatch(): ViewWatch {
     },
     outgrown: (view) => view !== pose.view && !past.some((from) => from.view === view),
     sees(x, y, z, halfX, halfY, halfZ) {
-      const margin = MARGIN + MARGIN_PER_METER * Math.hypot(x - pose.at.x, y - pose.at.y, z - pose.at.z);
+      const margin = MARGIN + MARGIN_PER_METER * hypot3(x - pose.at.x, y - pose.at.y, z - pose.at.z);
       for (let plane = 0; plane < 20; plane += 4) {
         const a = planes[plane];
         const b = planes[plane + 1];

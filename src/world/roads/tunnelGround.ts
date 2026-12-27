@@ -9,6 +9,7 @@
  * a tube it is there, over the roof, and which of the two a body stands on is decided by
  * the height it asks from, the `maxHeight` every ground query already carries.
  */
+import { hypot2 } from '@/world/hypot';
 import * as THREE from 'three';
 import type { BridgeCollider } from './bridgeColliders';
 import { sampleRoadElevation, type RoadElevationProfile } from './roadElevationProfile';
@@ -112,7 +113,7 @@ export function createTunnelFootprints(
         const t = lengthSq > 1e-12 ? Math.min(1, Math.max(0, ((x - segment.ax) * dx + (z - segment.az) * dz) / lengthSq)) : 0;
         const along = segment.fromAlong + (segment.toAlong - segment.fromAlong) * t;
         if (along < segment.runFrom - 1e-6 || along > segment.runTo + 1e-6) return;
-        const distance = Math.hypot(segment.ax + dx * t - x, segment.az + dz * t - z);
+        const distance = hypot2(segment.ax + dx * t - x, segment.az + dz * t - z);
         if (distance > segment.reach || distance >= bestDistance) return;
         best = segment;
         bestDistance = distance;
@@ -246,21 +247,25 @@ export function* streetsAtCuttingsJob(
     maxZ: Math.max(segment.az, segment.bz) + segment.half,
   }), { cellMeters: FOOTPRINT_CELL });
   const box = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+  // One test for every point, which it reads off the box: physics asks some hundred times a
+  // tick, and a function made for each was thrown away with it.
+  const isOver = (segment: (typeof segments)[number]) => {
+    const { minX: x, minZ: z } = box;
+    const dx = segment.bx - segment.ax;
+    const dz = segment.bz - segment.az;
+    const lengthSq = dx * dx + dz * dz;
+    const along = lengthSq > 1e-12 ? ((x - segment.ax) * dx + (z - segment.az) * dz) / lengthSq : 0;
+    // Not past its own ends: the road a street runs on into may start its dig there.
+    if ((segment.first && along < 0) || (segment.last && along > 1)) return false;
+    const t = Math.min(1, Math.max(0, along));
+    return hypot2(segment.ax + dx * t - x, segment.az + dz * t - z) <= segment.half;
+  };
   return {
     trimmed,
     over: (x, z) => {
       box.minX = box.maxX = x;
       box.minZ = box.maxZ = z;
-      return grid.anyNear(box, (segment) => {
-        const dx = segment.bx - segment.ax;
-        const dz = segment.bz - segment.az;
-        const lengthSq = dx * dx + dz * dz;
-        const along = lengthSq > 1e-12 ? ((x - segment.ax) * dx + (z - segment.az) * dz) / lengthSq : 0;
-        // Not past its own ends: the road a street runs on into may start its dig there.
-        if ((segment.first && along < 0) || (segment.last && along > 1)) return false;
-        const t = Math.min(1, Math.max(0, along));
-        return Math.hypot(segment.ax + dx * t - x, segment.az + dz * t - z) <= segment.half;
-      });
+      return grid.anyNear(box, isOver);
     },
   };
 }

@@ -8,6 +8,7 @@
  * returning a slightly stale-but-plausible name over returning nothing: a sign that
  * blanks out every time a label falls out of range reads as broken.
  */
+import { hypot2 } from '@/world/hypot';
 import type { LocalPoint, WorldLabel, WorldRoad } from '@/world/types';
 
 /** How far a label may sit from a road and still be taken as that road's name. Vector
@@ -86,12 +87,12 @@ function pointToSegmentDistance(point: LocalPoint, start: LocalPoint, end: Local
   const dx = end.x - start.x;
   const dz = end.z - start.z;
   const lengthSquared = dx * dx + dz * dz;
-  if (lengthSquared === 0) return Math.hypot(point.x - start.x, point.z - start.z);
+  if (lengthSquared === 0) return hypot2(point.x - start.x, point.z - start.z);
   const amount = Math.min(1, Math.max(
     0,
     ((point.x - start.x) * dx + (point.z - start.z) * dz) / lengthSquared,
   ));
-  return Math.hypot(
+  return hypot2(
     point.x - (start.x + dx * amount),
     point.z - (start.z + dz * amount),
   );
@@ -118,7 +119,7 @@ function runsWith(road: WorldRoad, at: LocalPoint, label: WorldLabel): boolean {
     const start = road.points[index - 1];
     const end = road.points[index];
     const distance = pointToSegmentDistance(at, start, end);
-    const length = Math.hypot(end.x - start.x, end.z - start.z);
+    const length = hypot2(end.x - start.x, end.z - start.z);
     if (distance >= nearest || length === 0) continue;
     nearest = distance;
     turn = Math.abs((end.x - start.x) * label.along.x + (end.z - start.z) * label.along.z) / length;
@@ -137,7 +138,7 @@ function nearestLabel(
   let bestDistance = maximumDistance;
   for (const label of labels) {
     // The distance first: it is the cheap test, and `accept` can be a walk along a road.
-    const distance = Math.hypot(label.point.x - point.x, label.point.z - point.z);
+    const distance = hypot2(label.point.x - point.x, label.point.z - point.z);
     if (distance > bestDistance || !accept(label)) continue;
     bestDistance = distance;
     best = label.text.trim() || null;
