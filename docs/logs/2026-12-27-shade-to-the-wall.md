@@ -35,5 +35,8 @@ Photographed at Hornstull at 11:00 and 13:00, PS2 look and sharp: the line is go
 walls, and the feet of the sunlit walls look as they did.
 
 ```
-CHECKS
+pnpm lint        0 errors, 391 warnings
+pnpm typecheck   clean
+pnpm test        448 files, 4992 passed, 3 skipped
+@lean slice      12 of 12 passed
 ```
