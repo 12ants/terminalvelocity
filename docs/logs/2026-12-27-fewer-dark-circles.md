@@ -23,4 +23,6 @@ A tree in a wood now has no shadow of its own at all: the patch had been its who
 ## Checked
 
 Photos before and after of a wood and a bus shelter (18.1330, 59.3275) and of an ad board at
-Hornstull (18.0343, 59.3153), standing and torn loose. CHECKS
+Hornstull (18.0343, 59.3153), standing and torn loose.
+`tsc` clean, ESLint 0 errors, Vitest 4,990 passed and 3 skipped, Playwright `@lean` 12 passed. The
+full Playwright suite was not run. Not measured on a phone; there is only less to draw.
