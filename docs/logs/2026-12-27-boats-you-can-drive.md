@@ -38,16 +38,20 @@ one ribbon with a material of three's own, so no new shader.
 
 ## Trade-offs and things left undone
 
-- Up to nine boats are up to some fifteen more draws by the water, and their shadows.
+- Nine boats in view are 8 to 14 more draws a frame by the water.
 - Each player has their own moored boats; only the one being driven, or just left, is shared.
 - Teleporting leaves the boat behind, since the place asked for is most likely a street.
 - Auto drive refuses in a boat: it follows roads.
 
 ## Verification
 
-```
-VERIFY
-```
+- `pnpm typecheck` and `pnpm lint`: no errors. Vitest: 5195 passed, 3 skipped, 468 files.
+- `@lean` Playwright: 13 passed, `e2e/boats.spec.ts` (board, drive, leave at Nybroviken) among them.
+- Played at Nybroviken: boarding, driving, turning, stepping off onto the quay and into the
+  water, climbing back aboard, lamps at night, all five models.
+- Cost there with nine boats, by hiding their two materials and showing them again: 74 to 82 and
+  139 to 153 draws a frame in two views, 5,000 and 8,000 triangles; geometries stay level.
+  Frame time under software WebGL did not separate the two. Not measured on a phone.
 
 ## Follow-ups
 
