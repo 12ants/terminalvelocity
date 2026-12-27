@@ -39,7 +39,7 @@ describe('orderArrivals', () => {
 
   it('runs out at the pace it is given, from the first new item where nothing has set it off', () => {
     const front = { since: 10, from: null as number | null };
-    const { times } = orderArrivals<Item>([{ x: 300, z: 0 }, { x: 600, z: 0 }], [], player, 10, front, 300);
+    const { times } = orderArrivals<Item>([{ x: 300, z: 0 }, { x: 600, z: 0 }], [], player, 10, front, (metres) => metres / 300);
     expect(front.from).toBe(300);
     expect(times).toEqual([10, 11]);
   });

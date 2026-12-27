@@ -1,7 +1,7 @@
 /**
  * The soft dark patch round the foot of whatever stands on the ground: lamp posts, benches,
- * bins and parked cars. Not of houses, trees or bus shelters: leonel had it taken off them
- * (2026-12-26 and 27).
+ * bins and parked cars. Not of houses or bus shelters: leonel had it taken off them (2026-12-26
+ * and 27). Trees have their own (createRootShadeInstances).
  *
  * Where a thing meets the ground it keeps the sky's light off it, and dirt gathers that no
  * broom and no rain reaches. The sun's shadow map draws neither: on an overcast day, at noon

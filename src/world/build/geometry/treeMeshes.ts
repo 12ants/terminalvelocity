@@ -383,9 +383,9 @@ const TREE_TITLES: Record<string, string> = {
 
 const ROOT_SIDES = 6;
 /** Metres the patch reaches past the trunk's foot, and the crown's part in it. */
-const ROOT_REACH = { least: 0.45, perCrown: 0.3, most: 1.7 } as const;
+const ROOT_REACH = { least: 0.3, perCrown: 0.17, most: 0.95 } as const;
 /** The same in a wood, where the patch is the tree's whole shadow and has to seat it. */
-const WOOD_SHADE_REACH = { least: 0.6, perCrown: 0.45, most: 2.4 } as const;
+const WOOD_SHADE_REACH = { least: 0.35, perCrown: 0.24, most: 1.25 } as const;
 /** Lifted clear of the triangle it lies on, metres: the pull does the rest. */
 const ROOT_LIFT = 0.015;
 
@@ -411,9 +411,10 @@ function createRootShade(): THREE.BufferGeometry {
 
 export const ROOT_SHADE_NAME = 'world:root-shade';
 export const WOOD_SHADE_NAME = 'world:wood-shade';
+const ROOT_KEYS_KEY = 'rootKeys';
 
 /** How far a wood's patch may be drawn out away from the light, over its own reach. */
-const WOOD_SHADE_STRETCH = 1.6;
+const WOOD_SHADE_STRETCH = 0.6;
 /** Away from the light over the ground, as long as the patches are drawn out. One for every
  * world: it is the sky's, and the material it goes to is made once. */
 const woodShadeAway = { value: new THREE.Vector2() };
@@ -592,6 +593,8 @@ export function createRootShadeInstances(trees: readonly TreePlacement[], materi
   const scale = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
   const slope = new THREE.Vector3();
+  // Not under TREE_KEYS_KEY, which says that a tree is drawn.
+  roots.userData[ROOT_KEYS_KEY] = keysOf(trees);
   const { least, perCrown, most } = wood ? WOOD_SHADE_REACH : ROOT_REACH;
   trees.forEach((tree, index) => {
     const reach = tree.radius * 0.11 + Math.min(most, least + tree.radius * perCrown);
@@ -604,6 +607,16 @@ export function createRootShadeInstances(trees: readonly TreePlacement[], materi
     roots.setMatrixAt(index, matrix.compose(position, quaternion, scale));
   });
   return roots;
+}
+
+/** Takes away the patch of the tree of this key (treeKey), if it is among `roots`. */
+export function liftRootShade(roots: THREE.InstancedMesh, key: number): void {
+  const index = (roots.userData[ROOT_KEYS_KEY] as Float64Array | undefined)?.indexOf(key) ?? -1;
+  if (index < 0) return;
+  // To a point where it lay: nearTrees finds it by its place, and gathers again for this.
+  const { array } = roots.instanceMatrix;
+  for (let word = 0; word < 12; word += 1) array[index * 16 + word] = 0;
+  roots.instanceMatrix.needsUpdate = true;
 }
 
 /** Young spruce and juniper: darker than the crowns, whose shade they stand in. */

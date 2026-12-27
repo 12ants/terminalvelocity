@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { WorldProp } from './propRegistry';
-import { instanceArrivals, orderArrivals, shownAt, type ArrivalFront, type Arrivals } from './propArrivals';
+import { instanceArrivals, orderArrivals, shownAt, type ArrivalFront, type ArrivalPace, type Arrivals } from './propArrivals';
 import { planCellSwap, type PropCell } from './propCells';
 
 /** One cell's drawn batch. */
@@ -30,8 +30,8 @@ export interface PropCellLayerOptions<T, B extends CellBatch> {
   /** Called with each item as it comes in, one already standing in the cell's last batch
    * excepted. */
   onArrive?(item: T): void;
-  /** Metres a second they come in outwards at; ARRIVAL_SPEED unless given. */
-  arrivalSpeed?: number;
+  /** How they come in outwards; at ARRIVAL_SPEED unless given. */
+  arrivalPace?: ArrivalPace;
   /** The most seconds one frame moves the arrivals on by. Without it whatever fell due during a
    * long frame comes in at once, and a world going in is long frames: a whole wood in one. */
   arrivalStep?: number;
@@ -136,7 +136,7 @@ export function createPropCellLayer<T extends { x: number; z: number }, B extend
     const before = live.get(cell.key);
     const standing = before ? before.items.slice(0, before.arrivals?.shown) : [];
     const { items, times } = options.arriving
-      ? orderArrivals(cell.items, standing, { x: playerX, z: playerZ }, now, front, options.arrivalSpeed)
+      ? orderArrivals(cell.items, standing, { x: playerX, z: playerZ }, now, front, options.arrivalPace)
       : { items: cell.items, times: null };
     const batch = options.build(items, cell);
     options.prepare?.(batch, cell);
