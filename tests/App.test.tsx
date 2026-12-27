@@ -1119,6 +1119,11 @@ describe('App', () => {
     expect(JSON.parse(localStorage.getItem('terminalvelocity:render-options')!).grassSize).toBe(SLIDER_BOUNDS.grassSize.max);
     fireEvent.click(reset);
     expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(DEFAULT_RENDER_OPTIONS);
+    fireEvent.click(within(screen.getByRole('group', { name: 'Grass around' })).getByRole('button', { name: 'Camera' }));
+    expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({ grassOrigin: 'camera' }));
+    fireEvent.change(screen.getByRole('slider', { name: 'Area' }), { target: { value: '200' } });
+    expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({ grassArea: SLIDER_BOUNDS.grassArea.max, grassOrigin: 'camera' }));
+
     fireEvent.click(screen.getByRole('switch', { name: 'Grass' }));
     expect(screen.queryByRole('slider', { name: 'Wind' })).not.toBeInTheDocument();
   });

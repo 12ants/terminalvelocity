@@ -9,6 +9,9 @@ import { QUICK_MENU_ENTRIES, withQuickMenuEntry } from '@/game/quickMenu';
 import {
   applyQualityPreset, DEFAULT_RENDER_OPTIONS, matchesQualityPreset, SLIDER_BOUNDS, type RenderOptions, type RenderQuality, type SliderOption,
 } from '@/world/render/renderOptions';
+import { GRASS_REACH } from '@/world/terrain/grassPatches';
+import type { GrassOrigin } from '@/world/terrain/grassTufts';
+import { ChoiceRow, type Choice } from '@/ui/components/ChoiceRow';
 import { GraphicsOptions } from '@/ui/components/GraphicsOptions';
 import { Icon, type IconName } from '@/ui/components/Icon';
 import { ImpactBars } from '@/ui/components/ImpactBars';
@@ -67,15 +70,20 @@ const QUALITY_OPTIONS: ReadonlyArray<{
 
 type GrassDial = Extract<SliderOption, `grass${string}`>;
 
-const GRASS_DIALS: ReadonlyArray<{ key: GrassDial; label: string }> = [
+const GRASS_ORIGINS: Choice<GrassOrigin>[] = [{ value: 'player', label: 'Player' }, { value: 'camera', label: 'Camera' }];
+
+const GRASS_DIALS: ReadonlyArray<{ key: GrassDial; label: string; fine?: boolean }> = [
+  { key: 'grassArea', label: 'Area' },
   { key: 'grassSize', label: 'Grass size' },
   { key: 'grassHeight', label: 'Height' },
   { key: 'grassDensity', label: 'Density' },
   { key: 'grassWidth', label: 'Blade width' },
-  { key: 'grassWind', label: 'Wind' },
+  { key: 'grassWind', label: 'Wind', fine: true },
+  { key: 'grassWindSpeed', label: 'Wind speed', fine: true },
   { key: 'grassContrast', label: 'Contrast' },
 ];
-const DEFAULT_GRASS = Object.fromEntries(GRASS_DIALS.map(({ key }) => [key, DEFAULT_RENDER_OPTIONS[key]])) as Pick<RenderOptions, GrassDial>;
+const GRASS_KEYS = ['grassOrigin' as const, ...GRASS_DIALS.map(({ key }) => key)];
+const DEFAULT_GRASS = Object.fromEntries(GRASS_KEYS.map((key) => [key, DEFAULT_RENDER_OPTIONS[key]])) as Pick<RenderOptions, GrassDial | 'grassOrigin'>;
 
 type CameraDial = 'distance' | 'pitch' | 'responsiveness' | 'fov' | 'speedEffects';
 
@@ -262,14 +270,17 @@ export function SettingsPanel(props: SettingsPanelProps) {
             onToggle={() => props.onRenderOptions({ ...renderOptions, grass: !renderOptions.grass })} />
           {renderOptions.grass ? (
             <>
-              {GRASS_DIALS.map(({ key, label }) => (
-                <SliderRow key={key} info={key} label={label} bounds={SLIDER_BOUNDS[key]} value={renderOptions[key]}
+              <ChoiceRow info="grassOrigin" label="Grass around" hint="round the camera, make the area larger to see it" choices={GRASS_ORIGINS}
+                value={renderOptions.grassOrigin} onPick={(grassOrigin) => props.onRenderOptions({ ...renderOptions, grassOrigin })} />
+              {GRASS_DIALS.map(({ key, label, fine }) => (
+                <SliderRow key={key} info={key} label={label} fine={fine} bounds={SLIDER_BOUNDS[key]} value={renderOptions[key]}
+                  format={key === 'grassArea' ? (value) => `${(GRASS_REACH * value * renderOptions.grassSize).toFixed(1)} m` : undefined}
                   onChange={(value) => props.onRenderOptions({ ...renderOptions, [key]: value })} />
               ))}
               <div className="render-option">
                 <span>Grass defaults</span>
                 <button type="button" aria-label="Reset grass settings"
-                  disabled={GRASS_DIALS.every(({ key }) => renderOptions[key] === DEFAULT_GRASS[key])}
+                  disabled={GRASS_KEYS.every((key) => renderOptions[key] === DEFAULT_GRASS[key])}
                   onClick={() => props.onRenderOptions({ ...renderOptions, ...DEFAULT_GRASS })}>
                   Reset
                 </button>
