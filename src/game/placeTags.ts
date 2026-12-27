@@ -203,19 +203,25 @@ export interface PlaceTagOffset {
 /**
  * Stands each tag over its place, in order: one that would cover an earlier tag is raised
  * above it on a longer line, and one with no room left under the top of the screen is null.
+ * `corner` is what stands on the left edge (the GPS): a tag that would lie under it stands
+ * beside it.
  */
 export function stackPlaceTags(
   boxes: readonly (PlaceTagBox | null)[], viewportWidth: number, topMargin = TOP_MARGIN, rightMargin = SIDE_MARGIN,
+  corner: Readonly<{ right: number; top: number; bottom: number }> | null = null,
 ): (PlaceTagOffset | null)[] {
   const placed: { left: number; right: number; top: number; bottom: number }[] = [];
   return boxes.map((box) => {
     if (!box) return null;
     const half = box.width / 2;
     const least = half + SIDE_MARGIN;
-    const centre = Math.min(Math.max(least, viewportWidth - half - rightMargin), Math.max(least, box.x));
+    let bottom = Math.max(box.y - PLACE_TAG_STEM, topMargin + box.height);
+    let centre = Math.min(Math.max(least, viewportWidth - half - rightMargin), Math.max(least, box.x));
+    if (corner && centre - half < corner.right + GAP && bottom > corner.top - GAP && bottom - box.height < corner.bottom + GAP) {
+      centre = corner.right + GAP + half;
+    }
     const left = centre - half;
     const right = centre + half;
-    let bottom = Math.max(box.y - PLACE_TAG_STEM, topMargin + box.height);
     // Each raise clears one placed tag for good, since tags only ever move up.
     for (let pass = 0; pass < placed.length; pass += 1) {
       const hit = placed.find((other) => left < other.right + GAP && right > other.left - GAP

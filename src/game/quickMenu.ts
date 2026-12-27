@@ -19,11 +19,14 @@ interface QuickMenuEntry {
   when?: string;
   /** Needs the phone, so it is not offered, nor its name given away, before it is found. */
   needsPhone?: boolean;
+  /** The same for the GPS. */
+  needsGps?: boolean;
 }
 
 /** In the order they stand, in the menu and on screen, so a button keeps its place among the
  * others. Those that come and go are last: one that appears moves nothing. */
 export const QUICK_MENU = [
+  { id: 'objectives', label: 'Objectives', icon: 'objectives', shortcut: 'H' },
   { id: 'map', label: 'Map', icon: 'map' },
   { id: 'lookfor', label: 'Look for', icon: 'pin', shortcut: 'J' },
   { id: 'bus', label: 'Bus route', short: 'Bus', icon: 'bus', shortcut: 'B' },
@@ -40,6 +43,7 @@ export const QUICK_MENU = [
   { id: 'saves', label: 'Save & load', short: 'Saves', icon: 'save' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
   { id: 'devtools', label: 'Dev tools', icon: 'code' },
+  { id: 'gps', label: 'GPS', icon: 'satnav', shortcut: 'Y', needsGps: true },
   { id: 'phone', label: 'Phone', icon: 'phone', shortcut: 'T', needsPhone: true },
   { id: 'flashlight', label: 'Flashlight', icon: 'flashlight', shortcut: 'F', needsPhone: true },
   { id: 'autodrive', label: 'Auto drive', icon: 'gps', shortcut: 'U', when: 'when driving' },

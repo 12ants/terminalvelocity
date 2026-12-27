@@ -17,6 +17,7 @@ import {
   easeRideProfile,
   estimateRideDuration,
   findRoute,
+  findRouteAcrossGaps,
   pathLength,
   sampleRide,
   simplifyPath,
@@ -63,6 +64,12 @@ export const resolveDriveRoute: RouteResolver = (start, destination, signal, pro
   resolveRoute(start, destination, signal, provider, (found) => simplifyPath(found),
     (path) => estimateRideDuration(buildRideProfile(path)));
 
+/** resolveDriveRoute for a player on foot or off the streets altogether, who only wants to be
+ * shown the way (gps/gpsRoute.ts): see findRouteAcrossGaps. */
+export const resolveGuideRoute: RouteResolver = (start, destination, signal, provider) =>
+  resolveRoute(start, destination, signal, provider, (found) => simplifyPath(found),
+    (path) => estimateRideDuration(buildRideProfile(path)), findRouteAcrossGaps);
+
 async function resolveRoute(
   start: LngLat,
   destination: LngLat,
@@ -70,6 +77,7 @@ async function resolveRoute(
   provider: WorldDataProvider = createMapLibreProvider(),
   lay: (found: LocalPoint[], roads: WorldRoad[], side: DrivingSide) => LocalPoint[],
   duration: (path: LocalPoint[]) => number,
+  find = findRoute,
 ): Promise<BusRouteResult> {
   const startLocal = lngLatToLocal(WORLD_ORIGIN, start);
   const destLocal = lngLatToLocal(WORLD_ORIGIN, destination);
@@ -93,7 +101,7 @@ async function resolveRoute(
     return { ok: false, reason: 'fetch-failed' };
   }
 
-  const found = findRoute(buildRoadGraph(roads), startLocal, destLocal);
+  const found = find(buildRoadGraph(roads), startLocal, destLocal);
   if (!found) return { ok: false, reason: 'no-route' };
 
   const side = inferDrivingSide(roads) ?? 'right';

@@ -54,7 +54,13 @@ import { WorldInspectorPanel } from '@/ui/components/WorldInspectorPanel';
 import { WorldLoading } from '@/ui/components/WorldLoading';
 import { useHudVisibility } from '@/ui/hooks/useHudVisibility';
 import { coversGame, useOverlayController, type Overlay } from '@/ui/hooks/useOverlayController';
-import { KAKNASTORNET } from '@/game/lookFor';
+import { KAKNASTORNET, LOOK_FOR, type LookTargets } from '@/game/lookFor';
+import { GPS_FOUND_FLAG } from '@/game/quests/gpsPickup';
+import { BOARDED_FLAG, GPS_ERRAND_FLAG, objectivesFor } from '@/game/quests/objectives';
+import { GpsPanel } from '@/ui/components/GpsPanel';
+import { HudGps } from '@/ui/components/HudGps';
+import { ObjectivesPanel } from '@/ui/components/ObjectivesPanel';
+import { useGpsRoute } from '@/ui/hooks/useGpsRoute';
 import { useLookFor } from '@/ui/hooks/useLookFor';
 import { useOutsidePress } from '@/ui/hooks/useOutsidePress';
 import { useFullscreen } from '@/ui/hooks/useFullscreen';
@@ -186,8 +192,6 @@ function introStatus(status: RuntimeStatus): RuntimeStatus {
 /** The menu's buttons that leave it open: each press shows on the button or in the view. */
 const MENU_STAYS_FOR: ReadonlySet<QuickMenuId> = new Set<QuickMenuId>(['camera', 'flashlight', 'headlights']);
 
-/** Set once the driver has sent the player for the GPS. */
-const GPS_ERRAND_FLAG = 'errand:buy-gps';
 const STORY_PROJECTS: readonly StoryProject[] = [terminalVelocityOpeningProject as unknown as StoryProject];
 // Where 'ryssbergen-camp', the one authored place terminalvelocity-opening uses, actually is in
 // local space — resolved once since WORLD_ORIGIN/CAMP_LOCATION never move at runtime.
@@ -214,6 +218,13 @@ export default function App({ newGame = false }: {
   const talkButtonRef = useRef<HTMLButtonElement | null>(null);
   /** The name tags the runtime keeps over nearby places; see setPlaceTags. */
   const placeTagsRef = useRef<HTMLDivElement | null>(null);
+  /** The GPS the runtime draws; see setGps. There only while it is on screen, so handed over
+   * as it comes and goes. */
+  const gpsRef = useRef<HTMLButtonElement | null>(null);
+  const attachGps = useCallback((element: HTMLButtonElement | null) => {
+    gpsRef.current = element;
+    runtimeRef.current?.setGps(element);
+  }, []);
   // WorldSource has one live value, so this never changes at runtime — kept as state
   // rather than a constant because it still flows through onStatus, the pipeline
   // readout and the runtime the same way a selectable source would.
@@ -310,12 +321,18 @@ export default function App({ newGame = false }: {
   // and userSettings above.
   const [initialStoryEngine] = useState(() => loadStoryEngineFromStorage(localStorage));
   const storyEngineRef = useRef(initialStoryEngine);
+  /** What is looked for, for a runtime that is made after it was: a loaded game's finder is
+   * set by the first effects, before there is one to hand it to. */
+  const lookTargetsRef = useRef<LookTargets | null>(null);
   const lookFor = useLookFor(
     () => runtimeRef.current?.getPlayerLngLat() ?? null,
-    (targets) => runtimeRef.current?.setLookFor(targets),
+    (targets) => {
+      lookTargetsRef.current = targets;
+      runtimeRef.current?.setLookFor(targets);
+    },
     // A loaded game goes on being led where its driver sent it. Not away from home, where
     // the tower is a sea away.
-    resume && !speedTestRun && AT_HOME && initialStoryEngine.runtime.flags.has(GPS_ERRAND_FLAG) ? KAKNASTORNET : null,
+    resume && !speedTestRun && AT_HOME && initialStoryEngine.runtime.flags.has(GPS_ERRAND_FLAG) && !initialStoryEngine.runtime.flags.has(GPS_FOUND_FLAG) ? KAKNASTORNET : null,
   );
   const [questLog, setQuestLog] = useState<QuestLogEntry[]>(() => initialStoryEngine.questLog);
   const [storyFlags, setStoryFlags] = useState<string[]>(() => [...initialStoryEngine.runtime.flags]);
@@ -336,6 +353,25 @@ export default function App({ newGame = false }: {
     hasPhoneRef.current = hasPhone;
     runtimeRef.current?.setPhonePickupAvailable(!hasPhone);
   }, [hasPhone]);
+  /** The GPS, as the phone: found at Kaknästornet (gpsPickup.ts), and nothing before that. */
+  const hasGps = storyFlags.includes(GPS_FOUND_FLAG);
+  const hasGpsRef = useRef(hasGps);
+  useEffect(() => {
+    hasGpsRef.current = hasGps;
+    runtimeRef.current?.setGpsPickupAvailable(!hasGps);
+  }, [hasGps]);
+  /** Ends the finder of what has just been done, and of nothing the player has since chosen. */
+  const stopLeadingRef = useRef<(placeId: string) => void>(() => {});
+  useEffect(() => { stopLeadingRef.current = (placeId) => { if (lookFor.led?.id === placeId) lookFor.choose(null); }; });
+  const objectives = useMemo(() => objectivesFor(storyFlags), [storyFlags]);
+  /** What is led to now: the story's place, the one picked, or the nearest of what is looked for. */
+  const goal = lookFor.led ?? lookFor.places.find(({ id }) => id === lookFor.pickedId) ?? lookFor.places[0] ?? null;
+  const goalName = lookFor.led?.name ?? (goal && lookFor.type ? goal.name ?? LOOK_FOR[lookFor.type].one : null);
+  useGpsRoute(
+    hasGps ? goal : null,
+    () => runtimeRef.current?.getPlayerLngLat() ?? null,
+    (path) => runtimeRef.current?.setGpsRoute(path),
+  );
   // The forest-rave mission trigger's own schedule and PRNG stream, same shape as the
   // mysterious/ad tickers above — a separate stream so it never perturbs their draws.
   const forestRaveScheduleRef = useRef<ForestRaveSchedule | null>(null);
@@ -693,6 +729,7 @@ export default function App({ newGame = false }: {
   const announceOpeningHold = useCallback((held: boolean) => {
     const wasHeld = openingHeldRef.current;
     openingHeldRef.current = held;
+    if (held && !wasHeld) recordStoryFlags([BOARDED_FLAG]);
     setOpeningHeld(held);
     if (!wasHeld || held) return;
     // The film is over (the wake-up, X or a MAP start), so the menu in front of it is too.
@@ -703,7 +740,7 @@ export default function App({ newGame = false }: {
       openingLeavingTimerRef.current = null;
       setOpeningLeaving(false);
     }, CAMERA_BLEND_SECONDS * 1000);
-  }, []);
+  }, [recordStoryFlags]);
   useEffect(() => () => {
     if (openingLeavingTimerRef.current !== null) window.clearTimeout(openingLeavingTimerRef.current);
   }, []);
@@ -788,6 +825,10 @@ export default function App({ newGame = false }: {
       onOpeningHold: announceOpeningHold,
       onWakeUpKey: () => wakeUpRef.current(),
       onPhoneFound: () => recordStoryFlags([PHONE_FOUND_FLAG]),
+      onGpsFound: () => {
+        recordStoryFlags([GPS_FOUND_FLAG]);
+        stopLeadingRef.current(KAKNASTORNET.id);
+      },
       onInspection: setInspectionHit,
       onCombat: setCombat,
       onMultiplayer: announceMultiplayer,
@@ -815,6 +856,10 @@ export default function App({ newGame = false }: {
     runtime.setTalkButton(talkButtonRef.current);
     runtime.setPlaceTags(placeTagsRef.current);
     runtime.setPhonePickupAvailable(!hasPhoneRef.current);
+    runtime.setGpsPickupAvailable(!hasGpsRef.current);
+    runtime.setLookFor(lookTargetsRef.current);
+    runtime.setGps(gpsRef.current);
+    runtime.setGpsSpan(startupSettingsRef.current.gpsSpan);
     performanceBridge?.setRuntime(runtime);
     runtime.setRenderOptions(startupRenderOptionsRef.current);
     runtime.setCameraMode(startupSettingsRef.current.cameraMode);
@@ -1127,6 +1172,7 @@ export default function App({ newGame = false }: {
   }, [timeOfDay, skySeed]);
   useEffect(() => { runtimeRef.current?.setCameraMode(cameraMode); }, [cameraMode]);
   useEffect(() => { runtimeRef.current?.setCameraSettings(camera); }, [camera]);
+  useEffect(() => { runtimeRef.current?.setGpsSpan(settings.gpsSpan); }, [settings.gpsSpan]);
   useEffect(() => { runtimeRef.current?.setBlobControlScheme(blobControlScheme); }, [blobControlScheme]);
   useEffect(() => { runtimeRef.current?.setCharacter(settings.character); }, [settings.character]);
   const chooseCharacter = useCallback((character: CharacterId) => updateSettings({ character }), [updateSettings]);
@@ -1212,6 +1258,8 @@ export default function App({ newGame = false }: {
       // I is the inventory, in any mode: a drink can be had on the bus.
       if (key === 'i') toggleOverlay('inventory');
       if (key === 'j') toggleOverlay('lookfor');
+      if (key === 'h') toggleOverlay('objectives');
+      if (key === 'y' && hasGpsRef.current) toggleOverlay('gps');
       // M is the radio's switch, comma and period its dial.
       if (key === 'm') toggleRadio();
       if (key === ',') turnRadioDial(-1);
@@ -1597,6 +1645,7 @@ export default function App({ newGame = false }: {
   });
   const playersInRoom = multiplayerRoom && multiplayerStatus?.connection === 'connected' ? multiplayerStatus.peers.length + 1 : 0;
   const quickActions: QuickActions = {
+    objectives: opens('objectives'),
     map: { onPress: openMap },
     lookfor: opens('lookfor'),
     bus: { onPress: handleBusAction, pressed: mode === 'bus', detail: mode === 'bus' ? 'Get off' : undefined },
@@ -1620,6 +1669,7 @@ export default function App({ newGame = false }: {
         toggleOverlay('dev', button);
       },
     },
+    gps: hasGps ? { ...opens('gps'), pressed: settings.showGps } : null,
     phone: hasPhone
       ? { onPress: () => { closeOverlay(); setPhoneOpen((open) => !open); }, expanded: phoneOpen, waiting: unreadCount(inbox) }
       : null,
@@ -1946,6 +1996,7 @@ export default function App({ newGame = false }: {
       <HudPlaceTags ref={placeTagsRef} shown={!onTitle && (lookFor.type !== null || lookFor.led !== null || (visibility.context && showNearby))} />
       {/* The player asked for it, so not gated on HUD visibility; the panel says it itself. */}
       {onTitle || openingHeld || activeOverlay === 'lookfor' ? null : <LookForBar look={lookFor} onOpen={(trigger) => openOverlay('lookfor', trigger)} />}
+      {hasGps && settings.showGps && !onTitle && !openingHeld ? <HudGps ref={attachGps} onOpen={(button) => toggleOverlay('gps', button)} /> : null}
       {/* Not gated either: a line is said in answer to the player's own press (E · LISTEN,
           E · SEARCH THE SHELVES), and in zen mode, the default, the press answered nothing. */}
       <HudSpeech speech={speech} />
@@ -2015,6 +2066,7 @@ export default function App({ newGame = false }: {
           worldSource={source}
           worldPhase={status.phase}
           hasPhone={hasPhone}
+          hasGps={hasGps}
           onReset={() => setResetConfirmOpen(true)}
           onRestart={() => window.location.reload()}
           onSpeedTest={onTitle ? undefined : () => { closeOverlay(); setSpeedTestOpen(true); }}
@@ -2074,6 +2126,43 @@ export default function App({ newGame = false }: {
         />
       ) : null}
 
+      {activeOverlay === 'objectives' ? (
+        <ObjectivesPanel objectives={objectives} ledId={lookFor.led?.id ?? null} onLead={leadTo} onStop={() => lookFor.choose(null)} onClose={closeOverlay} />
+      ) : null}
+      {activeOverlay === 'gps' ? (
+        <GpsPanel
+          goalName={goalName}
+          objectives={objectives.filter(({ done }) => !done)}
+          ledId={lookFor.led?.id ?? null}
+          shown={settings.showGps}
+          span={settings.gpsSpan}
+          onLead={leadTo}
+          onStop={() => lookFor.choose(null)}
+          onLookFor={() => openOverlay('lookfor', menuButtonRef.current)}
+          onChooseOnMap={() => {
+            setMapStart(runtimeRef.current?.getPlayerLngLat() ?? WORLD_ORIGIN);
+            openOverlay('gpsmap', menuButtonRef.current);
+          }}
+          onShown={(showGps) => updateSettings({ showGps })}
+          onSpan={(gpsSpan) => updateSettings({ gpsSpan })}
+          onClose={closeOverlay}
+        />
+      ) : null}
+      {activeOverlay === 'gpsmap' ? (
+        <Suspense fallback={null}>
+          <OverMap
+            title="Guide me to"
+            initialLng={mapStart.lng}
+            initialLat={mapStart.lat}
+            onSelect={(lng, lat, label) => {
+              if (isFarFrom(WORLD_ORIGIN, { lng, lat })) notify('TOO FAR FOR THE GPS');
+              else leadTo({ id: `gps:${lng.toFixed(5)},${lat.toFixed(5)}`, name: label ?? 'Chosen place', lng, lat });
+              closeOverlay();
+            }}
+            onClose={closeOverlay}
+          />
+        </Suspense>
+      ) : null}
       {activeOverlay === 'lookfor' ? <LookForPanel look={lookFor} onClose={closeOverlay} /> : null}
 
       {activeOverlay === 'sky' ? <SkyPanel settings={settings} onSettings={updateSettings} onClose={closeOverlay} /> : null}

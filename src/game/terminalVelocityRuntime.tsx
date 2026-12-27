@@ -301,7 +301,11 @@ import {
 import { itemCell, itemInReach, placeItemsAround, roofsForItems, type PlacedItem } from '@/game/player/staminaItems';
 import { createStaminaItemModel, type StaminaItemModel } from '@/game/player/staminaItemModel';
 import { PHONE_DRAW_DISTANCE, PHONE_PICKUP_LOCATION, phoneInReach } from '@/game/quests/phonePickup';
-import { createPhonePickupModel, type PhonePickupModel } from '@/game/quests/phonePickupModel';
+import { createPhonePickupModel } from '@/game/quests/phonePickupModel';
+import { GPS_PICKUP_LOCATION } from '@/game/quests/gpsPickup';
+import { createGpsPickupModel } from '@/game/quests/gpsPickupModel';
+import type { PickupModel } from '@/game/quests/pickupModel';
+import { createGpsScreen, type GpsScreen, type GpsSpan } from '@/game/gps/gpsScreen';
 import { placeFloatingButton as placeFloatingButtonOnScreen } from '@/game/floatingButtonPlacement';
 import { loadBlobModel, type BlobModel } from '@/game/player/blobModel';
 import { pointerViewOffset, resolveBlobbyControl, resolveDirectDrag } from '@/game/player/blobControls';
@@ -335,7 +339,7 @@ import {
 } from '@/game/camera/openingCinematic';
 import { isShortcutChord, isTextEntryTarget } from './keyboardCommands';
 import { CAMP_ENABLED, CAR_ENABLED, HORSE_ENABLED } from './features';
-import { canTalkToDriver, DRIVER_FIRST_LINE, drivingHint, waitsAtRouteEnd, type DriverErrand } from '@/game/vehicles/busDriver';
+import { canTalkToDriver, DRIVER_FIRST_HINT_DELAY, DRIVER_FIRST_LINE, drivingHint, waitsAtRouteEnd, type DriverErrand } from '@/game/vehicles/busDriver';
 import { BUS_DOOR_BUTTON_ANCHOR, canGetOffAtDoor } from '@/game/vehicles/busExit';
 import {
   createOpeningSeat, leaveOpeningSeat, OPENING_STAND_SPOT, openingSeatPose, stepOpeningSeat, takeOpeningSeat,
@@ -600,6 +604,13 @@ export interface TerminalVelocityRuntime {
   /** Whether the phone lies on Sergels torg to be picked up: true until the player has it.
    * App owns that, as a saved story flag; the runtime only draws it and reports the reach. */
   setPhonePickupAvailable(available: boolean): void;
+  /** Whether the GPS still lies at Kaknästornet (gpsPickup.ts). */
+  setGpsPickupAvailable(available: boolean): void;
+  /** The HUD's GPS (HudGps), which the runtime draws and writes; null detaches it. */
+  setGps(element: HTMLElement | null): void;
+  /** The way it shows along the streets, in local metres; null for none. */
+  setGpsRoute(path: readonly LocalPoint[] | null): void;
+  setGpsSpan(span: GpsSpan): void;
   setInspectorEnabled(enabled: boolean): void;
   /** Where the inspector reads: under this point of the page, or at INSPECTION_AIM_HEIGHT
    * until a pointer has been over it (a touch screen's never is). */
@@ -710,6 +721,8 @@ interface RuntimeOptions {
   /** The player picked the phone up off Sergels torg (phonePickup.ts). Once: the runtime
    * stops offering it as it fires, and App records it as a story flag. */
   onPhoneFound: () => void;
+  /** The player picked the GPS up at Kaknästornet. Once, as the phone. */
+  onGpsFound: () => void;
   onInspection: (hit: InspectionHit | null) => void;
   /** The weapon in hand, the walker's health and the fight's tally (combat/), for the HUD.
    * Fired only on change; health is whole points, so regeneration is a handful a second. */
@@ -1098,6 +1111,7 @@ function gtaControls(input: PlayerInputState, kind: GtaVehicleKind): GtaVehicleC
 /** Where the phone lies, locally. Fixed for the process, as WORLD_ORIGIN is: away from
  * home it is in Stockholm all the same, far out of anyone's reach. */
 const PHONE_PICKUP_POINT = lngLatToLocal(WORLD_ORIGIN, PHONE_PICKUP_LOCATION);
+const GPS_PICKUP_POINT = lngLatToLocal(WORLD_ORIGIN, GPS_PICKUP_LOCATION);
 /** The sun's path over the place this page plays: home's own at home, otherwise one for the
  * origin's latitude, high near the equator and in the north south of it (timeOfDay.ts). */
 const SUN_PATH = AT_HOME ? HOME_SUN_PATH : sunPathFor(WORLD_ORIGIN.lat);
@@ -1264,6 +1278,12 @@ interface RuntimeControl {
   lookFor: LookTargets | null;
   /** See setPhonePickupAvailable. */
   phonePickupAvailable: boolean;
+  gpsPickupAvailable: boolean;
+  gps: GpsScreen | null;
+  gpsElement: HTMLElement | null;
+  /** Kept here as well, for a GPS that is attached after they are set. */
+  gpsRoute: readonly LocalPoint[] | null;
+  gpsSpan: GpsSpan;
   inspectorPointer: { x: number; y: number } | null;
   inspectorMoved: boolean;
   /** See holdInspection. Its own point: on a touch screen the reading goes back to the middle
@@ -1593,7 +1613,7 @@ function WorldScene({
   setCanvasDpr,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel' | 'onOpeningReady'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onGpsFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel' | 'onOpeningReady'>;
   onReady: (api: SceneApi) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCanvasDpr: (dpr: number) => void;
@@ -2044,7 +2064,8 @@ function WorldScene({
   /** The clock the world animates by, at the last frame, for a press between frames. */
   const animationClockRef = useRef(0);
   /** The phone lying on Sergels torg until it is picked up. */
-  const phonePickupRef = useRef<PhonePickupModel | null>(null);
+  const phonePickupRef = useRef<PickupModel | null>(null);
+  const gpsPickupRef = useRef<PickupModel | null>(null);
   const horseRef = useRef<THREE.Group | null>(null);
   /** The boxman (boxmanModel.ts), the walker's body once its GLB has loaded. The pill's
    * capsule stands in until then, and is hidden for good once it has. */
@@ -2159,6 +2180,8 @@ function WorldScene({
   /** Whether the rider is in conversation with the bus driver — see onDriverDialogue. */
   const driverDialogueOpenRef = useRef(false);
   const driverErrandRef = useRef<DriverErrand>('none');
+  /** When, on the animation clock, the rider was last found up and free with the errand due. */
+  const driverHintFromRef = useRef<number | null>(null);
   const setDriverDialogueRef = useRef<(open: boolean) => void>(() => {});
   /** Whether the talk-to-the-driver prompt is up, as the last frame's proximity test found
    * it. E reads this rather than testing again, the way it reads campListenerRef. */
@@ -2799,6 +2822,11 @@ function WorldScene({
     phonePickup.group.visible = false;
     phonePickupRef.current = phonePickup;
     scene.add(phonePickup.group);
+    const gpsPickup = createGpsPickupModel();
+    gpsPickup.group.position.set(GPS_PICKUP_POINT.x, 0, GPS_PICKUP_POINT.z);
+    gpsPickup.group.visible = false;
+    gpsPickupRef.current = gpsPickup;
+    scene.add(gpsPickup.group);
     // Only while the form can be entered: nobody could see it otherwise. The horse is gated
     // the same way.
     if (PLAYER_FORMS.blob) {
@@ -6364,6 +6392,8 @@ function WorldScene({
       trainSeatRef.current = null;
       phonePickup.dispose();
       phonePickupRef.current = null;
+      gpsPickup.dispose();
+      gpsPickupRef.current = null;
       personBall.dispose();
       blobBall.dispose();
       personBallRef.current = null;
@@ -7514,6 +7544,11 @@ function WorldScene({
         callbacksRef.current.onPhoneFound();
         sayRef.current('A phone. Somebody dropped it here. It still has signal.');
       }
+      if (control.gpsPickupAvailable && phoneInReach(body.position.x, body.position.z, GPS_PICKUP_POINT.x, GPS_PICKUP_POINT.z)) {
+        control.gpsPickupAvailable = false;
+        callbacksRef.current.onGpsFound();
+        sayRef.current('A GPS. Press it to choose where it guides you.');
+      }
     }
     // Every tick in every mode, so a rest on the bus or in the car refills it as well.
     staminaRef.current = stepStamina(staminaRef.current, ballClimbed, dt);
@@ -8342,12 +8377,16 @@ function WorldScene({
     // What the ENTER button floats over this frame, if anything — set below alongside the
     // matching E prompt, so the button and the prompt can never disagree.
     let enterTarget: { object: THREE.Object3D; label: string; lift: number } | null = null;
+    if (driverErrandRef.current !== 'due' || openingHoldRef.current === 'holding' || openingSeatRef.current.phase !== 'none') {
+      driverHintFromRef.current = null;
+    } else driverHintFromRef.current ??= state.clock.elapsedTime;
     if (currentPhase === 'driving') {
       // Nothing while sat in the opening's seat: there is nothing to do there but wait for
       // the rider to get up by themselves (OPENING_AUTO_GET_UP_SECONDS).
       setHintRef.current(openingSeatRef.current.phase !== 'none' ? null : drivingHint(
         openingHoldRef.current, driverInReachRef.current && !driverDialogueOpenRef.current, busDoorInReachRef.current,
-        driverErrandRef.current === 'due', driverDialogueOpenRef.current,
+        driverErrandRef.current === 'due',
+        driverDialogueOpenRef.current || state.clock.elapsedTime - (driverHintFromRef.current ?? Infinity) < DRIVER_FIRST_HINT_DELAY,
       ));
     } else if (currentPhase === 'braking') {
       setHintRef.current('PULLING IN…');
@@ -8680,6 +8719,13 @@ function WorldScene({
         && Math.hypot(active.position.x - PHONE_PICKUP_POINT.x, active.position.z - PHONE_PICKUP_POINT.z) <= PHONE_DRAW_DISTANCE;
       phonePickup.group.visible = near;
       if (near) phonePickup.update(groundHeightAt(PHONE_PICKUP_POINT.x, PHONE_PICKUP_POINT.z), state.clock.elapsedTime);
+    }
+    const gpsPickup = gpsPickupRef.current;
+    if (gpsPickup) {
+      const near = control.gpsPickupAvailable
+        && Math.hypot(active.position.x - GPS_PICKUP_POINT.x, active.position.z - GPS_PICKUP_POINT.z) <= PHONE_DRAW_DISTANCE;
+      gpsPickup.group.visible = near;
+      if (near) gpsPickup.update(groundHeightAt(GPS_PICKUP_POINT.x, GPS_PICKUP_POINT.z), state.clock.elapsedTime);
     }
 
     // The fight, drawn on the simulation's clock, the one its ticks were stamped with, so
@@ -9174,6 +9220,7 @@ function WorldScene({
     // The canvas's size as R3F keeps it: reading it off the element after the buttons above
     // were moved would force a layout every frame.
     control.placeTags?.place(state.camera, state.size.width, state.size.height);
+    control.gps?.update(time, currentDataRef.current, active.position.x, active.position.z, activeHeading, control.lookFor);
 
 
     // Render budget: sampled every frame (cheap), but the near-tier re-scan is
@@ -9347,6 +9394,7 @@ function WorldScene({
         state.camera,
         (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndexRef.current),
         control.lookFor,
+        control.gpsElement,
       );
       if (bus && busModelRef.current && isBusShown(busModelRef.current)) {
         setBusProximity(
@@ -9647,7 +9695,7 @@ function TerminalVelocityScene({
   onReady,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel' | 'onOpeningReady'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onGpsFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel' | 'onOpeningReady'>;
   onReady: (api: SceneApi) => void;
 }) {
   const [shadowsEnabled, setShadowsEnabled] = useState(true);
@@ -9702,7 +9750,7 @@ function TerminalVelocityScene({
 
 export function createTerminalVelocityRuntime({
   host, onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
-  onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onWakeUpKey, onPhoneFound, onInspection, onCombat, onCombatSound, onRainSound,
+  onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onWakeUpKey, onPhoneFound, onGpsFound, onInspection, onCombat, onCombatSound, onRainSound,
   onPlaceMemory, onInventory, onFuel, onOpeningReady, initialStamina, initialPlaces, initialInventory, startPlace,
   onMultiplayer, onChat,
 }: RuntimeOptions): TerminalVelocityRuntime {
@@ -9744,6 +9792,11 @@ export function createTerminalVelocityRuntime({
     // Not until App says so: lying on the plaza before App has read the saved story would
     // let a player who already has it pick it up again.
     phonePickupAvailable: false,
+    gpsPickupAvailable: false,
+    gps: null,
+    gpsElement: null,
+    gpsRoute: null,
+    gpsSpan: 'mid',
     inspectorPointer: null,
     inspectorMoved: false,
     inspectorHold: null,
@@ -9768,7 +9821,7 @@ export function createTerminalVelocityRuntime({
   // pill's first line, and onStamina would at the first frame.
   const callbacks = {
     onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
-    onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onWakeUpKey, onPhoneFound, onInspection, onCombat, onCombatSound, onRainSound,
+    onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onWakeUpKey, onPhoneFound, onGpsFound, onInspection, onCombat, onCombatSound, onRainSound,
     onPlaceMemory, onInventory, onFuel, onOpeningReady,
   };
   const performanceCaptureStart = createDeferredPerformanceCaptureStart();
@@ -9971,6 +10024,23 @@ export function createTerminalVelocityRuntime({
     },
     setPhonePickupAvailable(available) {
       control.phonePickupAvailable = available;
+    },
+    setGpsPickupAvailable(available) {
+      control.gpsPickupAvailable = available;
+    },
+    setGps(element) {
+      control.gpsElement = element;
+      control.gps = element && createGpsScreen(element);
+      control.gps?.setRoute(control.gpsRoute);
+      control.gps?.setSpan(control.gpsSpan);
+    },
+    setGpsRoute(path) {
+      control.gpsRoute = path;
+      control.gps?.setRoute(path);
+    },
+    setGpsSpan(span) {
+      control.gpsSpan = span;
+      control.gps?.setSpan(span);
     },
     setInspectorEnabled(enabled) {
       control.inspectorEnabled = enabled;

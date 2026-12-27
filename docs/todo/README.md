@@ -27,7 +27,7 @@ struck through where it stands until the file is next tidied.
 | [Vehicles](vehicles.md) | The spawnable gta11 vehicles: seats, water, saving, pointer lock. |
 | [Ball and stamina](player-forms.md) | The ball and blob forms, stamina, and colliding with the parked bus. |
 | [Combat](combat.md) | Enemies and weapons: pathfinding, collision gaps, the weapon models, sound and saving. |
-| [Inventory](inventory.md) | What is carried: the GPS, dropping into the world, loot tuning, the panel on touch. |
+| [Inventory](inventory.md) | What is carried: showing the GPS, dropping into the world, loot tuning, the panel on touch. |
 | [Camera](camera.md) | Camera rigs, the opening film and sightlines, with a few items filed beside them. |
 | [Interface](interface.md) | Boarding the car, the boxman's clips, shadow redraws and the HUD notice. |
 | [Testing](testing.md) | Test coverage and the e2e harness. |

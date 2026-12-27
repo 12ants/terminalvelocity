@@ -33,12 +33,15 @@ interface OverMapProps {
   /** The other players in a multiplayer room, as a named marker each in the colour their
    * name tag has in the world. Read once at open, like the first view. */
   friends?: ReadonlyArray<{ id: string; name: string; lng: number; lat: number }>;
-  onSelect: (lng: number, lat: number) => void;
+  /** What a choice does, as the heading says it. */
+  title?: string;
+  /** `label` is the preset's, when it was one. */
+  onSelect: (lng: number, lat: number, label?: string) => void;
   onClose: () => void;
 }
 
 export function OverMap({
-  initialLng, initialLat, initialZoom = 13, showMarker = true, choice, friends, onSelect, onClose,
+  initialLng, initialLat, initialZoom = 13, showMarker = true, choice, friends, title = 'Teleport anywhere', onSelect, onClose,
 }: OverMapProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -91,9 +94,9 @@ export function OverMap({
   }, []);
 
   return (
-    <div ref={dialogRef} className="overlay-panel column" role="dialog" aria-modal="true" aria-label="Teleport anywhere" tabIndex={-1}>
+    <div ref={dialogRef} className="overlay-panel column" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
       <div className="map-header">
-        <span>📍 Teleport anywhere</span>
+        <span>📍 {title}</span>
         <button onClick={onClose} className="btn-close" aria-label="Close map">✕</button>
       </div>
 
@@ -127,7 +130,7 @@ export function OverMap({
         {TELEPORT_LOCATIONS.map((location) => (
           <button
             key={location.label}
-            onClick={() => onSelect(location.lng, location.lat)}
+            onClick={() => onSelect(location.lng, location.lat, location.label)}
             className="preset-btn"
           >
             {location.label}

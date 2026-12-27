@@ -5,6 +5,7 @@
  */
 import type { PoiKind } from '@/world/providers/poiSearch';
 import type { LngLat } from '@/world/types';
+import { GPS_PICKUP_LOCATION } from './quests/gpsPickup';
 
 export type LookForType =
   | 'landmark' | 'gas' | 'food' | 'cafe' | 'bar' | 'grocery' | 'shop' | 'hotel' | 'train' | 'bus'
@@ -71,7 +72,7 @@ export interface LedPlace extends LngLat {
 
 /** Where the bus driver sends the player (DriverDialogue). */
 export const KAKNASTORNET: LedPlace = {
-  id: 'story:kaknastornet', name: 'Kaknästornet', errand: 'Buy a GPS', lng: 18.12676, lat: 59.33473,
+  id: 'story:kaknastornet', name: 'Kaknästornet', errand: 'Get a GPS', ...GPS_PICKUP_LOCATION,
 };
 
 /** What the place tags show in place of the ordinary names while something is looked for. */

@@ -75,7 +75,7 @@ describe('OverMap', () => {
     );
 
     fireEvent.click(screen.getByText('Gamla Stan'));
-    expect(onSelect).toHaveBeenCalledWith(18.0717, 59.3257);
+    expect(onSelect).toHaveBeenCalledWith(18.0717, 59.3257, 'Gamla Stan');
   });
 
 });

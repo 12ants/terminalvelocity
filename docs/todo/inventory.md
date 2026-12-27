@@ -5,9 +5,8 @@ What the player carries (`src/game/inventory/`, 2026-11-27). Part of the
 a `logs/` entry. Built in `logs/2026-11-27-inventory.md`
 from `superpowers/specs/2026-11-27-inventory-design.md`.
 
-- **No GPS.** The `key` kind exists for one, but nothing hands it out, and the bonfire's
-  phone-for-GPS trade is unbuilt. When it is, the phone stays a story flag: the trade
-  clears the flag and adds the GPS.
+- **The GPS is not listed.** It is a story flag (`gps:found`), as the phone is, but the panel
+  shows only the phone. The `key` kind is still used by nothing.
 - **Drop throws away.** Nothing is left lying in the world, so a dropped pistol is gone for
   good. Dropping into the world would need a pickup for every kind of item, not only the
   ammunition the boxes leave.
