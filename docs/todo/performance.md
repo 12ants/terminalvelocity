@@ -222,3 +222,9 @@ Profile of a Nacka build (about 20 s CPU over 3 builds): GC 4.3 s, Clipper wasm 
 - Cache per-tile surface outlines across streamed snapshots; cut short-lived arrays in
   the surface jobs (GC is the largest single cost).
 - Check the 17 s teleport surface build on a real GPU.
+
+## Far bridge decks (2026-12-27)
+
+- The decks past 200 m are the largest street part left at Sergels torg: about 19,600
+  triangles in a picture. The simplifier barely helps (115,500 to 81,200 built); a plain far
+  model of a deck would ([log](../logs/2026-12-27-slabs-along-the-street.md)).

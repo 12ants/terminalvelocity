@@ -5,8 +5,8 @@ import {
   curvesThatCut,
   differencePaths,
   offsetPaths,
-  type OutlinePlace,
-  outlinePlace,
+  outlineGuide,
+  TURN_STEPS,
   partitionPolygons,
   partitionPolygonsJob,
   polygonArea,
@@ -84,22 +84,32 @@ describe('polygonOps', () => {
     expect(differencePaths(big, [])).toBe(big);
   });
 
-  it('places a point by its distance off an outline and its way round it', () => {
-    // A square ring, 10 m a side, walked from the origin along +x first.
-    const square: Polygon = { outer: [{ x: 0, z: 0 }, { x: 10, z: 0 }, { x: 10, z: 10 }, { x: 0, z: 10 }], holes: [] };
-    const place = outlinePlace([square], 3);
-    const out: OutlinePlace = { distance: 0, along: 0 };
-    place(4, -2, out);
-    expect(out.distance).toBeCloseTo(2, 6);
-    expect(out.along).toBeCloseTo(4, 6);
-    // On round the corner: the second side's start is the first's length.
-    place(12, 3, out);
-    expect(out.distance).toBeCloseTo(2, 6);
-    expect(out.along).toBeCloseTo(13, 6);
-    // Out of reach: no place at all.
-    place(20, 5, out);
-    expect(out.distance).toBe(Infinity);
-    expect(out.along).toBeNaN();
+  it('says how far off an outline a point is, and which way the outline runs there', () => {
+    // A street's end, 40 m by 10, its far corners cut off a metre each.
+    const outline: Polygon = { outer: [{ x: 0, z: 0 }, { x: 40, z: 0 }, { x: 40, z: 9 }, { x: 39, z: 10 }, { x: 1, z: 10 }, { x: 0, z: 9 }], holes: [] };
+    const guide = outlineGuide([outline], 6);
+    expect(guide.distanceAt(4, -2)).toBeCloseTo(2, 6);
+    expect(guide.turnAt(4, -2)).toBe(0);
+    // Square to it is the same way for a square slab.
+    expect(guide.turnAt(42, 5)).toBe(0);
+    // A cut corner is nearest here, but short: the long sides beside it say.
+    expect(guide.turnAt(40.5, 10.5)).toBe(0);
+    // Out of reach there is nothing to go by.
+    expect(guide.distanceAt(60, 5)).toBe(Infinity);
+    expect(guide.turnAt(60, 5)).toBe(-1);
+    // Nor by an edge that is only a tile's.
+    expect(outlineGuide([outline], 6, () => true).turnAt(4, -2)).toBe(-1);
+  });
+
+  it('turns by steps with an outline that is not square to the world, and with a curve', () => {
+    const at = (degrees: number, radius: number) => ({ x: Math.cos(degrees * Math.PI / 180) * radius, z: Math.sin(degrees * Math.PI / 180) * radius });
+    const slanted: Polygon = { outer: [{ x: 0, z: 0 }, at(30, 50), { x: at(30, 50).x + at(120, 10).x, z: at(30, 50).z + at(120, 10).z }, at(120, 10)], holes: [] };
+    expect(outlineGuide([slanted], 6).turnAt(at(30, 25).x, at(30, 25).z)).toBe(30 / (90 / TURN_STEPS));
+    // A bend in sides of 1.7 m each: short one by one, one long side together.
+    const bend: Polygon = { outer: [...Array.from({ length: 21 }, (_, step) => at(step * 2, 50)), ...Array.from({ length: 21 }, (_, step) => at(40 - step * 2, 40))], holes: [] };
+    const guide = outlineGuide([bend], 6);
+    expect(guide.turnAt(at(11, 51).x, at(11, 51).z)).toBe(2);
+    expect(guide.turnAt(at(31, 51).x, at(31, 51).z)).toBe(6);
   });
 
   describe('cutting along curves', () => {
