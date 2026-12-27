@@ -2,10 +2,10 @@
 
 Part of the [progress folder](README.md). 
 
-- Enemies and weapons, off until switched on (Settings > Game > Enemies, or K). Red boxes
-  spawn 24-40 m round the walker, dry and in the open, and close in. They walk along a
-  wall that stops them and turn back at a corner, and hurt the walker on contact. At no
-  health it is knocked down: the boxes are cleared, health comes back, and spawning
+- Enemies and weapons, off until switched on (Settings > Game > Enemies, or K). Bearmen, two
+  at most, spawn 24-40 m round the walker, dry and in the open, and close in. They walk along
+  a wall that stops them and turn back at a corner, and hurt the walker on contact. At no
+  health it is knocked down: the enemies are cleared, health comes back, and spawning
   pauses. 1, 2 and 3 draw a crowbar, a pistol and a shotgun; the left button or R attacks
   (touch: ARM and FIRE).
 - At night, in some places, others come instead (`haunts.ts`, `nightMinds.ts`): zombies and a
@@ -23,5 +23,5 @@ Part of the [progress folder](README.md).
 - Animals and horses can be shot, struck and run over too, enemies or no enemies
   ([wildlife](wildlife.md)).
 - The fight is heard, from sounds made in the browser (`game/audio/combatSounds.ts`, with
-  a Sound effects switch), and vehicles take part: a parked one blocks the boxes, and a
+  a Sound effects switch), and vehicles take part: a parked one blocks the enemies, and a
   car, the bus or a train going faster than a walk runs one over.

@@ -148,10 +148,10 @@ describe('animals', () => {
     expect(above.hurt).toBe(0);
   });
 
-  it('draw no fire off a box, or off something nearer in the way', () => {
+  it('draw no fire off an enemy, or off something nearer in the way', () => {
     const fox = animal('fox', 12, -0.8);
     const first = setup({ quarry: [fox] });
-    first.combat.spawnEnemyAt(0.6, 14, 0, 0, 0, 'box');
+    first.combat.spawnEnemyAt(0.6, 14, 0, 0, 0);
     first.combat.selectWeapon('pistol');
     first.run(DT * 2, { trigger: true, enemiesOn: true });
     expect(first.combat.lastHit()?.what).toBe('enemy');
@@ -312,11 +312,11 @@ describe('guns', () => {
     expect(combat.ledger.destroyedCount()).toBe(0);
   });
 
-  it('kills a box a little off the aim through the assist, and counts it', () => {
+  it('kills an enemy a little off the aim through the assist, and counts it', () => {
     const { combat, run, now } = setup();
     const enemy = combat.spawnEnemyAt(Math.sin(0.07) * 15, Math.cos(0.07) * 15, 0, 0, now());
     combat.selectWeapon('pistol');
-    run(WEAPONS.pistol.cooldown * 2 + DT, { trigger: true, enemiesOn: true });
+    run(WEAPONS.pistol.cooldown * Math.ceil(ENEMY_SPECS.bearman.maxHp / WEAPONS.pistol.damage), { trigger: true, enemiesOn: true });
     expect(enemy.diedAt).not.toBeNull();
     expect(combat.director.kills).toBe(1);
     expect(combat.reading(true).kills).toBe(1);
@@ -371,14 +371,15 @@ describe('guns', () => {
 });
 
 describe('the crowbar', () => {
-  it('hits a box within reach, twice to kill, and not one out of reach', () => {
+  it('hits an enemy within reach, down to its death, and not one out of reach', () => {
     const { combat, run, now } = setup();
     const near = combat.spawnEnemyAt(0, 1.6, 0, 0, now());
     const far = combat.spawnEnemyAt(4, 6, 0, 0, now());
     combat.selectWeapon('crowbar');
     run(DT, { trigger: true, enemiesOn: true });
-    expect(near.hp).toBe(ENEMY.maxHp - WEAPONS.crowbar.damage);
-    expect(far.hp).toBe(ENEMY.maxHp);
+    expect(near.hp).toBe(ENEMY_SPECS.bearman.maxHp - WEAPONS.crowbar.damage);
+    expect(far.hp).toBe(ENEMY_SPECS.bearman.maxHp);
+    near.hp = 1;
     run(WEAPONS.crowbar.cooldown + DT * 2, { trigger: true, enemiesOn: true });
     expect(near.diedAt).not.toBeNull();
     expect(far.diedAt).toBeNull();
@@ -477,12 +478,12 @@ describe('the inventory', () => {
   });
 });
 
-describe('ammunition dropped by a box', () => {
+describe('ammunition dropped by an enemy', () => {
   const tick = (combat: ReturnType<typeof setup>['combat'], t: number, overrides: Partial<CombatTickInput> = {}) => combat.tick({
     now: t, dt: DT, position: new THREE.Vector3(), aimYaw: 0, aimPitch: 0, walkerBody: null,
     onFoot: true, armed: true, trigger: false, enemiesOn: true, random: () => 0, ...overrides,
   });
-  /** Kills a box at (0, 1.5) with the crowbar, which drops what random() = 0 decides. */
+  /** Kills one at (0, 1.5) with the crowbar, which drops what random() = 0 decides. */
   const killOne = (state: ReturnType<typeof setup>) => {
     const enemy = state.combat.spawnEnemyAt(0, 1.5, 0, 0, 0);
     state.combat.selectWeapon('crowbar');
@@ -491,7 +492,7 @@ describe('ammunition dropped by a box', () => {
     expect(enemy.diedAt).not.toBeNull();
   };
 
-  it('is left where the box died, and picked up by walking onto it', () => {
+  it('is left where the enemy died, and picked up by walking onto it', () => {
     const state = setup();
     killOne(state);
     expect(state.combat.pickups()).toHaveLength(1);
@@ -555,7 +556,8 @@ describe('sounds', () => {
 
     const enemy = combat.spawnEnemyAt(0, 1.5, 0, 0, t);
     t += WEAPONS.crowbar.cooldown;
-    expect(new Set(tick({}))).toEqual(new Set(['swing', 'thud', 'hit']));
+    expect(new Set(tick({}))).toEqual(new Set(['swing', 'thud', 'hit', 'hurt']));
+    enemy.hp = 1;
     t += WEAPONS.crowbar.cooldown;
     expect(tick({})).toContain('kill');
     expect(enemy.diedAt).not.toBeNull();
@@ -579,7 +581,7 @@ describe('sounds', () => {
   it('hears the walker hurt, and knocked down', () => {
     const { combat, now } = setup();
     let t = now();
-    for (let i = 0; i < 6; i += 1) combat.spawnEnemyAt(Math.sin(i) * 1.1, Math.cos(i) * 1.1, 0, 0, t);
+    for (let i = 0; i < 2; i += 1) combat.spawnEnemyAt(Math.sin(i * 3) * 1.1, Math.cos(i * 3) * 1.1, 0, 0, t);
     const heard = new Set<string>();
     for (let i = 0; i < 600 && !heard.has('down'); i += 1) {
       t += DT;
@@ -596,10 +598,10 @@ describe('sounds', () => {
 describe('enemies', () => {
   it('spawn on the ring while switched on and on foot, and are cleared when switched off', () => {
     const { combat, run } = setup();
-    run(ENEMY.spawnInterval * 2 + DT * 3, { enemiesOn: true });
-    expect(combat.director.enemies.length).toBe(3);
+    run(ENEMY.bearmanSpawnInterval + DT * 3, { enemiesOn: true });
+    expect(combat.director.enemies.length).toBe(2);
     const [first] = combat.director.enemies;
-    expect(Math.hypot(first.x, first.z)).toBeGreaterThan(ENEMY.spawnMinRadius - ENEMY.speed * ENEMY.spawnInterval * 3);
+    expect(Math.hypot(first.x, first.z)).toBeGreaterThan(ENEMY.spawnMinRadius - ENEMY_SPECS.bearman.sprintSpeed * (ENEMY.bearmanSpawnInterval + 1));
     run(DT, { enemiesOn: false });
     expect(combat.director.enemies).toHaveLength(0);
   });
@@ -627,7 +629,7 @@ describe('enemies', () => {
   it('knock the walker down, which clears them, refills health and pauses spawning', () => {
     const { combat, run, now } = setup();
     for (let i = 0; i < 4; i += 1) combat.spawnEnemyAt(Math.sin(i * 1.5) * 1.2, Math.cos(i * 1.5) * 1.2, 0, 0, now());
-    run(1.5, { enemiesOn: true, armed: false });
+    run(1, { enemiesOn: true, armed: false });
     expect(combat.health.hp).toBeLessThan(PLAYER_HEALTH.max);
     run(12, { enemiesOn: true, armed: false });
     expect(combat.health.downs).toBeGreaterThanOrEqual(1);
@@ -647,13 +649,13 @@ describe('enemies', () => {
     run(0.5, { enemiesOn: true, onFoot: false });
     expect(enemy.diedAt).not.toBeNull();
     expect(combat.director.kills).toBe(1);
-    expect(enemy.knockZ).toBeLessThan(-5);
+    expect(enemy.knockZ).toBeLessThan(-3);
   });
 
   it('are nudged, not run over, by a car rolling at a walk, and go round one parked', () => {
     const { physics, combat, run, now } = setup();
     const enemy = combat.spawnEnemyAt(0, 20, 0, 0, now());
-    // Parked across the box's way to the walker: 6 m wide, 2 m deep.
+    // Parked across the enemy's way to the walker: 6 m wide, 2 m deep.
     const car = createBody({
       id: 'vehicle:car', mass: 1250, colliders: [collider(box(3, 0.7, 1), new THREE.Vector3(0, 0.7, 0))],
       position: new THREE.Vector3(0, 0, 10), userData: { category: CATEGORY_CAR },
@@ -676,16 +678,12 @@ describe('enemies', () => {
     expect(combat.health.hp).toBe(PLAYER_HEALTH.max);
   });
 
-  it('mixes bearmen into spawns up to the cap and lets weapons and cars kill them', () => {
+  it('are bearmen up to the cap, which weapons and cars kill', () => {
     const { physics, combat, run, now } = setup();
-    // random() = 0 always rolls bearman until maxBearmen are alive, then boxes.
-    run(ENEMY.spawnInterval * 3 + DT * 3, { enemiesOn: true, random: () => 0 });
-    const bearmen = combat.director.enemies.filter((e) => e.kind === 'bearman');
-    const boxes = combat.director.enemies.filter((e) => e.kind === 'box');
-    expect(bearmen).toHaveLength(ENEMY.maxBearmen);
-    expect(boxes.length).toBeGreaterThanOrEqual(1);
+    run(ENEMY.bearmanSpawnInterval + 1, { enemiesOn: true });
+    expect(combat.director.enemies.map(({ kind }) => kind)).toEqual(Array(ENEMY.maxBearmen).fill('bearman'));
 
-    // Pistol kills a bearman spawned ahead (takes more shots than a box).
+    // Pistol kills a bearman spawned ahead (takes several shots).
     combat.clearEnemies(now());
     const bear = combat.spawnEnemyAt(0, 10, 0, 0, now(), 'bearman');
     combat.selectWeapon('pistol');
@@ -713,7 +711,7 @@ describe('enemies', () => {
     const random = () => { roll = (roll + 0.618) % 1; return roll; };
     const { combat, run } = setup({ hauntAt: () => 'graves' });
     run(8, { enemiesOn: true, random });
-    expect(combat.director.enemies.every(({ kind }) => kind === 'box' || kind === 'bearman')).toBe(true);
+    expect(combat.director.enemies.every(({ kind }) => kind === 'bearman')).toBe(true);
     const night = setup({ hauntAt: () => 'graves' });
     night.run(8, { enemiesOn: true, night: 1, random });
     const kinds = night.combat.director.enemies.map(({ kind }) => kind);
@@ -721,7 +719,7 @@ describe('enemies', () => {
     expect(kinds.every((kind) => kind === 'zombie' || kind === 'stalker')).toBe(true);
     const street = setup({ hauntAt: () => null });
     street.run(5, { enemiesOn: true, night: 1, random });
-    expect(street.combat.director.enemies.some(({ kind }) => kind === 'box')).toBe(true);
+    expect(street.combat.director.enemies.some(({ kind }) => kind === 'bearman')).toBe(true);
     // Morning: they fall, and are nobody's kill.
     night.run(1, { enemiesOn: true, night: 0, onFoot: false, random });
     expect(night.combat.director.enemies).toHaveLength(0);

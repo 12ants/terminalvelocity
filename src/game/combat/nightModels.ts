@@ -54,7 +54,7 @@ export function createNightModels(): NightModels {
   geometry.setAttribute('color', color);
   geometry.setIndex(index);
   geometry.setDrawRange(0, 0);
-  // A little self-lit, as the boxes are: an unlit wood at night would hide them entirely.
+  // A little self-lit, as the bearmen are: an unlit wood at night would hide them entirely.
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, emissive: 0x0b0d10 });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'combat:night';

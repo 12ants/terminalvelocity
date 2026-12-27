@@ -4,7 +4,7 @@
  * walker is a body in the vehicle's way; a peer's car passes through the stand-in of this
  * walker on the driver's page and hurts nobody there.
  *
- * Found the way combat's runOver finds boxes: a probe body stood where the walker is, tested
+ * Found the way combat's runOver finds enemies: a probe body stood where the walker is, tested
  * against each fast mover. The probe is wider than the walker, since the character
  * controller pushes the walker out of a solid before this runs and a strict test would only
  * ever see them touching.

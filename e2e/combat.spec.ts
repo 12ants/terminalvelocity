@@ -33,7 +33,7 @@ test('the pistol, given and loaded, kills an enemy, and the HUD and the inventor
   expect(await page.evaluate(() => window.__TERMINALVELOCITY_COMBAT__!.spawnAhead(6))).toBe(true);
   await page.keyboard.down('r');
   try {
-    // Three pistol hits at 0.28 s a shot is under a second of game time, which under
+    // A magazine at 0.28 s a shot is under two seconds of game time, which under
     // software WebGL can be many seconds of wall clock.
     await expect.poll(async () => (await combat()).kills, { timeout: 120_000 }).toBeGreaterThanOrEqual(1);
   } finally {
@@ -42,7 +42,7 @@ test('the pistol, given and loaded, kills an enemy, and the HUD and the inventor
   expect((await combat()).shots).toBeGreaterThanOrEqual(3);
   await expect(page.getByText(/^KILLS [1-9]/)).toBeVisible();
   // A round a shot, out of the inventory; the HUD and the panel read the same count. Not
-  // an exact one: a box killed at arm's length can leave rounds at the walker's feet.
+  // an exact one: one killed at arm's length can leave rounds at the walker's feet.
   const left = (await combat()).ammo!;
   await expect(page.getByText(`PISTOL ${left}`, { exact: true })).toBeVisible();
 
