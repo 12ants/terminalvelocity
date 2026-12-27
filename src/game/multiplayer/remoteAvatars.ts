@@ -13,8 +13,10 @@ import * as THREE from 'three';
 import { loadBoxmanModel, type BoxmanModel } from '@/game/player/boxmanModel';
 import { CHARACTERS, DEFAULT_CHARACTER, type CharacterId } from '@/game/player/characterCatalog';
 import { BUS_DIMENSIONS, BUS_SCALE } from '@/game/vehicles/busGeometry';
-import { GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
-import { instantiateGtaVehicleScene, readGtaVehicleMetadata } from '@/game/vehicles/gtaVehicleModel';
+import { GTA_VEHICLES } from '@/game/vehicles/gtaVehicleCatalog';
+import { boatOfVariant } from '@/game/vehicles/boatCatalog';
+import { boatMetadata, createBoatScene } from '@/game/vehicles/boatModel';
+import { instantiateGtaVehicleScene, readGtaVehicleMetadata, type FileVehicleKind } from '@/game/vehicles/gtaVehicleModel';
 import { instantiateTrafficScene, prepareTrafficModel, trafficOfVariant } from '@/game/vehicles/trafficVehicles';
 import { attachGtaVehicleLights, type GtaVehicleLights } from '@/game/vehicles/vehicleLightRig';
 import { prepareWinnebagoScene } from '@/game/vehicles/winnebagoModel';
@@ -26,7 +28,7 @@ import { seatCapacity, seatPosition, standingClaims, type SeatClaimOf, type Seat
 
 /** The vehicles with a real model a peer can show. The rest (train, horse, the walking-pace
  * car) are boxes: their models come with the local player's physics. */
-const MODEL_KINDS = new Set(['bus', 'sedan', 'helicopter', 'airplane', 'winnebago', 'traffic']);
+const MODEL_KINDS = new Set(['bus', 'sedan', 'helicopter', 'airplane', 'winnebago', 'traffic', 'boat']);
 
 /** A vehicle's scene in metres with its origin where the local player's body is, and where
  * its driver sits in that frame. */
@@ -45,14 +47,15 @@ function driverOf(metadata: { seats: Array<{ driver: boolean; position: THREE.Ve
   return seat ? { x: seat.position.x, y: seat.position.y, z: seat.position.z } : FALLBACK_DRIVER;
 }
 
-/** The length of the ambient car a `traffic` ride's `variant` names, for its seat count. */
-function trafficLength(variant: number | null): number {
-  return trafficOfVariant(variant).model?.length ?? 4.2;
+/** The length of the ambient car or the boat a ride's `variant` names, for its seat count. */
+function variantLength(kind: string | null, variant: number | null): number | undefined {
+  if (kind === 'boat') return boatOfVariant(variant).model?.length;
+  return kind === 'traffic' ? trafficOfVariant(variant).model?.length ?? 4.2 : undefined;
 }
 
 /** How many people the vehicle a ride shows carries. */
 function rideCapacity(kind: string | null, variant: number | null): number {
-  return seatCapacity(kind, kind === 'traffic' ? trafficLength(variant) : undefined);
+  return seatCapacity(kind, variantLength(kind, variant));
 }
 
 /** The scene for a vehicle kind (and, for the ambient cars, which model), or null for a
@@ -76,7 +79,15 @@ export async function loadVehicleScene(kind: string, variant: number | null = nu
     const lights = attachGtaVehicleLights(holder, 'traffic', prepared.metadata, true);
     return { scene: holder, driver: driverOf(prepared.metadata), length: model.length, lights };
   }
-  const gtaKind = kind as GtaVehicleKind;
+  if (kind === 'boat') {
+    const { model, paint } = boatOfVariant(variant);
+    if (!model) return null;
+    const metadata = boatMetadata(model);
+    const holder = new THREE.Group();
+    holder.add(createBoatScene(model, paint));
+    return { scene: holder, driver: driverOf(metadata), length: model.length, lights: attachGtaVehicleLights(holder, 'boat', metadata, true) };
+  }
+  const gtaKind = kind as FileVehicleKind;
   const scene = await instantiateGtaVehicleScene(gtaKind);
   if (kind === 'winnebago') {
     const prepared = prepareWinnebagoScene(scene);
@@ -107,6 +118,7 @@ const RIDE_BOXES: Record<string, [number, number, number]> = {
   helicopter: [2.4, 2.8, 9],
   airplane: [10, 2.4, 8],
   traffic: [1.8, 1.4, 4.2],
+  boat: [2.1, 1, 5.5],
 };
 const FOOT_MODES = new Set(['foot', 'blob']);
 /** Below this a walker idles; above it runs, and sprints past the second. m/s. */
@@ -127,6 +139,10 @@ function rideBoxFor(mode: string, kind: string | null, variant: number | null = 
   // A library model is as long as its entry says: a spawned bus is no saloon-sized box,
   // which other pages would run into only in its middle.
   if (mode === 'vehicle' && kind === 'traffic') return libraryBox(variant);
+  if (mode === 'vehicle' && kind === 'boat') {
+    const { model } = boatOfVariant(variant);
+    if (model) return [model.beam, model.freeboard + model.draft, model.length];
+  }
   return (mode === 'vehicle' && kind ? RIDE_BOXES[kind] : RIDE_BOXES[mode]) ?? RIDE_BOXES.car;
 }
 
