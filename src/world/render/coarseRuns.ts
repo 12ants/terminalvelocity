@@ -41,6 +41,14 @@ export function loadSimplify(): Promise<Simplify | null> {
   return loading;
 }
 
+// Kept from piece to piece: a street has thousands, a few made each frame while driving.
+/** The geometry's vertex of each of the piece's own. */
+let vertices = new Uint32Array(0);
+let places = new Float32Array(0);
+let local = new Uint32Array(0);
+/** Hashed by place; one more than the piece's vertex there. */
+let table = new Uint32Array(0);
+
 /**
  * A coarser version of the triangles `corners` holds from `from` to `until`, written to `out`
  * from `at`; how many corners that is. Never more than there were.
@@ -57,13 +65,14 @@ export function coarsen(
   const kept = (detail.keep ?? []).filter(([name]) => name in geometry.attributes)
     .map(([name, component, slack = 0]) => ({ attribute: geometry.attributes[name] as THREE.BufferAttribute, component, slack }));
   const total = until - from;
-  /** The geometry's vertex of each of the piece's own. */
-  const vertices = new Uint32Array(total);
-  const places = new Float32Array(total * 3);
-  const local = new Uint32Array(total);
   const mask = (1 << Math.ceil(Math.log2(total * 2))) - 1;
-  /** Hashed by place; one more than the piece's vertex there. */
-  const table = new Uint32Array(mask + 1);
+  if (vertices.length < total) {
+    vertices = new Uint32Array(total);
+    places = new Float32Array(total * 3);
+    local = new Uint32Array(total);
+  }
+  if (table.length <= mask) table = new Uint32Array(mask + 1);
+  else table.fill(0, 0, mask + 1);
   let count = 0;
   let left = 0;
   const isSame = (one: number, other: number): boolean =>

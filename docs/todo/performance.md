@@ -165,10 +165,10 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
 - **The number of street lamps a street layer builds varies from run to run** (seen 2026-12-27 at
   Sergels Torg with `perf:build`, on unchanged code,
   [log](../logs/2026-12-27-bridge-edges-in-slices.md)), so its fingerprint cannot be compared.
-- **Memory clean-ups are the longest stops left on a drive** (2026-12-27,
-  [log](../logs/2026-12-27-a-map-piece-arrives-in-slices.md)): 40 to 90 ms with the processor
-  slowed three times. World building makes some 60% of the short-lived memory;
-  `withinSag` in `roads/bridgeRailings.ts` alone was 11%. The colliders of an arriving snapshot
+- **Large memory clean-ups are the longest stops left on a drive** (2026-12-27,
+  [log](../logs/2026-12-27-less-thrown-away-on-a-drive.md)): 40 to 90 ms with the processor
+  slowed three times. They follow what each new piece of map keeps for a while, some 200 MB in
+  36 s; the short-lived memory is a quarter less since. The colliders of an arriving snapshot
   (`buildingLayer.setWorld`, 15-20 ms) are still one slice.
 - **`perf:drive` is Node only.** It models a frame as a fixed draw cost plus the builder's
   pump; check the same drives in a browser (`perf:baseline`) and on a GPU before tuning

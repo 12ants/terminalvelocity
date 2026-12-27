@@ -27,6 +27,7 @@
  * the inspector's rays, and the shadow map draws it whole, for what throws a shadow into view
  * from outside it.
  */
+import { hypot2, hypot3 } from '@/world/hypot';
 import * as THREE from 'three';
 import { coarsen, loadSimplify, type CoarseDetail, type Simplify } from './coarseRuns';
 import type { LodFadeUniforms } from './lodFade';
@@ -147,7 +148,7 @@ const edgeOf = (mesh: THREE.Mesh): LodFadeUniforms | null => {
 /** Whether anything within `reach` of (x, z) may come inside `edge` before the player has
  * walked EDGE_MOVE. */
 const isInside = (edge: LodFadeUniforms, x: number, z: number, reach: number): boolean =>
-  Math.hypot(x - edge.uLodCenter.value.x, z - edge.uLodCenter.value.y) - reach < edge.uLodRadius.value + EDGE_MOVE;
+  hypot2(x - edge.uLodCenter.value.x, z - edge.uLodCenter.value.y) - reach < edge.uLodRadius.value + EDGE_MOVE;
 
 const isMeasured = (cut: Cut | undefined): boolean => !!cut && cut.boxed === cut.corners.length;
 
@@ -231,7 +232,7 @@ function sortUpright(cut: Cut, triangles: number): void {
     const y2 = position.getY(c) - y;
     const z2 = position.getZ(c) - z;
     const up = z1 * x2 - x1 * z2;
-    const isUpright = Math.abs(up) < UPRIGHT * Math.hypot(y1 * z2 - z1 * y2, up, x1 * y2 - y1 * x2);
+    const isUpright = Math.abs(up) < UPRIGHT * hypot3(y1 * z2 - z1 * y2, up, x1 * y2 - y1 * x2);
     const at = isUpright ? cut.back -= 3 : cut.front;
     if (!isUpright) cut.front += 3;
     corners[at] = a;
@@ -344,6 +345,9 @@ const isWithin = (watch: ViewWatch, reach: number, boxes: Float32Array, at: numb
 const isSeen = (watch: ViewWatch, reach: number, boxes: Float32Array, at: number): boolean =>
   watch.sees(boxes[at], boxes[at + 1], boxes[at + 2], boxes[at + 3], boxes[at + 4], boxes[at + 5]) && isWithin(watch, reach, boxes, at);
 
+/** Corners past which a stretch is copied as one. */
+const LONG_STRETCH = 480;
+
 function pick(cut: Cut, watch: ViewWatch, focal: number): void {
   const { corners, boxes, index, detail: { size = Infinity, uprightSize = Infinity, coarse: { size: coarseSize } = { size: Infinity } }, upright } = cut;
   const coarse = isMade(cut.coarse) ? cut.coarse : null;
@@ -357,19 +361,22 @@ function pick(cut: Cut, watch: ViewWatch, focal: number): void {
   const coarseReach = (coarseSize * focal) / LEAST_PIXELS;
   let count = 0;
   let from = -1;
-  const put = (stretch: Uint16Array | Uint32Array) => {
-    index.array.set(stretch, count);
-    count += stretch.length;
+  /** Copies `source`'s corners from `start` until `end`. A view of a few runs costs more to make
+   * and throw away than they do to copy one by one, and a turn of the head makes thousands. */
+  const put = (source: Uint16Array | Uint32Array, start: number, end: number) => {
+    if (end - start > LONG_STRETCH) index.array.set(source.subarray(start, end), count);
+    else for (let corner = start, to = count; corner < end; corner += 1, to += 1) index.array[to] = source[corner];
+    count += end - start;
   };
   for (let run = 0; run <= runs; run += 1) {
     const piece = run / COARSE_RUNS;
     if (coarse && piece < pieces && Number.isInteger(piece)) {
       if (!isWithin(watch, coarseReach, coarse.boxes, piece * 6)) {
-        if (from >= 0) put(corners.subarray(from, run * perRun));
+        if (from >= 0) put(corners, from, run * perRun);
         from = -1;
         const end = coarse.starts[piece + 1];
         for (let start = coarse.starts[piece], at = piece * COARSE_RUNS * 6; start < end; start += perRun, at += 6) {
-          if (isSeen(watch, reach, coarse.runBoxes, at)) put(coarse.corners.subarray(start, Math.min(end, start + perRun)));
+          if (isSeen(watch, reach, coarse.runBoxes, at)) put(coarse.corners, start, Math.min(end, start + perRun));
         }
         // On to the next piece, or to what stands upright, which is behind the last.
         run = Math.min(run + COARSE_RUNS, uprightRun) - 1;
@@ -381,7 +388,7 @@ function pick(cut: Cut, watch: ViewWatch, focal: number): void {
     const seen = run < runs && isSeen(watch, far, boxes, at);
     if (seen && from < 0) from = run * perRun;
     if (seen || from < 0) continue;
-    put(corners.subarray(from, run * perRun));
+    put(corners, from, run * perRun);
     from = -1;
   }
   cut.count = count;
@@ -599,7 +606,7 @@ export function createViewRuns(load: () => Promise<Simplify | null> = loadSimpli
         const versions = versionsOf(sorted);
         const edge = edgeOf(mesh);
         const crossed = !!edge && (edge.uLodRadius.value !== sorted.edge.z
-          || Math.hypot(edge.uLodCenter.value.x - sorted.edge.x, edge.uLodCenter.value.y - sorted.edge.y) > EDGE_MOVE);
+          || hypot2(edge.uLodCenter.value.x - sorted.edge.x, edge.uLodCenter.value.y - sorted.edge.y) > EDGE_MOVE);
         if (crossed || due(sorted.view) || sorted.given !== mesh.count || sorted.versions !== versions) {
           sortInstances(mesh, sorted, watch);
           sorted.view = view;
