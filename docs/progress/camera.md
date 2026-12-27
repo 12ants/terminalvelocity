@@ -20,8 +20,9 @@ Part of the [progress folder](README.md).
   hand-over (2026-11-01). The rider sleeps in a kerb-side window seat on the `sitting`
   clip and stays sat after the wake-up: four game seconds on, a GET UP button (key E) comes
   up over them, and only its press stands them into the aisle on `stand_up_left` at
-  0.12x, about 4.8 s, with the controls held until up (`openingSeat.ts`, 2026-11-01). The director holds its shots 1.6x longer over the film
-  (`OPENING_SHOT_PACE`, 9.6 to 16 s), so its first cut comes after the fade.
+  0.12x, about 4.8 s, with the controls held until up (`openingSeat.ts`, 2026-11-01). The film
+  has its own shot list since 2026-12-27 (`openingFilm.ts`): it begins on the "point of no
+  return" sign (`openingSign.ts`), and its first cut comes after the fade.
   Superseded on 2026-11-07 by the title screen (Interface, below), and the WAKE UP button
   by the timed wake-up: the start screen (`ui/components/StartScreen.tsx`, 2026-11-06) was how to play: WAKE UP
   rides the bus as above; WALK, DRIVE and FLY take the player off it at once
@@ -47,8 +48,7 @@ Part of the [progress folder](README.md).
   bus and teleports there on foot (`docs/logs/2026-11-06-save-and-load.md`). An autosave
   (`terminalvelocity.autosave.v1`, 2026-12-18) is listed above the slots, load only: the
   game writes it every 60 s while playing and when the tab is hidden or closed, never over
-  a manual slot; NEW GAME keeps it (`docs/logs/2026-12-18-autosave.md`). The film is shot on wider lenses than the director's own
-  (`OPENING_SHOT_FOV`, 52 to 68 degrees); fullscreen is its own choice and does not start the game. There is no
+  a manual slot; NEW GAME keeps it (`docs/logs/2026-12-18-autosave.md`). Fullscreen is its own choice and does not start the game. There is no
   text prompt over the film; every other game key, C included, and any click is
   swallowed, so the film cannot be ended by accident. A camera picked on the HUD still
   ends the hold. Alt+Tab or Cmd+Tab away does not end the hold. Leaving cinematic for a

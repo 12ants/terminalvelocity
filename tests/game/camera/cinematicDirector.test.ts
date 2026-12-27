@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { VEHICLE_RIG, type BoomCaster } from '@/game/camera/cameraRig';
 import {
   createCinematicDirectorState, createCinematicShot, directCinematicShot, PASS_BY_DONE_PAST,
-  OPENING_SHOT_FOV, OPENING_SHOT_PACE, SCREENED_CUT_MS, SCREENED_MIN_SHOT_MS, SHOT_FOV, SHOT_MAX_MS, SHOT_MIN_MS, shotDurationAt, shotKindAt,
+  SCREENED_CUT_MS, SCREENED_MIN_SHOT_MS, SHOT_FOV, SHOT_MAX_MS, SHOT_MIN_MS, shotDurationAt, shotKindAt,
   type CinematicInput,
   type CinematicShotKind, type RouteAhead,
 } from '@/game/camera/cinematicDirector';
@@ -47,7 +47,7 @@ function film(fps: number, seconds: number, speed = 10, overrides: Partial<Cinem
     }), shot);
     if (shot.cut) cuts.push(frame);
     if (state.shotIndex !== lastIndex) {
-      shots.push({ kind: shot.kind, startMs: state.startMs, index: state.shotIndex });
+      shots.push({ kind: shot.kind as CinematicShotKind, startMs: state.startMs, index: state.shotIndex });
       lastIndex = state.shotIndex;
       expect(shot.cut).toBe(true);
     }
@@ -92,19 +92,6 @@ describe('shot sequence', () => {
     // of set-ups is still the same.
     const moving = (fps: number) => film(fps, 90).shots.filter((shot) => shot.startMs < 80_000).map((shot) => shot.kind);
     expect(moving(144)).toEqual(moving(30));
-  });
-
-  it('holds shots longer over the opening, the first one past the fade in from black', () => {
-    // Held still, so every shot is timed rather than ended by a pass-by event.
-    const paced = film(60, 120, 0, { position: new THREE.Vector3(), route: null, shotPace: OPENING_SHOT_PACE }).shots;
-    const plain = film(60, 120, 0, { position: new THREE.Vector3(), route: null }).shots;
-    expect(paced.length).toBeLessThan(plain.length);
-    expect(paced[1].startMs).toBeGreaterThanOrEqual(SHOT_MIN_MS * OPENING_SHOT_PACE);
-    // The film takes most of ten seconds to come up out of black; the first cut waits.
-    expect(paced[1].startMs).toBeGreaterThan(9_000);
-    for (let index = 1; index < paced.length; index += 1) {
-      expect(paced[index].startMs - paced[index - 1].startMs).toBeLessThanOrEqual(SHOT_MAX_MS * OPENING_SHOT_PACE + 1);
-    }
   });
 
   it('opens a new shot when the subject changes', () => {
@@ -360,14 +347,6 @@ describe('screens', () => {
     for (let nowMs = 250; nowMs < length; nowMs += 250) {
       directCinematicShot(wood, input({ nowMs, screen: everywhere }), held);
       expect(held.cut).toBe(false);
-    }
-  });
-});
-
-describe('OPENING_SHOT_FOV', () => {
-  it('is wider than the director\'s own lens for every shot', () => {
-    for (const kind of Object.keys(SHOT_FOV) as Array<keyof typeof SHOT_FOV>) {
-      expect(OPENING_SHOT_FOV[kind]).toBeGreaterThan(SHOT_FOV[kind]);
     }
   });
 });
