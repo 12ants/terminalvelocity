@@ -17,6 +17,7 @@ import { SIGNAL_TOP, type TrafficSignal } from '@/world/roads/trafficLights';
 import { LAMP_HALO_RENDER_ORDER } from './lampHalos';
 import { lampPoolFalloff, lampStrike } from './lampLightMap';
 import type { LightShadowSource } from './lightShadows';
+import { GLSL_LIGHT_FLICKER, packFlickerAttributes, type FlickerSpec } from '@/world/render/lightFlicker';
 
 /** The strongest lamps whose light one mast stands in: a third shadow is too faint to see. */
 const SHADOWS_PER_MAST = 2;
@@ -32,6 +33,8 @@ const HALF_WIDTH = 0.62;
 export interface MastShadowBatch {
   group: THREE.Group;
   setNight(nightFactor: number): void;
+  /** The clock the lamps flicker by, and with them the shadows in their light. */
+  setTime(timeSeconds: number): void;
   /** Takes away every shadow of a mast that is knocked over, or by a lamp that is. */
   setDisabled(id: string): void;
 }
@@ -50,6 +53,8 @@ interface MastShadow {
   distance: number;
   lampHeight: number;
   strength: number;
+  /** The lamp's. */
+  flicker: FlickerSpec | undefined;
 }
 
 /** The shadows of every mast, by the lamps that light it most. Pure. */
@@ -70,7 +75,7 @@ export function planMastShadows(signals: readonly TrafficSignal[], lamps: readon
       own.push({
         mast: signal.id, lamp: lamp.id, x: signal.x, y: foot, z: signal.z,
         dirX: (signal.x - lamp.x) / distance, dirZ: (signal.z - lamp.z) / distance,
-        length, distance, lampHeight, strength,
+        length, distance, lampHeight, strength, flicker: lamp.flicker,
       });
     }
     own.sort((a, b) => b.strength - a.strength);
@@ -81,11 +86,14 @@ export function planMastShadows(signals: readonly TrafficSignal[], lamps: readon
 
 const VERTEX_SHADER = `
   attribute vec4 aShadow;
+  attribute vec2 aFlicker;
+  uniform float uTime;
   varying vec2 vAt;
   varying vec4 vShadow;
 
   #include <common>
   #include <logdepthbuf_pars_vertex>
+  ${GLSL_LIGHT_FLICKER}
 
   void main() {
     // Along the shadow and across it, in metres. A shadow widens with the light's spread, and
@@ -93,7 +101,7 @@ const VERTEX_SHADER = `
     float length = aShadow.x;
     float spread = 1.0 + position.x * length / aShadow.y;
     vAt = vec2(position.x * length, position.z * ${(HALF_WIDTH * 2).toFixed(3)} * spread);
-    vShadow = aShadow;
+    vShadow = vec4(aShadow.xyz, aShadow.w * lightFlicker(uTime, aFlicker.x, aFlicker.y));
     vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position.x, 0.0, vAt.y, 1.0);
     gl_Position = projectionMatrix * mvPosition;
     #include <logdepthbuf_vertex>
@@ -133,7 +141,7 @@ export function createMastShadows(
 ): MastShadowBatch {
   const group = new THREE.Group();
   group.name = 'world:mast-shadows';
-  if (!shadows.length) return { group, setNight: () => {}, setDisabled: () => {} };
+  if (!shadows.length) return { group, setNight: () => {}, setTime: () => {}, setDisabled: () => {} };
 
   // Runs 0..1 along +x from the mast's foot and lies flat.
   const geometry = new THREE.PlaneGeometry(1, 1);
@@ -141,10 +149,13 @@ export function createMastShadows(
   geometry.translate(0.5, 0, 0);
   const shape = new THREE.InstancedBufferAttribute(new Float32Array(shadows.length * 4), 4);
   geometry.setAttribute('aShadow', shape);
+  geometry.setAttribute('aFlicker', new THREE.InstancedBufferAttribute(
+    packFlickerAttributes(shadows.map(({ flicker }) => flicker ?? { seed: 0, tier: 0 })), 2,
+  ));
   const material = new THREE.ShaderMaterial({
     vertexShader: VERTEX_SHADER,
     fragmentShader: withGroundSurfacePull(FRAGMENT_SHADER),
-    uniforms: { uNight: { value: 0 } },
+    uniforms: { uNight: { value: 0 }, uTime: { value: 0 } },
     transparent: true,
     depthWrite: false,
   });
@@ -182,6 +193,9 @@ export function createMastShadows(
       const strike = lampStrike(nightFactor);
       material.uniforms.uNight.value = strike;
       mesh.visible = strike > 0.02;
+    },
+    setTime(timeSeconds) {
+      material.uniforms.uTime.value = timeSeconds;
     },
     setDisabled(id) {
       shadows.forEach((shadow, index) => {

@@ -25,7 +25,7 @@ import { PavementOccupancy } from './pavementOccupancy';
 import {
   AD_ATLAS_COLUMNS, AD_ATLAS_PADDING, AD_ATLAS_ROWS, AD_CELL_HEIGHT, AD_CELL_WIDTH, AD_POSTERS, whenAdAtlasReady,
 } from './adPosters';
-import { flickerSpecForSeed, GLSL_LIGHT_FLICKER, packFlickerAttributes } from '@/world/render/lightFlicker';
+import { signFlicker, GLSL_LIGHT_FLICKER, packFlickerAttributes, type FlickerSpec } from '@/world/render/lightFlicker';
 import type { WorldArea, WorldBuilding, WorldRoad } from '@/world/types';
 import { withWear } from '@/world/render/wear';
 
@@ -45,6 +45,9 @@ export interface NoSignPlacement {
   poster: number;
   /** 0..1, stable per board. */
   seed: number;
+  /** Its flicker, one object that all the light it throws goes by, so that breaking the board
+   * (FlickerSpec.brokenAt) reaches every part of it. By its seed without: see signFlicker. */
+  flicker?: FlickerSpec;
 }
 
 /** The board, metres: a portrait panel between two pillars, its lower edge clear of a
@@ -228,6 +231,9 @@ const glslFloat = (value: number) => value.toFixed(4);
 /** One atlas cell in pixels, padding included (adPosters.ts lays the atlas out). */
 const ATLAS_CELL_PX = { x: AD_CELL_WIDTH + AD_ATLAS_PADDING * 2, y: AD_CELL_HEIGHT + AD_ATLAS_PADDING * 2 };
 
+/** What a broken board's face shows of its poster, against one that is only switched off. */
+const BROKEN_FACE = 0.35;
+
 const FACE_VERTEX_SHADER = `
   attribute vec3 aSignColor;
   attribute float aPoster;
@@ -333,13 +339,15 @@ const FACE_FRAGMENT_SHADER = `
     vec3 poster = texture2D(uPosters, atlasUv).rgb;
 
     // Lit from behind: a flat panel by day, well past white at its core by night, which
-    // tone mapping folds back into a saturated glow. A knocked-over board zeroes vLit so
-    // its printed poster stays visible under ambient light with no backlight or emissive;
-    // a semi-broken backlight flickers the same way.
+    // tone mapping folds back into a saturated glow. vLit falls below 1 only on a broken
+    // board: its backlight goes with it, and its face ends up darker than one merely unlit,
+    // by day too, or a dead board looked like one waiting for the evening. A semi-broken
+    // backlight flickers between lit and unlit.
     float flicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);
     float night = uNight * vLit * flicker;
-    vec3 bare = vSignColor * mix(0.9 * uDaylight + 0.15, vec3(2.6), night);
-    vec3 printed = poster * mix(0.95 * uDaylight + 0.1, vec3(1.6), night);
+    float whole = mix(${glslFloat(BROKEN_FACE)}, 1.0, vLit);
+    vec3 bare = vSignColor * mix((0.9 * uDaylight + 0.15) * whole, vec3(2.6), night);
+    vec3 printed = poster * mix((0.95 * uDaylight + 0.1) * whole, vec3(1.6), night);
     vec3 lit = mix(bare, printed, uPosterReady);
     vec3 frame = vec3(0.05, 0.05, 0.055) * uDaylight;
     vec3 color = mix(frame, lit, face);
@@ -435,8 +443,9 @@ export interface NoSignBatch {
   update(nightFactor: number): void;
   /** Advances the flicker clock for every board's faces and surround glow. */
   setTime(timeSeconds: number): void;
-  /** Switches one board's backlight and surround glow on or off. */
-  setLit(index: number, lit: boolean): void;
+  /** How much is left of a board that is broken, 0..1: its backlight, its surround glow, and
+   * how dark its face is. Below 1 its own flicker stops, so that what is given is what shows. */
+  setLevel(index: number, level: number): void;
 }
 
 /** Ambient the frame and the unlit face are shaded by at noon and at midnight. */
@@ -446,7 +455,7 @@ const DAYLIGHT_NIGHT = 0.25;
 export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
   const group = new THREE.Group();
   group.name = 'world:no-signs';
-  if (!signs.length) return { group, update: () => {}, setTime: () => {}, setLit: () => {} };
+  if (!signs.length) return { group, update: () => {}, setTime: () => {}, setLevel: () => {} };
 
   const colors = new Float32Array(signs.length * 3);
   const color = new THREE.Color();
@@ -501,7 +510,7 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
   frames.receiveShadow = true;
   place(frames, NO_SIGN_BOTTOM + frameHeight / 2, new THREE.Vector3(frameWidth * 0.995, frameHeight * 0.995, FRAME_DEPTH));
 
-  const flickerSpecs = signs.map((sign) => flickerSpecForSeed(sign.seed, 'ad_sign'));
+  const flickerSpecs = signs.map(signFlicker);
 
   const fog = THREE.UniformsLib.fog;
   const faceGeometry = new THREE.PlaneGeometry(1, 1);
@@ -545,8 +554,7 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
   const facePosters = new Float32Array(signs.length * 2);
   signs.forEach((sign, index) => facePosters.fill(sign.poster, index * 2, index * 2 + 2));
   faceGeometry.setAttribute('aPoster', new THREE.InstancedBufferAttribute(facePosters, 1));
-  const faceLit = new THREE.InstancedBufferAttribute(new Float32Array(signs.length * 2).fill(1), 1);
-  faceGeometry.setAttribute('aLit', faceLit);
+  faceGeometry.setAttribute('aLit', new THREE.InstancedBufferAttribute(new Float32Array(signs.length * 2).fill(1), 1));
   faceGeometry.setAttribute('aFlicker', new THREE.InstancedBufferAttribute(packFlickerAttributes(flickerSpecs, 2), 2));
   group.add(faces);
   // Asked for once the boards are drawn, not once they are built: the shader warm-up builds
@@ -563,8 +571,7 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
 
   const glowGeometry = new THREE.PlaneGeometry(1, 1);
   glowGeometry.setAttribute('aSignColor', new THREE.InstancedBufferAttribute(colors, 3));
-  const glowLit = new THREE.InstancedBufferAttribute(new Float32Array(signs.length).fill(1), 1);
-  glowGeometry.setAttribute('aLit', glowLit);
+  glowGeometry.setAttribute('aLit', new THREE.InstancedBufferAttribute(new Float32Array(signs.length).fill(1), 1));
   glowGeometry.setAttribute('aFlicker', new THREE.InstancedBufferAttribute(packFlickerAttributes(flickerSpecs, 1), 2));
   const glowMaterial = new THREE.ShaderMaterial({
     vertexShader: GLOW_VERTEX_SHADER,
@@ -601,20 +608,20 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
       faceMaterial.uniforms.uTime.value = timeSeconds;
       glowMaterial.uniforms.uTime.value = timeSeconds;
     },
-    setLit(index: number, isLit: boolean) {
+    setLevel(index: number, level: number) {
       if (index < 0 || index >= signs.length) return;
-      const value = isLit ? 1 : 0;
-      const base = index * 2;
-      if (faceLit.getX(base) !== value || faceLit.getX(base + 1) !== value) {
-        faceLit.setX(base, value);
-        faceLit.setX(base + 1, value);
-        faceLit.addUpdateRange(base, 2);
-        faceLit.needsUpdate = true;
-      }
-      if (glowLit.getX(index) !== value) {
-        glowLit.setX(index, value);
-        glowLit.addUpdateRange(index, 1);
-        glowLit.needsUpdate = true;
+      for (const [geometry, copies] of [[faceGeometry, 2], [glowGeometry, 1]] as const) {
+        const lit = geometry.getAttribute('aLit') as THREE.InstancedBufferAttribute;
+        const flicker = geometry.getAttribute('aFlicker') as THREE.InstancedBufferAttribute;
+        const base = index * copies;
+        if (lit.getX(base) === Math.fround(level)) continue;
+        for (let slot = base; slot < base + copies; slot += 1) lit.setX(slot, level);
+        lit.addUpdateRange(base, copies);
+        lit.needsUpdate = true;
+        if (level >= 1 || flicker.getY(base) === 0) continue;
+        for (let slot = base; slot < base + copies; slot += 1) flicker.setY(slot, 0);
+        flicker.addUpdateRange(base * 2, copies * 2);
+        flicker.needsUpdate = true;
       }
     },
   };

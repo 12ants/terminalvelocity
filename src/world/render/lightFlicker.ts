@@ -1,5 +1,6 @@
 /**
- * Deterministic multi-level light flicker shared between CPU (LampLightRig) and GPU
+ * Deterministic multi-level light flicker shared between CPU (LampLightRig, the lamp light
+ * map, the shadows in their light) and GPU
  * (street lamps, halos, backlit ad boards, bus shelter tubes, neon signs).
  *
  * Every light fixture is assigned a stable brokenness tier (0..4) from its placement seed
@@ -26,6 +27,8 @@ export interface FlickerSpec {
   /** 0..1 phase/rhythm offset, stable per fixture. */
   seed: number;
   tier: FlickerTier;
+  /** The clock when its light was broken, if it has been: see breakingLight. */
+  brokenAt?: number;
 }
 
 /**
@@ -104,6 +107,11 @@ export function flickerSpecForSeed(seed: number, kind: FlickerKind): FlickerSpec
   return { seed, tier: flickerTierFor(seed, kind) };
 }
 
+/** A lit board's flicker (noSigns.ts): its own, or by its seed until it is given one. */
+export function signFlicker({ seed, flicker }: { seed: number; flicker?: FlickerSpec }): FlickerSpec {
+  return flicker ?? flickerSpecForSeed(seed, 'ad_sign');
+}
+
 /** Packs `[seed, tier]` pairs into a flat `Float32Array` for a `vec2` `aFlicker` attribute. */
 export function packFlickerAttributes(specs: readonly FlickerSpec[], copiesPerItem = 1): Float32Array {
   const data = new Float32Array(specs.length * copiesPerItem * 2);
@@ -172,6 +180,32 @@ export function evaluateLightFlicker(timeSeconds: number, seed: number, tier: Fl
   }
   return 0.03;
 }
+
+/** How long a light goes on stuttering once it is broken, seconds. */
+export const BREAKING_SECONDS = 1.4;
+/** How often a breaking light may change, times a second: far quicker than any that is only
+ * failing, so that it does not pass for one of those. */
+const BREAKING_BEATS = 24;
+
+/**
+ * A light `elapsed` seconds after it was broken, in `[0, 1]`: a rapid stutter whose flashes
+ * come further apart and weaker, then nothing. A pure function of the clock, like the rest.
+ */
+export function breakingLight(elapsed: number, seed: number): number {
+  if (elapsed >= BREAKING_SECONDS) return 0;
+  const gone = clamp01(elapsed / BREAKING_SECONDS);
+  const beat = Math.floor(Math.max(0, elapsed) * BREAKING_BEATS);
+  const roll = flickerHash(beat * 7.1 + seed * 53.7);
+  return roll < 0.7 - 0.45 * gone ? 1 - 0.55 * gone : 0.03;
+}
+
+/** What a fixture gives of its light at `timeSeconds`, broken or only failing. */
+export function lightLevel({ seed, tier, brokenAt }: FlickerSpec, timeSeconds: number): number {
+  return brokenAt === undefined ? evaluateLightFlicker(timeSeconds, seed, tier) : breakingLight(timeSeconds - brokenAt, seed);
+}
+
+/** What a light of each tier gives on average: what one too far off to be watched is given. */
+export const MEAN_LIGHT: Readonly<Record<FlickerTier, number>> = { 0: 1, 1: 0.95, 2: 0.8, 3: 0.54, 4: 0.07 };
 
 /**
  * GLSL implementation matching `evaluateLightFlicker`. Injected into fragment shaders
