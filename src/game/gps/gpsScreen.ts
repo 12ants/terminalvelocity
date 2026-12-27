@@ -1,7 +1,7 @@
 /**
- * The GPS's screen: a small map in a few flat colours, the way the player faces up, with the
- * way to go in amber. Drawn at a low resolution and scaled up in whole pixels by the page,
- * like the handhelds of the nineties and like the game round it.
+ * The GPS's screen: a small round map in the menus' own black and white, the way the player
+ * faces up, with the way to go as its one bright line. Only the lines are drawn here, on
+ * nothing: the page puts the see-through dial behind them (ui/components/gps.css).
  *
  * A 2D canvas beside the scene, not a second render of it: another pass over the world is
  * what a phone's graphics chip has no room for. The streets are drawn once to a sheet wider
@@ -12,23 +12,28 @@ import type { LookTarget, LookTargets } from '@/game/lookFor';
 import { distanceWords } from '@/game/placeTags';
 import { alongRoute } from './gpsRoute';
 
-/** The canvas's own pixels a side; the page shows it at twice that. */
-export const GPS_PIXELS = 72;
-/** Metres from the middle of the screen to its edge. */
+/** The dial's width in the units everything here is drawn in, which are the page's pixels at
+ * its largest. */
+const DIAL = 132;
+/** Canvas pixels to a unit, so its thin lines are as sharp as the menus on a phone. */
+const DENSITY = 2;
+/** The canvas's own pixels a side. */
+export const GPS_PIXELS = DIAL * DENSITY;
+/** Metres from the middle of the dial to its edge. */
 export const GPS_SPANS = { near: 150, mid: 350, far: 800 } as const;
 export type GpsSpan = keyof typeof GPS_SPANS;
 
 const REDRAW_MS = 100;
-/** The sheet's pixels to one of the screen's, so a turned line stays a line. */
-const SHEET_SCALE = 2;
-/** The sheet's half-width in spans: the screen's corner is 1.42 off, the rest is slack to move in. */
+/** The sheet's half-width in spans: the dial takes one, the rest is slack to move in. */
 const SHEET_REACH = 2;
-const SHEET_SLACK = SHEET_REACH - Math.SQRT2;
-const GOAL_MARGIN = 5;
+const SHEET_SLACK = SHEET_REACH - 1;
+const GOAL_MARGIN = 10;
 
-const COLOURS = {
-  ground: '#0f1d14', water: '#15424c', path: '#24452d', minor: '#3f7a4c', major: '#9ddc72',
-  route: '#ffb13d', edge: '#0a120c', player: '#f4f6ef', north: '#9ddc72',
+/** One hue in steps, the menus' text (--game-ui-text) and black. The way is told from the
+ * streets by weight and by its dark edge, since there is no colour to tell it by. */
+const INK = {
+  water: 'rgba(238,238,234,.13)', path: 'rgba(238,238,234,.26)', minor: 'rgba(238,238,234,.46)',
+  major: 'rgba(238,238,234,.74)', bright: '#ffffff', edge: 'rgba(8,8,8,.85)',
 };
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
 
@@ -77,7 +82,7 @@ export function createGpsScreen(container: HTMLElement): GpsScreen | null {
   const nameLine = container.querySelector<HTMLElement>('[data-gps-name]');
   const noteLine = container.querySelector<HTMLElement>('[data-gps-note]');
   const sheet = document.createElement('canvas');
-  sheet.width = sheet.height = GPS_PIXELS * SHEET_SCALE * SHEET_REACH;
+  sheet.width = sheet.height = GPS_PIXELS * SHEET_REACH;
   const sheetCtx = sheet.getContext('2d');
   if (!canvas || !ctx || !sheetCtx || !nameLine || !noteLine) return null;
 
@@ -93,11 +98,10 @@ export function createGpsScreen(container: HTMLElement): GpsScreen | null {
   const drawSheet = (data: WorldData, x: number, z: number) => {
     const scale = sheet.width / 2 / (span * SHEET_REACH);
     sheetCtx.setTransform(1, 0, 0, 1, 0, 0);
-    sheetCtx.fillStyle = COLOURS.ground;
-    sheetCtx.fillRect(0, 0, sheet.width, sheet.height);
+    sheetCtx.clearRect(0, 0, sheet.width, sheet.height);
     sheetCtx.setTransform(scale, 0, 0, scale, sheet.width / 2 - x * scale, sheet.height / 2 - z * scale);
     sheetCtx.lineJoin = 'round';
-    sheetCtx.fillStyle = COLOURS.water;
+    sheetCtx.fillStyle = INK.water;
     for (const area of data.water) {
       sheetCtx.beginPath();
       for (const ring of area.rings) {
@@ -115,11 +119,11 @@ export function createGpsScreen(container: HTMLElement): GpsScreen | null {
       }
       return west < x + reach && east > x - reach && north < z + reach && south > z - reach;
     });
-    const pixel = SHEET_SCALE / scale;
-    // From far off the footpaths would run together into one green.
-    if (span < GPS_SPANS.far) strokeWays(sheetCtx, near, COLOURS.path, pixel, (road) => road.kind === 'path');
-    strokeWays(sheetCtx, near, COLOURS.minor, pixel, (road) => road.kind !== 'path' && !MAJOR.has(road.kind));
-    strokeWays(sheetCtx, near, COLOURS.major, pixel * 1.6, (road) => MAJOR.has(road.kind));
+    const unit = DENSITY / scale;
+    // From far off the footpaths would run together into one grey.
+    if (span < GPS_SPANS.far) strokeWays(sheetCtx, near, INK.path, unit, (road) => road.kind === 'path');
+    strokeWays(sheetCtx, near, INK.minor, unit * 1.2, (road) => road.kind !== 'path' && !MAJOR.has(road.kind));
+    strokeWays(sheetCtx, near, INK.major, unit * 2.2, (road) => MAJOR.has(road.kind));
     sheetOf = { data, span, x, z };
     return sheetOf;
   };
@@ -142,11 +146,11 @@ export function createGpsScreen(container: HTMLElement): GpsScreen | null {
 
       const middle = GPS_PIXELS / 2;
       const scale = middle / span;
+      const unit = DENSITY / scale;
       const sin = Math.sin(heading);
       const cos = Math.cos(heading);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = COLOURS.ground;
-      ctx.fillRect(0, 0, GPS_PIXELS, GPS_PIXELS);
+      ctx.clearRect(0, 0, GPS_PIXELS, GPS_PIXELS);
       // toScreen as a matrix, over world metres.
       ctx.setTransform(-cos * scale, -sin * scale, sin * scale, -cos * scale,
         middle + (x * cos - z * sin) * scale, middle + (x * sin + z * cos) * scale);
@@ -161,40 +165,48 @@ export function createGpsScreen(container: HTMLElement): GpsScreen | null {
         ctx.lineTo(along.x, along.z);
         for (let index = along.index + 1; index < route.length; index += 1) ctx.lineTo(route[index].x, route[index].z);
         ctx.lineJoin = 'round';
-        ctx.strokeStyle = COLOURS.edge;
-        ctx.lineWidth = 4 / scale;
+        ctx.strokeStyle = INK.edge;
+        ctx.lineWidth = unit * 6.5;
         ctx.stroke();
-        ctx.strokeStyle = COLOURS.route;
-        ctx.lineWidth = 2 / scale;
+        ctx.strokeStyle = INK.bright;
+        ctx.lineWidth = unit * 3.2;
         ctx.stroke();
       }
-      ctx.setTransform(1, 0, 0, 1, middle, middle);
-      const limit = middle - GOAL_MARGIN;
+      ctx.setTransform(DENSITY, 0, 0, DENSITY, middle, middle);
+      const limit = DIAL / 2 - GOAL_MARGIN;
       const north = toScreen(0, -1, heading, limit);
-      ctx.fillStyle = COLOURS.north;
-      ctx.font = '700 8px monospace';
+      ctx.fillStyle = INK.bright;
+      ctx.font = '700 10px ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('N', north.x, north.y);
       if (goal) {
-        const at = toScreen(goal.x - x, goal.z - z, heading, scale);
-        // Off the screen it stands on the edge, on the side to turn to.
-        const pull = Math.min(1, limit / Math.max(Math.abs(at.x), Math.abs(at.y), 1e-6));
-        ctx.fillStyle = COLOURS.edge;
-        ctx.fillRect(Math.round(at.x * pull) - 4, Math.round(at.y * pull) - 4, 8, 8);
-        ctx.fillStyle = COLOURS.route;
-        ctx.fillRect(Math.round(at.x * pull) - 3, Math.round(at.y * pull) - 3, 6, 6);
+        const at = toScreen(goal.x - x, goal.z - z, heading, scale / DENSITY);
+        // Off the dial it stands on the edge, on the side to turn to.
+        const pull = Math.min(1, limit / Math.max(Math.hypot(at.x, at.y), 1e-6));
+        ctx.beginPath();
+        ctx.arc(at.x * pull, at.y * pull, 5, 0, Math.PI * 2);
+        ctx.fillStyle = INK.bright;
+        ctx.strokeStyle = INK.edge;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fill();
+        // A ring, where the player is a solid arrow.
+        ctx.beginPath();
+        ctx.arc(at.x * pull, at.y * pull, 2, 0, Math.PI * 2);
+        ctx.fillStyle = INK.edge;
+        ctx.fill();
       }
       ctx.beginPath();
-      ctx.moveTo(0, -5);
-      ctx.lineTo(4, 5);
-      ctx.lineTo(0, 2.5);
-      ctx.lineTo(-4, 5);
+      ctx.moveTo(0, -8);
+      ctx.lineTo(6, 7);
+      ctx.lineTo(0, 3.5);
+      ctx.lineTo(-6, 7);
       ctx.closePath();
-      ctx.strokeStyle = COLOURS.edge;
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = INK.edge;
+      ctx.lineWidth = 3;
       ctx.stroke();
-      ctx.fillStyle = COLOURS.player;
+      ctx.fillStyle = INK.bright;
       ctx.fill();
 
       words(nameLine, goal ? goal.name : 'No goal set');

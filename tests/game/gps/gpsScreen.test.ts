@@ -82,10 +82,10 @@ describe('the GPS on screen', () => {
     gps.update(100, data, 5, 0, 1, null);
     expect(calls.length).toBeGreaterThan(drawn);
     expect(streets()).toBe(1);
-    gps.update(200, data, 300, 0, 1, null);
+    gps.update(200, data, 400, 0, 1, null);
     expect(streets()).toBe(2);
     gps.setSpan('near');
-    gps.update(300, data, 300, 0, 1, null);
+    gps.update(300, data, 400, 0, 1, null);
     expect(streets()).toBe(2);
     gps.update(400, world(), 0, 0, 1, null);
     expect(streets()).toBe(3);
