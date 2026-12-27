@@ -84,3 +84,6 @@ destination, and the vehicle follows the road network obeying signals (car, hors
 - Moored boats are each player's own; only the one driven or just left is shared.
 - Nobody can walk about on one under way: it slides from under their feet.
 - No sailing boats, and none of the city's ferries running to a timetable.
+- The ships come in three shapes, none under sail: af Chapman is a steamer.
+- Streets by the water lean up to a tenth more since the shores were laid down
+  (`terrain/shoreGround.ts`); grading them level again raises the quays to 3 m.

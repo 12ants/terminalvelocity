@@ -164,7 +164,7 @@ import { pointInRing, ringBounds, ringCentroid } from './geo';
 import { createWaterBasin, WATER_BED_DEPTH } from '@/world/terrain/waterBasin';
 import { WATER_SHELF_WIDTH } from '@/world/terrain/waterIndex';
 import { bentSheet, fallingRivers, fallingRiversJob, withShortEdges } from '@/world/terrain/riverFall';
-import { waterSurfaceHeightsJob } from '@/world/terrain/waterLevels';
+import { lowerWaters, waterSurfaceHeightsJob } from '@/world/terrain/waterLevels';
 import { waterOpeningFor } from '@/world/terrain/waterOpening';
 import { buildWaterwaysGeometryJob } from '@/world/terrain/waterways';
 import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
@@ -5340,6 +5340,7 @@ export function createThreeWorld(
       const surfaces: WaterLayer = { name: 'water-surface', material: waterMaterial, renderOrder: 2, pieces: [], records: new FaceRecords() };
       const shelves: WaterLayer = { name: 'water-shallows', material: shallowsMaterial, renderOrder: 3, pieces: [], records: new FaceRecords() };
       const foams: WaterLayer = { name: 'water-shoreline', material: foamMaterial, renderOrder: 4, pieces: [], records: new FaceRecords() };
+      const lowerBy = waterSurfaces ? lowerWaters(data.water, waterSurfaces) : null;
       for (let index = 0; index < nearbyWater.length; index += 1) {
         const whole = nearbyWater[index];
         if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
@@ -5352,6 +5353,7 @@ export function createThreeWorld(
         // A river that falls: laid flat like the rest, then every corner moved to where the
         // river is there. Cut short first, so there are corners to bend at.
         const riverAt = riverSurfaceOf(whole);
+        const lower = lowerBy?.get(whole)?.map((other) => ({ rings: other.rings, surface: waterSurfaceOf(other) }));
         const alongRiver = (geometry: THREE.BufferGeometry) => {
           if (!riverAt) return;
           const at = geometry.getAttribute('position');
@@ -5371,7 +5373,7 @@ export function createThreeWorld(
         surfaces.pieces.push({ id: water.id, geometry: surface });
         surfaces.records.add(areaRecord(whole, data.source, 'water'), faceCountOf(surface));
 
-        basin.add(water, riverAt ?? (() => waterY), !!riverAt);
+        basin.add(water, riverAt ?? (() => waterY), !!riverAt, lower);
 
         // The shallows go on first and lowest of the three: the wash of bottom colour the
         // foam then breaks over. All three offsets are millimetres off the shared datum

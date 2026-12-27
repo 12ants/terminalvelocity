@@ -240,6 +240,17 @@ export interface WorldHeightTag {
   name?: string;
 }
 
+/** A ship lying at its quay for good, from its footprint (mappedShips.ts). */
+export interface WorldShip {
+  id: string;
+  /** Its middle, and the way it lies: either end may be the bow. */
+  x: number;
+  z: number;
+  heading: number;
+  length: number;
+  beam: number;
+}
+
 export interface WorldData {
   source: WorldSource;
   /** The precomputed area file this snapshot was read from, by its content: what the surfaces
@@ -251,6 +262,8 @@ export interface WorldData {
   hiddenWalks?: WorldRoad[];
   buildings: WorldBuilding[];
   water: WorldArea[];
+  /** The ships taken out of `buildings` (worldGeneration.ts). Absent is none. */
+  ships?: WorldShip[];
   parks: WorldArea[];
   labels: WorldLabel[];
   /** Every street's name, at points along it, and every named place, where `labels` is a

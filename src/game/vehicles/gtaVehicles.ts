@@ -31,7 +31,7 @@ import { TANKS } from './fuel';
 import {
   attachGtaVehicleLights, updateGtaVehicleLights, type GtaVehicleLights, type VehicleLightSource,
 } from './vehicleLightRig';
-import { boatMetadata, createBoatScene } from './boatModel';
+import { boatMetadata, createBoatScene, poseOars } from './boatModel';
 import { boatModel, type BoatModel } from './boatCatalog';
 import { createBoatState, stepBoat, type BoatState, type BoatWorld } from './boatMotion';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
@@ -434,6 +434,7 @@ export function stepGtaVehicle(
       vehicle.reversing = false;
       break;
     case 'boat':
+      if (vehicle.boat) vehicle.boat.rowed = piloted;
       if (vehicle.boat && water) stepBoat(body, input, vehicle.boat, piloted && !vehicle.wrecked, gravity, dt, water);
       vehicle.braking = false;
       vehicle.reversing = false;
@@ -503,7 +504,12 @@ export function syncGtaVehicle(vehicle: GtaVehicle, dt: number, nightFactor = 0)
   if (metadata.rudder) metadata.rudder.rotation.y = surfaces.rudder;
 
   // Moored and dark, a boat's five lamps would be five more draws of nothing much.
-  if (vehicle.boat) vehicle.lights.group.visible = vehicle.headlightsOn;
+  if (vehicle.boat) {
+    vehicle.lights.group.visible = vehicle.headlightsOn;
+    if (vehicle.boat.model.oars) {
+      poseOars(group.children[0], vehicle.boat.model, vehicle.paint, vehicle.boat.rowed ? vehicle.boat.stroke : null, vehicle.boat.yawRate);
+    }
+  }
   updateGtaVehicleLights(vehicle.lights, {
     headlightsOn: vehicle.headlightsOn,
     braking: vehicle.braking,

@@ -44,6 +44,10 @@ export interface BoatState {
   lookedX: number;
   lookedZ: number;
   lookedHeading: number;
+  /** How far the oars are through their strokes, radians. */
+  stroke: number;
+  /** Somebody is at them. */
+  rowed: boolean;
   /** Ticks since the last look. */
   stale: number;
 }
@@ -51,7 +55,7 @@ export interface BoatState {
 export function createBoatState(model: BoatModel): BoatState {
   return {
     model, throttle: 0, yawRate: 0, aground: 0, offX: 0, offZ: 0, level: 0, beached: false,
-    lookedX: Infinity, lookedZ: Infinity, lookedHeading: 0, stale: 0,
+    lookedX: Infinity, lookedZ: Infinity, lookedHeading: 0, stroke: 0, rowed: false, stale: 0,
   };
 }
 
@@ -71,6 +75,13 @@ const BANK = 0.2;
  * twice a second, not sixty times. */
 const LOOK_STEP = 0.2;
 const LOOK_TICKS = 30;
+/** Strokes: radians a second at full pull, and how much of the thrust comes and goes with
+ * them. */
+const STROKE_RATE = 3.6;
+const STROKE_SURGE = 0.6;
+/** A hull longer than this, metres, pitches and turns over by so much less: a small boat's
+ * angles at a liner's bow are ten metres up and down. */
+const LIVELY_LENGTH = 7;
 /** Pushed off a shore at this pace, m/s. */
 const PUSH_OFF = 0.45;
 /** What it keeps of its speed into a quay. */
@@ -82,6 +93,28 @@ const IN_THE_AIR = 0.6;
 const OUTLINE: ReadonlyArray<readonly [number, number]> = [
   [0, 1], [0.7, 0.6], [-0.7, 0.6], [0.95, 0], [-0.95, 0], [0.9, -0.95], [-0.9, -0.95],
 ];
+
+/** Farther apart than this along a long hull, metres, two points of the outline let a jetty in
+ * between them. */
+const OUTLINE_STEP = 9;
+const outlines = new Map<number, ReadonlyArray<readonly [number, number]>>();
+
+/** OUTLINE, with as many points more down the sides as a ship of this length needs. */
+function outlineFor(length: number): ReadonlyArray<readonly [number, number]> {
+  if (length <= OUTLINE_STEP * 2) return OUTLINE;
+  let points = outlines.get(length);
+  if (!points) {
+    const extra: Array<readonly [number, number]> = [];
+    const steps = Math.ceil(length * 0.77 / OUTLINE_STEP);
+    for (let step = 1; step < steps; step += 1) {
+      const along = -0.95 + (step / steps) * 1.55;
+      const half = along < 0.05 ? 0.95 : 0.95 - (along - 0.05) * 0.45;
+      extra.push([half, along], [-half, along]);
+    }
+    outlines.set(length, points = [...OUTLINE, ...extra]);
+  }
+  return points;
+}
 
 const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle));
 
@@ -97,7 +130,7 @@ export function boatFloatsAt(
   if (!middle || middle.depth < model.draft) return null;
   const sin = Math.sin(heading);
   const cos = Math.cos(heading);
-  for (const [side, along] of OUTLINE) {
+  for (const [side, along] of outlineFor(model.length)) {
     const localX = side * (model.beam / 2 + room);
     const localZ = along * (model.length / 2 + room);
     const water = waterAt(x + localX * cos + localZ * sin, z - localX * sin + localZ * cos);
@@ -120,7 +153,7 @@ function lookUnder(state: BoatState, body: RigidBody, heading: number, world: Bo
   let dryX = 0;
   let dryZ = 0;
   let dry = 0;
-  for (const [side, along] of OUTLINE) {
+  for (const [side, along] of outlineFor(model.length)) {
     const localX = side * model.beam / 2;
     const localZ = along * model.length / 2;
     const dx = localX * cos + localZ * sin;
@@ -177,7 +210,9 @@ export function stepBoat(
   const drive = piloted && !state.beached;
   const wanted = drive ? THREE.MathUtils.clamp(input.forward, -1, 1) * (input.boost && input.forward > 0 ? BOOST : 1) : 0;
   state.throttle += (wanted - state.throttle) * (1 - Math.exp(-dt / 0.3));
-  const thrust = state.throttle * model.acceleration * (state.throttle < 0 ? REVERSE_SHARE : 1);
+  if (model.oars) state.stroke += (Math.abs(state.throttle) + Math.abs(drive ? input.turn : 0) * 0.5) * STROKE_RATE * dt;
+  const pull = model.oars ? 1 + Math.sin(state.stroke) * STROKE_SURGE : 1;
+  const thrust = state.throttle * model.acceleration * pull * (state.throttle < 0 ? REVERSE_SHARE : 1);
   // Water's drag goes with the square of the speed, set so full throttle balances at top speed.
   const drag = model.acceleration * ahead * Math.abs(ahead) / (model.topSpeed * model.topSpeed);
   ahead += (thrust - drag) * dt;
@@ -186,7 +221,8 @@ export function stepBoat(
   across *= Math.exp(-SIDESLIP_DAMPING * dt);
 
   const bite = Math.min(1, Math.abs(ahead) / STEERAGE);
-  const wash = Math.abs(state.throttle) * 0.45;
+  // Oars turn a boat lying still, one side at a time.
+  const wash = Math.max(Math.abs(state.throttle) * 0.45, model.oars ? 0.6 : 0);
   const pace = Math.min(1, Math.abs(ahead) / model.topSpeed);
   // Backing, the stern goes the way the wheel is turned.
   const way = ahead < -0.3 ? -1 : 1;
@@ -226,9 +262,10 @@ export function stepBoat(
 
   // Bow up as she climbs onto the plane, down again on it, and over into a turn.
   const climb = pace * Math.exp(1 - 2.2 * pace) * 1.2;
-  const pitch = -BOW_UP * Math.min(1, climb) * Math.sign(ahead) * Math.min(1, model.topSpeed / 10)
-    + afloat * Math.sin(world.now * 0.9 + phase * 1.7) * 0.012;
-  const roll = -THREE.MathUtils.clamp(state.yawRate * ahead * 0.035, -BANK, BANK)
+  const lively = Math.min(1, LIVELY_LENGTH / model.length);
+  const pitch = lively * -BOW_UP * Math.min(1, climb) * Math.sign(ahead) * Math.min(1, model.topSpeed / 10)
+    + lively * afloat * Math.sin(world.now * 0.9 + phase * 1.7) * 0.012;
+  const roll = -THREE.MathUtils.clamp(state.yawRate * ahead * 0.035, -BANK, BANK) * lively
     + afloat * Math.sin(world.now * 1.35 + phase * 2.3) * (0.05 / model.beam);
   _target.setFromEuler(_euler.set(pitch, heading, roll, 'YXZ'));
   _error.copy(_target).multiply(_inverse.copy(body.quaternion).invert());

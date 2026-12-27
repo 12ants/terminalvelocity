@@ -7,6 +7,7 @@
  * what shows through the water, and the shallows band draws the shelving on top.
  */
 import * as THREE from 'three';
+import { pointInRing } from '@/world/geo';
 import { areaGeometry } from '@/world/build/geometry/buildingGeometry';
 import type { WorldArea } from '@/world/types';
 import { bentSheet } from './riverFall';
@@ -18,11 +19,20 @@ export const WATER_BED_DEPTH = 1.2;
 const BANK_TOP = new THREE.Color(0x77746b);
 const BANK_FOOT = new THREE.Color(0x343d3b);
 const BED = new THREE.Color(0x2b4a55);
+/** Water going over a weir. */
+const FALL_TOP = new THREE.Color(0x8fb0b6);
+const FALL_FOOT = new THREE.Color(0xc4d6d8);
+/** Metres past a seam the water below it is looked for. */
+const BEYOND = 0.5;
+
+/** A water this one may end in a step down to, and its surface. */
+export interface LowerWater { rings: WorldArea['rings']; surface: number }
 
 export interface WaterBasin {
   /** Adds the bed and the banks of one polygon whose surface is at `surfaceAt`, which
-   * `falls` says is not one level. */
-  add(water: Pick<WorldArea, 'rings' | 'seams'>, surfaceAt: (x: number, z: number) => number, falls?: boolean): void;
+   * `falls` says is not one level. Where it meets one of `lower`, a face down to it: the
+   * sheets of two waters end at their border, and between them was a gap to look in through. */
+  add(water: Pick<WorldArea, 'rings' | 'seams'>, surfaceAt: (x: number, z: number) => number, falls?: boolean, lower?: readonly LowerWater[]): void;
   /** All of it as one geometry, or null with no water added. */
   finish(): THREE.BufferGeometry | null;
 }
@@ -42,17 +52,30 @@ export function createWaterBasin(groundAt: (x: number, z: number) => number, cel
   };
   const step = cellSize === null ? Infinity : cellSize / 4;
 
-  const addBank = (ring: WorldArea['rings'][number], seams: readonly boolean[] | undefined, island: boolean, surfaceAt: (x: number, z: number) => number) => {
+  const addBank = (ring: WorldArea['rings'][number], seams: readonly boolean[] | undefined, island: boolean, surfaceAt: (x: number, z: number) => number, lower: readonly LowerWater[]) => {
     // +1 where the water lies left of the way the ring runs, seen from above.
     const side = ringWinding(ring) * (island ? -1 : 1);
     for (let edge = 0; edge < ring.length; edge += 1) {
-      if (seams?.[edge]) continue;
+      if (seams?.[edge] && !lower.length) continue;
       const a = ring[edge];
       const b = ring[(edge + 1) % ring.length];
       const length = Math.hypot(b.x - a.x, b.z - a.z);
       if (length < 1e-6) continue;
       const nx = (-(b.z - a.z) / length) * side;
       const nz = ((b.x - a.x) / length) * side;
+      if (seams?.[edge]) {
+        const beyond = { x: (a.x + b.x) / 2 - nx * BEYOND, z: (a.z + b.z) / 2 - nz * BEYOND };
+        const below = lower.find(({ rings }) => pointInRing(beyond, rings[0]) && !rings.slice(1).some((hole) => pointInRing(beyond, hole)));
+        if (!below) continue;
+        const corners = [a, b].flatMap(({ x, z }) => [
+          vertex(x, surfaceAt(x, z), z, -nx, 0, -nz, FALL_TOP), vertex(x, below.surface - 0.1, z, -nx, 0, -nz, FALL_FOOT),
+        ]);
+        const [topA, footA, topB, footB] = corners;
+        // Wound to face the lower water, the other way from a bank.
+        if (side > 0) indices.push(topA, topB, footA, topB, footB, footA);
+        else indices.push(topA, footA, topB, topB, footA, footB);
+        continue;
+      }
       const parts = Math.max(1, Math.ceil(length / step));
       let top = -1;
       let bottom = -1;
@@ -77,7 +100,7 @@ export function createWaterBasin(groundAt: (x: number, z: number) => number, cel
   };
 
   return {
-    add({ rings, seams }, surfaceAt, falls = false) {
+    add({ rings, seams }, surfaceAt, falls = false, lower = []) {
       const [outer, ...islands] = rings;
       if (!outer || outer.length < 3) return;
       const flat = areaGeometry(outer, falls ? 0 : surfaceAt(outer[0].x, outer[0].z) - WATER_BED_DEPTH, islands);
@@ -88,9 +111,9 @@ export function createWaterBasin(groundAt: (x: number, z: number) => number, cel
       const faces = bed.getIndex();
       if (faces) for (let index = 0; index < faces.count; index += 1) indices.push(first + faces.getX(index));
       bed.dispose();
-      addBank(outer, seams?.[0], false, surfaceAt);
+      addBank(outer, seams?.[0], false, surfaceAt, lower);
       islands.forEach((ring, index) => {
-        if (ring.length >= 3) addBank(ring, seams?.[index + 1], true, surfaceAt);
+        if (ring.length >= 3) addBank(ring, seams?.[index + 1], true, surfaceAt, lower);
       });
     },
     finish() {

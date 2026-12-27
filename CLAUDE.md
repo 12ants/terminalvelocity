@@ -85,7 +85,9 @@ rtk pnpm test:all    # check + the whole suite: ask first
   grid is the Ground detail option's: one 64 m grid (Low, Performance's, Balanced's and the
   default since 2026-12-09, each node the mean of its cell) or nested 16/32, 8/16 or 4/8 m
   (`groundGridSpecFor`); it belongs to the snapshot, so read `sampler.cellSize`, never a
-  constant. The landuse relief is off by default since 2026-11-29. The ground is loaded and
+  constant. The landuse relief is off by default since 2026-11-29. On the 64 m grid the nodes
+  round a shore are lowered to meet the water (`terrain/shoreGround.ts`), and the ocean's level
+  is 0 (`terrain/waterLevels.ts`), so neither is what the samples say. The ground is loaded and
   graded in a worker (`providers/snapshotGround.ts`).
   Real is the default Hills setting. At Flat (or with no tiles) it is the flat world, byte
   for byte, which is what `pnpm perf:build` and the unit tests build, so check a change on

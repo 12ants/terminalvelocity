@@ -8,7 +8,7 @@
  * and what is built over the water.
  */
 import type { WorldArea, WorldData, WorldRoad } from '@/world/types';
-import { BOAT_MODELS } from './boatCatalog';
+import { BOAT_MODELS, mooredModelIndex } from './boatCatalog';
 import { boatFloatsAt, type BoatWorld } from './boatMotion';
 import { leftoverFuel } from './fuel';
 import { trafficHash } from './trafficVehicles';
@@ -137,7 +137,7 @@ export function boatsInCell(map: BoatMap, cellX: number, cellZ: number, waterAt:
     });
     return true;
   };
-  const modelFor = (index: number) => Math.floor(roll(30 + index) * BOAT_MODELS.length);
+  const modelFor = (index: number) => mooredModelIndex(roll(30 + index));
 
   if (!edges) {
     if (roll(0) * 100 >= ANCHOR_CHANCE) return spots;

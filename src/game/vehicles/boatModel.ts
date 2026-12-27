@@ -63,7 +63,8 @@ class Shape {
   }
 
   build(): THREE.BufferGeometry | null {
-    if (!this.positions.length) return null;
+    if (!this.positions.length && !this.parts.length) return null;
+    if (!this.positions.length) return mergeGeometries(this.parts);
     const own = new THREE.BufferGeometry();
     own.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     own.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
@@ -332,11 +333,141 @@ const BUILDERS: Record<string, (shape: Shape, glass: Shape, model: BoatModel, co
     for (const side of [1, -1]) bar(shape, [side * 0.55, 0.3, -2.3], [side * 0.5, 1.45, -2.5], 0.05, STEEL);
     bar(shape, [0.5, 1.45, -2.5], [-0.5, 1.45, -2.5], 0.05, STEEL);
   },
+  boat_row(shape, _glass, model, colors) {
+    const rows = hull(shape, model, colors, { stern: 0.6, sheer: 0.24, foredeck: 1 });
+    for (const z of [-1.55, model.seat.z, 1.25]) thwart(shape, rows, z, model.seat.y - 0.04, colors.deck);
+    for (const side of [1, -1]) {
+      shape.box(0.05, 0.12, 0.09, STEEL, [side * (halfAt(rows, ROWLOCK_Z) - 0.03), model.freeboard + 0.05, ROWLOCK_Z]);
+    }
+    // The stretcher a rower's feet are against.
+    shape.box(0.7, 0.05, 0.1, shade(colors.deck, 0.8), [0, model.sole + 0.08, -0.85]);
+  },
+  ship_steamer: (shape, _glass, model, colors) => buildShip(shape, model, colors),
+  ship_passenger: (shape, _glass, model, colors) => buildShip(shape, model, colors),
+  ship_liner: (shape, _glass, model, colors) => buildShip(shape, model, colors),
 };
+
+/** The rowlocks, a little aft of the thwart: the rower faces the stern. */
+const ROWLOCK_Z = -0.42;
+
+/** The oars of a rowed boat, both as one shape about its middle: stowed along the thwarts for
+ * the hull's own mesh, or one out in its rowlock (poseOars). */
+function oar(shape: Shape, from: Point, to: Point, color: number): void {
+  bar(shape, from, to, 0.045, color);
+  _a.set(to[0] - from[0], to[1] - from[1], to[2] - from[2]).normalize();
+  const yaw = Math.atan2(_a.x, _a.z);
+  shape.box(0.025, 0.15, 0.55, color, [to[0], to[1], to[2]], [0, yaw, 0]);
+}
+
+/** Decks of cabins, a bridge, funnels, masts and boats, over a hull decked from end to end. */
+function buildShip(shape: Shape, model: BoatModel, colors: BoatColors): void {
+  const { decks, funnels, deckHeight } = model.ship!;
+  const { length, beam, freeboard } = model;
+  const rows = hull(shape, model, colors, { stern: 0.72, sheer: freeboard * 0.32, foredeck: -1 });
+  const windows = 0x2a3a42;
+  const white = colors.hull === WHITE_HULL ? CREAM_HOUSE : WHITE_HOUSE;
+  // Portholes, a row to each two and a half metres of side.
+  for (let y = 1.6; y < freeboard - 0.8; y += 2.4) {
+    for (let z = -length * 0.4; z <= length * 0.22; z += 3.2) {
+      const x = halfAt(rows, z) * (0.93 + 0.06 * (y / freeboard));
+      for (const side of [1, -1]) shape.box(0.16, 0.6, 0.6, windows, [side * x, y, z]);
+    }
+  }
+  // The gangways: a door in the side at the height of a quay, where one gets aboard.
+  for (const z of shipGangways(model)) {
+    for (const side of [1, -1]) shape.box(0.2, 2.2, 1.8, colors.trim, [side * halfAt(rows, z) * 0.955, 1.7, z]);
+  }
+  const front = length * 0.25;
+  const back = -length * 0.38;
+  for (let deck = 0; deck < decks; deck += 1) {
+    const from = back + deck * length * 0.028;
+    const to = front - deck * length * 0.012;
+    const wide = beam * (0.84 - deck * 0.05);
+    const y = freeboard + deck * deckHeight;
+    const middle = (from + to) / 2;
+    shape.box(wide, deckHeight, to - from, white, [0, y + deckHeight / 2, middle]);
+    // The deck over it, out past the walls, and a run of windows a side.
+    shape.box(wide + 1.1, 0.16, to - from + 1.2, colors.deck, [0, y + deckHeight, middle]);
+    for (let z = from + 1.6; z < to - 1.2; z += 2.9) {
+      for (const side of [1, -1]) shape.box(0.1, deckHeight * 0.42, 1.7, windows, [side * wide / 2, y + deckHeight * 0.55, z]);
+    }
+    for (let x = -wide / 2 + 1.3; x < wide / 2 - 0.8; x += 2.3) shape.box(1.4, deckHeight * 0.42, 0.1, windows, [x, y + deckHeight * 0.55, to]);
+    for (const side of [1, -1]) bar(shape, [side * (wide / 2 + 0.5), y + deckHeight + 1, from], [side * (wide / 2 + 0.5), y + deckHeight + 1, to], 0.07, STEEL);
+  }
+  const top = freeboard + decks * deckHeight;
+  // The bridge, from side to side of the topmost deck, open at the front for whoever steers.
+  const { x, y, z } = model.seat;
+  const wing = beam * 0.62;
+  shape.box(wing, 0.9, 0.2, white, [0, top + 0.5, z + 1.3]);
+  shape.box(wing, 0.2, 4.4, colors.trim, [0, top + 2.75, z - 0.6]);
+  shape.box(wing, 2.7, 0.2, white, [0, top + 1.4, z - 2.7]);
+  for (const side of [1, -1]) {
+    shape.box(0.2, 0.9, 4, white, [side * wing / 2, top + 0.5, z - 0.7]);
+    for (const post of [1.3, -0.7]) bar(shape, [side * wing / 2, top + 0.9, z + post], [side * wing / 2, top + 2.7, z + post], 0.14, white);
+    bar(shape, [side * wing / 6, top + 0.9, z + 1.3], [side * wing / 6, top + 2.7, z + 1.3], 0.1, white);
+  }
+  seatFor(shape, { ...model, sole: top + 0.1 }, x, z, CUSHION);
+  wheel(shape, x, y + 0.38, z + 0.6);
+  for (let index = 0; index < funnels; index += 1) {
+    const at = z - length * (0.13 + index * 0.17);
+    const radius = beam * 0.105;
+    const tall = 3.4 + decks * 1.15;
+    const pipe = (from: number, height: number, color: number, grow = 1) => shape.add(
+      new THREE.CylinderGeometry(radius * grow, radius * 1.08 * grow, height, 14).scale(1, 1, 1.45), color, [0, top + from + height / 2, at - from * 0.12], [-0.12, 0, 0],
+    );
+    pipe(0, tall, colors.trim === WHITE_HULL ? FUNNEL_RED : colors.trim);
+    pipe(tall * 0.62, tall * 0.16, white, 1.03);
+    pipe(tall * 0.86, tall * 0.16, ENGINE, 1.04);
+  }
+  for (const [at, tall] of [[length * 0.33, freeboard + 11 + decks], [back + length * 0.05, top + 7]] as const) {
+    bar(shape, [0, freeboard, at], [0, tall, at - 0.8], 0.36, colors.deck);
+    bar(shape, [-2.4, tall - 2.2, at - 0.6], [2.4, tall - 2.2, at - 0.6], 0.16, colors.deck);
+    bar(shape, [0, tall - 0.4, at - 0.8], [0, at > 0 ? freeboard * 1.3 : freeboard + 1, at > 0 ? length * 0.485 : -length * 0.47], 0.05, ENGINE);
+  }
+  // The lifeboats under their davits.
+  const boats = Math.max(2, Math.round(length / 26));
+  for (let index = 0; index < boats; index += 1) {
+    const at = back + length * 0.13 + index * (length * 0.4 / boats);
+    const low = freeboard + (decks - 1) * deckHeight + 1.1;
+    for (const side of [1, -1]) {
+      const out = side * (beam * 0.42 + 0.5);
+      shape.add(new THREE.SphereGeometry(1, 10, 6).scale(0.95, 0.8, 3), LIFEBOAT, [out, low, at]);
+      for (const end of [-1.9, 1.9]) bar(shape, [out - side * 1.2, low - 1, at + end], [out, low + 1.9, at + end], 0.12, STEEL);
+    }
+  }
+  // Along the foredeck and the stern: rails, and what is lashed down there.
+  for (const side of [1, -1]) {
+    for (let index = 1; index < rows.length; index += 1) {
+      const a = rows[index - 1];
+      const b = rows[index];
+      if (b.z > back && a.z < front) continue;
+      bar(shape, [side * a.half * 0.97, a.top + 1, a.z], [side * b.half * 0.97, b.top + 1, b.z], 0.08, STEEL);
+      bar(shape, [side * a.half * 0.97, a.top, a.z], [side * a.half * 0.97, a.top + 1, a.z], 0.06, STEEL);
+    }
+  }
+  shape.box(beam * 0.24, 1.1, length * 0.05, colors.deck, [0, freeboard * 1.06 + 0.6, length * 0.3]);
+}
+
+/** Where along a ship its gangways are, metres from its middle. */
+export function shipGangways({ length }: Pick<BoatModel, 'length'>): number[] {
+  const steps = Math.max(2, Math.round(length * 0.55 / 11));
+  return Array.from({ length: steps + 1 }, (_, index) => (-0.35 + (index / steps) * 0.55) * length);
+}
+
+const WHITE_HULL = 0xe9e7df;
+const WHITE_HOUSE = 0xe6e3da;
+const CREAM_HOUSE = 0xe0d7bf;
+const FUNNEL_RED = 0xa53a28;
+const LIFEBOAT = 0xc9602a;
+
+/** A quay's height over the water, metres: where a ship's gangways are (terrain/shoreGround.ts). */
+const GANGWAY_HEIGHT = 1;
 
 let material: THREE.MeshStandardMaterial | null = null;
 let glassMaterial: THREE.MeshStandardMaterial | null = null;
-const built = new Map<string, { body: THREE.BufferGeometry; glass: THREE.BufferGeometry | null }>();
+/** `rowed`: a rowed boat's hull without the oars, which are then out (poseOars). */
+const built = new Map<string, { body: THREE.BufferGeometry; glass: THREE.BufferGeometry | null; rowed: THREE.BufferGeometry | null }>();
+let oarOut: THREE.BufferGeometry | null = null;
 
 function geometryOf(model: BoatModel, paint: number) {
   const index = ((paint % model.colors.length) + model.colors.length) % model.colors.length;
@@ -346,7 +477,17 @@ function geometryOf(model: BoatModel, paint: number) {
     const shape = new Shape();
     const glass = new Shape();
     BUILDERS[model.id](shape, glass, model, model.colors[index]);
-    made = { body: shape.build()!, glass: glass.build() };
+    let rowed: THREE.BufferGeometry | null = null;
+    if (model.oars) {
+      rowed = shape.build();
+      const stowed = new Shape();
+      for (const side of [1, -1]) {
+        oar(stowed, [side * 0.3, model.seat.y + 0.03, -1.1], [side * 0.2, model.seat.y + 0.07, 1.35], ROPE);
+      }
+      made = { body: mergeGeometries([rowed!, stowed.build()!]), glass: glass.build(), rowed };
+      made.body.computeBoundingBox();
+      made.body.computeBoundingSphere();
+    } else made = { body: shape.build()!, glass: glass.build(), rowed };
     built.set(key, made);
   }
   return made;
@@ -370,11 +511,61 @@ export function createBoatScene(model: BoatModel, paint: number): THREE.Object3D
   return scene;
 }
 
+/** One oar, its rowlock at the origin and its blade out along +x. */
+function oarGeometry(): THREE.BufferGeometry {
+  if (!oarOut) {
+    const shape = new Shape();
+    oar(shape, [-0.55, 0, 0], [1.75, 0, 0], ROPE);
+    oarOut = shape.build()!;
+  }
+  return oarOut;
+}
+
+/**
+ * The oars of a boat being rowed, `stroke` radians through it, or shipped and part of the hull's
+ * mesh with nobody at them, so that a moored boat stays one draw. `turn` is which way she is
+ * brought round: the oar on the inside backs.
+ */
+export function poseOars(scene: THREE.Object3D, model: BoatModel, paint: number, stroke: number | null, turn = 0): void {
+  if (!model.oars) return;
+  const hullMesh = scene.children[0] as THREE.Mesh;
+  let oars = scene.getObjectByName('oars');
+  const { body, rowed } = geometryOf(model, paint);
+  hullMesh.geometry = stroke === null ? body : rowed!;
+  if (stroke === null) {
+    if (oars) oars.visible = false;
+    return;
+  }
+  if (!oars) {
+    oars = new THREE.Group();
+    oars.name = 'oars';
+    for (const side of [1, -1]) {
+      const out = new THREE.Mesh(oarGeometry(), hullMesh.material);
+      out.castShadow = true;
+      out.position.set(side * model.beam * 0.46, model.freeboard + 0.1, ROWLOCK_Z);
+      oars.add(out);
+    }
+    scene.add(oars);
+  }
+  oars.visible = true;
+  for (const [index, out] of oars.children.entries()) {
+    const side = index === 0 ? 1 : -1;
+    const backing = turn * side > 0.3 ? -1 : 1;
+    // In the water while it is pulled from the bow aft, lifted on the way back.
+    const sweep = Math.cos(stroke) * 0.55 * backing;
+    const dip = 0.2 + Math.sin(stroke) * 0.13;
+    out.rotation.set(0, (side > 0 ? 0 : Math.PI) - side * sweep, -dip, 'YXZ');
+  }
+}
+
 /** What boarding, the lamps and the physics need to know of a boat, from its numbers. */
 export function boatMetadata(model: BoatModel): GtaVehicleMetadata {
   const { length, beam, freeboard, draft, sole, seat } = model;
   const straight = new THREE.Quaternion();
   const half = beam / 2;
+  // A rower sits with their back to where they are going.
+  const sat = model.oars ? new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI) : straight;
+  const boarded = model.ship ? { height: GANGWAY_HEIGHT, along: shipGangways(model) } : { height: freeboard, along: [seat.z] };
   // Open boxes rather than one: a floor to stand on, with sides round it.
   const floor = (sole + draft) / 2;
   const wall = (freeboard + draft) / 2;
@@ -382,12 +573,12 @@ export function boatMetadata(model: BoatModel): GtaVehicleMetadata {
   return {
     seats: [{
       name: 'helm', driver: true, door: null,
-      position: new THREE.Vector3(seat.x, seat.y, seat.z), quaternion: straight.clone(),
+      position: new THREE.Vector3(seat.x, seat.y, seat.z), quaternion: sat.clone(),
       // Boarded over whichever side is nearer: moored, only one of them is by the quay.
-      entrances: [1, -1].map((side) => ({
+      entrances: boarded.along.flatMap((z) => [1, -1].map((side) => ({
         name: side > 0 ? 'port' : 'starboard',
-        position: new THREE.Vector3(side * (half + 0.1), freeboard, seat.z), quaternion: straight.clone(),
-      })),
+        position: new THREE.Vector3(side * (half + 0.1), boarded.height, z), quaternion: straight.clone(),
+      }))),
     }],
     colliders: [
       collider(box(half * 0.86, floor, length * 0.44), new THREE.Vector3(0, (sole - draft) / 2, -length * 0.05)),

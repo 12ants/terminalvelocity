@@ -131,6 +131,26 @@ export const GTA_VEHICLE_RIGS: Record<GtaVehicleKind, CameraRig> = {
   },
 };
 
+/** Longer than this, metres, a boat is framed from further off, by its length: GTA_VEHICLE_RIGS'
+ * stands inside a ship's funnel. */
+const BOAT_RIG_LENGTH = 10;
+const shipRigs = new Map<number, CameraRig>();
+
+function boatRigFor(length: number): CameraRig {
+  const near = GTA_VEHICLE_RIGS.boat;
+  if (length <= BOAT_RIG_LENGTH) return near;
+  let rig = shipRigs.get(length);
+  if (!rig) {
+    const over = length - BOAT_RIG_LENGTH;
+    shipRigs.set(length, rig = {
+      ...near,
+      targetUp: near.targetUp + over * 0.16, chaseBack: near.chaseBack + over, chaseUp: near.chaseUp + over * 0.55,
+      cinematicBack: near.cinematicBack + over * 0.7, cinematicSide: near.cinematicSide + over * 0.6, cinematicUp: near.cinematicUp + over * 0.2,
+    });
+  }
+  return rig;
+}
+
 /**
  * Which body the camera follows, named for what it is to the camera rather than for what
  * the player is: aboard, the player "is" the bus, but the camera frames either the rider
@@ -159,9 +179,9 @@ export interface CameraSubjectInput {
   /**
    * The spawned vehicle the player is in, if any: which kind and its heading. `cabinHeading`
    * is set while the player is on foot inside it (the Winnebago's cabin), and is the way
-   * they face in the world.
+   * they face in the world. `boatLength` is a boat's, metres.
    */
-  vehicle?: { kind: GtaVehicleKind; heading: number; cabinHeading?: number | null } | null;
+  vehicle?: { kind: GtaVehicleKind; heading: number; cabinHeading?: number | null; boatLength?: number } | null;
 }
 
 interface CameraSubject {
@@ -229,7 +249,7 @@ export function resolveCameraSubject(input: CameraSubjectInput): CameraSubject {
         return { kind: 'person', heading: input.vehicle.cabinHeading, rig: CAMPER_CABIN_RIG };
       }
       if (input.vehicle) {
-        return { kind: 'vehicle', heading: input.vehicle.heading, rig: GTA_VEHICLE_RIGS[input.vehicle.kind] };
+        return { kind: 'vehicle', heading: input.vehicle.heading, rig: input.vehicle.boatLength ? boatRigFor(input.vehicle.boatLength) : GTA_VEHICLE_RIGS[input.vehicle.kind] };
       }
       return { kind: 'car', heading: input.carHeading, rig: VEHICLE_RIG };
     default:

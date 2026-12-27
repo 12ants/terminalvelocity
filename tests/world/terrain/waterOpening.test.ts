@@ -120,4 +120,31 @@ describe('createWaterBasin', () => {
       if (position.getY(at) === 0) expect(position.getX(at) === 500 && Math.abs(position.getZ(at)) < 300).toBe(false);
     }
   });
+
+  it('has a face down to a lower water past the edge, seen from down there', () => {
+    const upper: WorldArea = { ...lake, rings: [box(0, 500, 0, 500)], seams: [[true, true, true, true]] };
+    const count = (lower: { rings: WorldArea['rings']; surface: number }[]) => {
+      const basin = createWaterBasin(() => 5, null);
+      basin.add(upper, () => 1, false, lower);
+      const made = basin.finish()!;
+      const position = made.getAttribute('position');
+      const index = made.getIndex()!;
+      const faces: THREE.Vector3[] = [];
+      for (let at = 0; at < index.count; at += 3) {
+        const [a, b, c] = [0, 1, 2].map((corner) => new THREE.Vector3().fromBufferAttribute(position, index.getX(at + corner)));
+        const wound = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+        if (Math.abs(wound.y) > 0.5) continue;
+        faces.push(wound);
+        for (const { x, y } of [a, b, c]) {
+          expect(x).toBe(500);
+          expect(y === 1 || Math.abs(y + 0.1) < 1e-6).toBe(true);
+        }
+      }
+      return faces;
+    };
+    expect(count([])).toHaveLength(0);
+    const faces = count([{ rings: [box(500, 900, 0, 500)], surface: 0 }]);
+    expect(faces).toHaveLength(2);
+    for (const face of faces) expect(face.x).toBeCloseTo(1, 5);
+  });
 });

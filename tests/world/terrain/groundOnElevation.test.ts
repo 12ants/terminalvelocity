@@ -237,6 +237,16 @@ describe('regroundBodies', () => {
     expect(resting.position.y).toBeCloseTo(0.5, 3);
     expect(flying.position.y).toBe(60);
   });
+
+  it('leaves alone what is carried: a boat over the ground that runs on under a harbour', () => {
+    const world = physics.createPhysicsWorld();
+    const boat = crate(0);
+    boat.userData.carried = true;
+    world.addBody(boat);
+    world.setGroundHeight(() => 2.4);
+    world.regroundBodies(() => 0);
+    expect(boat.position.y).toBe(0);
+  });
 });
 
 describe('nested elevation ground mesh and draped parks', () => {

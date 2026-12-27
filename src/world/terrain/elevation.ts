@@ -128,6 +128,9 @@ export interface ElevationGrid {
  */
 export interface WorldElevation extends ElevationGrid {
   inner?: ElevationGrid;
+  /** The level of each water by its area's id, read off this ground before its shores were
+   * laid down to them (shoreGround.ts), metres unscaled. Absent where they were not. */
+  waterLevels?: ReadonlyMap<string, number>;
 }
 
 /** Terrarium: height = R * 256 + G + B / 256 - 32768, metres. Alpha is ignored. */
@@ -569,6 +572,7 @@ export class ElevationSampler {
   readonly heights: Float32Array;
   readonly scale: number;
   readonly inner: ElevationSampler | null;
+  readonly waterLevels: ReadonlyMap<string, number> | null;
   readonly innerMinX: number;
   readonly innerMaxX: number;
   readonly innerMinZ: number;
@@ -583,6 +587,7 @@ export class ElevationSampler {
     this.rows = elevation.rows;
     this.heights = elevation.heights;
     this.scale = scale;
+    this.waterLevels = elevation.waterLevels ?? null;
     this.inverseCell = 1 / elevation.cellSize;
     const inner = elevation.inner;
     if (inner && inner.columns > 1 && inner.rows > 1 && inner.cellSize > 0 && inner.cellSize < elevation.cellSize) {
