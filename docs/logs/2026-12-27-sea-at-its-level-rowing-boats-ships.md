@@ -24,7 +24,9 @@ nodes near a shore are the mean of water, quay and hill.
   survey has 1.5. The nodes round a shore are lowered, those out on the water first, until the
   ground meets the shoreline 1.2 m over the water. Only downwards, and a node on land by no more
   than the larger of 1.5 m and a quarter of its height, so a cliff stays one. Only the coarse
-  grid: a finer one has its shores right. In the worker, with the rest of the ground.
+  grid: a finer one has its shores right.
+  On the main thread in slices, since neither the worker nor the bake has the water; the ground
+  under a landmark by the water is levelled again after it.
 - **`waterBasin.ts`**: where a higher water meets a lower one (Slussen, Norrström) there is a
   face between them, or one could look in under the sheet.
 

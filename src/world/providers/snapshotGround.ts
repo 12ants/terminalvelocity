@@ -37,10 +37,12 @@ type Attach = <T extends Groundable>(data: T) => Promise<T>;
 
 /** `attach`, and the ground it brings then laid down to the water along every shore. Here
  * and not in the worker or the bake, neither of which has the water: they grade by streets. */
-const withShores = (attach: Attach, signal: AbortSignal): Attach => async (data) => {
+const withShores = (attach: Attach, origin: LngLat, signal: AbortSignal): Attach => async (data) => {
   const grounded = await attach(data);
   if (!grounded.elevation || !data.water?.length) return grounded;
-  return { ...grounded, elevation: await runOnMainThread(layShoresJob(grounded.elevation, data.water), signal) };
+  const { minX, minZ, cellSize, columns, rows } = grounded.elevation;
+  const landmarks = landmarkRectsIn(origin, { minX, minZ, maxX: minX + (columns - 1) * cellSize, maxZ: minZ + (rows - 1) * cellSize });
+  return { ...grounded, elevation: await runOnMainThread(layShoresJob(grounded.elevation, data.water, landmarks), signal) };
 };
 
 /**
@@ -77,7 +79,7 @@ export function startPlaceElevation(
       return { ...data, elevation: baked.elevation };
     }
     return live()(data);
-  }, signal);
+  }, origin, signal);
 }
 
 /**
@@ -99,7 +101,7 @@ export function startSnapshotElevation(
 ): Attach {
   const attach = startSurveyedElevation(origin, center, radius, corridor, signal, cellOrOptions, client);
   // Raised from the map's own tags, the ground is at 0 along the water already.
-  return typeof cellOrOptions === 'object' && cellOrOptions.tagged ? attach : withShores(attach, signal);
+  return typeof cellOrOptions === 'object' && cellOrOptions.tagged ? attach : withShores(attach, origin, signal);
 }
 
 /** The ground as surveyed and graded, before its shores. */

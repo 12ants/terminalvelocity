@@ -11,6 +11,8 @@
  * Only ever downwards, and a node on land only by so much: a cliff stays one.
  */
 import { pointInRing, ringBounds } from '@/world/geo';
+import { levelUnderRects } from '@/world/landmarks/landmarkGround';
+import type { LandmarkRect } from '@/world/landmarks/landmarkPlaces';
 import type { WorldArea } from '@/world/types';
 import { elevationSamplerFor, type WorldElevation } from './elevation';
 import { surveyedLevelsJob } from './waterLevels';
@@ -40,9 +42,10 @@ const POINTS_A_SLICE = 2_000;
 /** Nodes and their weights in the ground at a point, as ElevationSampler.heightAt has them. */
 interface Shore { nodes: [number, number, number]; weights: [number, number, number]; target: number }
 
-/** `elevation` with its shores laid down. Not graded under the streets again after it: that
+/** `elevation` with its shores laid down, and level again under the `landmarks` by the water:
+ * a quay's nodes are half of City Hall's. Not graded under the streets again after it: that
  * raised the quays back to 3 m. A quay street may lean a tenth towards the water for it. */
-export function* layShoresJob(elevation: WorldElevation, water: readonly WorldArea[]): Generator<void, WorldElevation, void> {
+export function* layShoresJob(elevation: WorldElevation, water: readonly WorldArea[], landmarks: readonly LandmarkRect[] = []): Generator<void, WorldElevation, void> {
   const sampler = elevationSamplerFor(elevation, 1);
   if (!sampler || !water.length || elevation.inner || elevation.cellSize < LEAST_CELL) return elevation;
   const levels = yield* surveyedLevelsJob(water, sampler);
@@ -121,5 +124,7 @@ export function* layShoresJob(elevation: WorldElevation, water: readonly WorldAr
       yield;
     }
   }
+  const laid = elevationSamplerFor({ ...elevation, heights: heights.slice() }, 1)!;
+  levelUnderRects({ minX, minZ, cellSize, columns, rows, heights }, landmarks, (x, z) => laid.heightAt(x, z));
   return { ...elevation, heights, waterLevels: new Map([...levels].map(([area, level]) => [area.id, level])) };
 }

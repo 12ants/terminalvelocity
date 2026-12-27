@@ -50,6 +50,16 @@ describe('layShoresJob', () => {
     expect(at(after, 0, -5)).toBeGreaterThan(20);
   });
 
+  it('leaves the ground under a landmark by the water level', () => {
+    const hall = { centre: { x: 10, z: -30 }, along: { x: 1, z: 0 }, halfWidth: 40, halfDepth: 25 };
+    const job = layShoresJob(survey(), [sea], [hall]);
+    let step = job.next();
+    while (!step.done) step = job.next();
+    const heights = [-1, 0, 1].flatMap((u) => [-1, 0, 1].map((v) => at(step.value!, 10 + u * 40, -30 + v * 25)));
+    expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(0.05);
+    expect(Math.min(...heights)).toBeGreaterThan(0.5);
+  });
+
   it('leaves a finer grid, and ground without water, as they are', () => {
     const fine = survey(16);
     expect(lay(fine, [sea])).toBe(fine);

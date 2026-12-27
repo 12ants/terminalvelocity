@@ -28,7 +28,8 @@ describe('VehicleSpawnMenu', () => {
 
   it('says how many a library model seats', () => {
     renderMenu();
-    expect(screen.getAllByText(/10 seats/).length).toBe(1);
+    // The camper, and the three ships.
+    expect(screen.getAllByText(/10 seats/).length).toBe(4);
   });
 
   it('brings the horse', () => {
