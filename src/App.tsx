@@ -54,6 +54,7 @@ import { WorldInspectorPanel } from '@/ui/components/WorldInspectorPanel';
 import { WorldLoading } from '@/ui/components/WorldLoading';
 import { useHudVisibility } from '@/ui/hooks/useHudVisibility';
 import { coversGame, useOverlayController, type Overlay } from '@/ui/hooks/useOverlayController';
+import { KAKNASTORNET } from '@/game/lookFor';
 import { useLookFor } from '@/ui/hooks/useLookFor';
 import { useOutsidePress } from '@/ui/hooks/useOutsidePress';
 import { useFullscreen } from '@/ui/hooks/useFullscreen';
@@ -185,6 +186,8 @@ function introStatus(status: RuntimeStatus): RuntimeStatus {
 /** The menu's buttons that leave it open: each press shows on the button or in the view. */
 const MENU_STAYS_FOR: ReadonlySet<QuickMenuId> = new Set<QuickMenuId>(['camera', 'flashlight', 'headlights']);
 
+/** Set once the driver has sent the player for the GPS. */
+const GPS_ERRAND_FLAG = 'errand:buy-gps';
 const STORY_PROJECTS: readonly StoryProject[] = [terminalVelocityOpeningProject as unknown as StoryProject];
 // Where 'ryssbergen-camp', the one authored place terminalvelocity-opening uses, actually is in
 // local space — resolved once since WORLD_ORIGIN/CAMP_LOCATION never move at runtime.
@@ -211,10 +214,6 @@ export default function App({ newGame = false }: {
   const talkButtonRef = useRef<HTMLButtonElement | null>(null);
   /** The name tags the runtime keeps over nearby places; see setPlaceTags. */
   const placeTagsRef = useRef<HTMLDivElement | null>(null);
-  const lookFor = useLookFor(
-    () => runtimeRef.current?.getPlayerLngLat() ?? null,
-    (targets) => runtimeRef.current?.setLookFor(targets),
-  );
   // WorldSource has one live value, so this never changes at runtime — kept as state
   // rather than a constant because it still flows through onStatus, the pipeline
   // readout and the runtime the same way a selectable source would.
@@ -311,6 +310,13 @@ export default function App({ newGame = false }: {
   // and userSettings above.
   const [initialStoryEngine] = useState(() => loadStoryEngineFromStorage(localStorage));
   const storyEngineRef = useRef(initialStoryEngine);
+  const lookFor = useLookFor(
+    () => runtimeRef.current?.getPlayerLngLat() ?? null,
+    (targets) => runtimeRef.current?.setLookFor(targets),
+    // A loaded game goes on being led where its driver sent it. Not away from home, where
+    // the tower is a sea away.
+    resume && !speedTestRun && AT_HOME && initialStoryEngine.runtime.flags.has(GPS_ERRAND_FLAG) ? KAKNASTORNET : null,
+  );
   const [questLog, setQuestLog] = useState<QuestLogEntry[]>(() => initialStoryEngine.questLog);
   const [storyFlags, setStoryFlags] = useState<string[]>(() => [...initialStoryEngine.runtime.flags]);
   /** Flags set by something the player did rather than by a beat's trigger. On the engine's
@@ -457,6 +463,8 @@ export default function App({ newGame = false }: {
    * written only by onDriverDialogue, like `mode`: the runtime ends the conversation by
    * itself when the bus stops driving. */
   const [driverDialogueOpen, setDriverDialogueOpen] = useState(false);
+  /** Whether he has the opening ride's errand to give, as the runtime opened it. */
+  const [driverHasErrand, setDriverHasErrand] = useState(false);
   /** The last line said to the player. Stamped with a sequence number because a speaker's
    * lines wrap, and the same sentence twice running is two events — see HudSpeech. */
   const [speech, setSpeech] = useState<SpeechLine | null>(null);
@@ -757,8 +765,9 @@ export default function App({ newGame = false }: {
         speechSeqRef.current += 1;
         setSpeech(line === null ? null : { text: line, id: speechSeqRef.current });
       },
-      onDriverDialogue: (open) => {
+      onDriverDialogue: (open, errand) => {
         setDriverDialogueOpen(open);
+        setDriverHasErrand(errand);
         if (open) recordStoryFlags(['opening:asked-driver']);
       },
       onStamina: setStamina,
@@ -1446,6 +1455,18 @@ export default function App({ newGame = false }: {
     else if (key === 'E' && cameraModeRef.current !== 'freecam') runtimeRef.current?.toggleVehicle();
   }, [handleBusAction]);
 
+  const { leadTo } = lookFor;
+  /** The story's first errand: from here the bus lets the rider off, the phone's notes have
+   * it, and the way there is on screen. */
+  const hearDriverErrand = useCallback(() => {
+    runtimeRef.current?.hearDriverErrand();
+    stepStoryEngine(storyEngineRef.current, STORY_PROJECTS, {
+      at: performance.now() / 1000, interactionTargetIds: ['bus-driver'],
+    });
+    setQuestLog([...storyEngineRef.current.questLog]);
+    recordStoryFlags([GPS_ERRAND_FLAG]);
+    leadTo(KAKNASTORNET);
+  }, [leadTo, recordStoryFlags]);
   const answerDriver = useCallback((choice: DriverChoice) => {
     recordStoryFlags([choice === 'yes' ? 'opening:told-driver-yes' : 'opening:told-driver-no']);
     if (isDevModeEnabled()) pushLog('info', 'bus', `told the driver ${choice}`);
@@ -1922,7 +1943,7 @@ export default function App({ newGame = false }: {
       ) : null}
 
       {visibility.context && !onTitle && !openingHeld ? <HudAnnounce area={area} /> : null}
-      <HudPlaceTags ref={placeTagsRef} shown={!onTitle && (lookFor.type !== null || (visibility.context && showNearby))} />
+      <HudPlaceTags ref={placeTagsRef} shown={!onTitle && (lookFor.type !== null || lookFor.led !== null || (visibility.context && showNearby))} />
       {/* The player asked for it, so not gated on HUD visibility; the panel says it itself. */}
       {onTitle || openingHeld || activeOverlay === 'lookfor' ? null : <LookForBar look={lookFor} onOpen={(trigger) => openOverlay('lookfor', trigger)} />}
       {/* Not gated either: a line is said in answer to the player's own press (E · LISTEN,
@@ -1931,7 +1952,7 @@ export default function App({ newGame = false }: {
 
       {/* Not gated on HUD visibility: the player asked for this conversation, and hiding
           the HUD is about chrome, not about what is happening. */}
-      {driverDialogueOpen ? <DriverDialogue onChoose={answerDriver} onFinish={finishDriverDialogue} /> : null}
+      {driverDialogueOpen ? <DriverDialogue errand={driverHasErrand} onErrandTold={hearDriverErrand} onChoose={answerDriver} onFinish={finishDriverDialogue} /> : null}
 
       {/* Not gated on HUD visibility either, which boots hidden: a player curled up and
           going up a wall has to see how much climb is left. It shows only while it says

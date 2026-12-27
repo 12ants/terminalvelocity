@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  canTalkToDriver, DRIVER_TALK_HINT, DRIVER_TALK_RADIUS, drivingHint, isWithinDriverReach,
+  canTalkToDriver, DRIVER_FIRST_HINT, DRIVER_TALK_HINT, DRIVER_TALK_RADIUS, drivingHint, isWithinDriverReach, waitsAtRouteEnd,
 } from '@/game/vehicles/busDriver';
 import { BUS_DOOR_HINT } from '@/game/vehicles/busExit';
 import {
@@ -89,7 +89,23 @@ describe('canTalkToDriver', () => {
   });
 });
 
+describe('waitsAtRouteEnd', () => {
+  it('until the errand is told and the talk is over, and never on another ride', () => {
+    expect(waitsAtRouteEnd('due', false)).toBe(true);
+    expect(waitsAtRouteEnd('told', true)).toBe(true);
+    expect(waitsAtRouteEnd('told', false)).toBe(false);
+    expect(waitsAtRouteEnd('none', true)).toBe(false);
+  });
+});
+
 describe('drivingHint', () => {
+  it('sends the rider to the driver, not the door, while his errand is due', () => {
+    expect(drivingHint('released', false, false, true)).toBe(DRIVER_FIRST_HINT);
+    expect(drivingHint('released', true, false, true)).toBe(DRIVER_TALK_HINT);
+    expect(drivingHint('released', false, false, true, true)).toBeNull();
+    expect(drivingHint('holding', false, false, true)).toBeNull();
+  });
+
   it('says E · TALK TO DRIVER while the prompt is up', () => {
     expect(DRIVER_TALK_HINT).toBe('E · TALK TO DRIVER');
     expect(drivingHint('released', true)).toBe(DRIVER_TALK_HINT);
