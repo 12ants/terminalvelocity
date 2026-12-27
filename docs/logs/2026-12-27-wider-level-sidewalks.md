@@ -50,7 +50,7 @@ one goes from 3.6 m to 3.35 m on the narrowest street that has one.
 
 - The paving's edge meets the grass as a step with an edging, not a fade.
 - Cars and buses still drive through kerbs, and an island's is now 16 cm.
-- 13 to 28% more paving triangles at the four places, under 2% of the scene, and the same number
+- 13 to 23% more paving triangles at the four places, under 2% of the scene, and the same number
   of meshes. One vertex attribute less. Not measured on a phone.
 - A strip of grass can be left between a pavement and a shop front (Hornstull); its edge is
   sharper than it was.
@@ -58,5 +58,9 @@ one goes from 3.6 m to 3.35 m on the narrowest street that has one.
 ## Verification
 
 ```
-VERIFY
+eslint .            # 0 errors
+tsc --noEmit        # clean
+vitest run          # 448 files: 4989 passed, 3 skipped, 1 failed (a missing import in
+                    # crossingSignals.test.ts); that file run again after the fix: 8 passed
+playwright @lean    # 12 passed
 ```
