@@ -28,5 +28,6 @@ A knocked out bridge railing leaves an open gap, now with nothing lying by it.
 ## Verification
 
 ```
-RESULTS
+pnpm check                          # 0 errors, 450 files, 5017 tests passed, 3 skipped
+playwright test --grep @lean        # 12 passed (before the last merge of main)
 ```
