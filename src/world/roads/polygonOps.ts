@@ -705,9 +705,6 @@ interface SegmentGrid {
   cells: Map<number, number[]>;
   /** Four numbers a segment: ax, az, bx, bz. */
   segments: number[];
-  /** Per segment (by its index into `segments` over four), how far round its ring its start
-   * is: the outline's own running length, unbroken from one segment to the next. */
-  starts: number[];
   minX: number;
   minZ: number;
   maxX: number;
@@ -721,7 +718,6 @@ interface SegmentGrid {
 function segmentGrid(polygons: readonly Polygon[], reach: number): SegmentGrid | null {
   const cells = new Map<number, number[]>();
   const segments: number[] = [];
-  const starts: number[] = [];
   let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
   for (const polygon of polygons) {
     for (const ring of [polygon.outer, ...polygon.holes]) {
@@ -739,14 +735,11 @@ function segmentGrid(polygons: readonly Polygon[], reach: number): SegmentGrid |
   const rows = Math.floor((maxZ - minZ) / OUTLINE_CELL) + 1;
   for (const polygon of polygons) {
     for (const ring of [polygon.outer, ...polygon.holes]) {
-      let round = 0;
       for (let index = 0; index < ring.length; index += 1) {
         const a = ring[index];
         const b = ring[(index + 1) % ring.length];
         const at = segments.length;
         segments.push(a.x, a.z, b.x, b.z);
-        starts.push(round);
-        round += hypot2(b.x - a.x, b.z - a.z);
         const fromColumn = Math.floor((Math.min(a.x, b.x) - reach - minX) / OUTLINE_CELL);
         const toColumn = Math.floor((Math.max(a.x, b.x) + reach - minX) / OUTLINE_CELL);
         const fromRow = Math.floor((Math.min(a.z, b.z) - reach - minZ) / OUTLINE_CELL);
@@ -762,7 +755,7 @@ function segmentGrid(polygons: readonly Polygon[], reach: number): SegmentGrid |
       }
     }
   }
-  return { cells, segments, starts, minX, minZ, maxX, maxZ, columns };
+  return { cells, segments, minX, minZ, maxX, maxZ, columns };
 }
 
 /** The squared distance from (x, z) to segment `at` of `segments`. */
@@ -794,41 +787,95 @@ export function outlineProbe(polygons: readonly Polygon[], reach: number): (x: n
   };
 }
 
-/** Where a point is from the polygons' outlines: how far off them, and how far along them. */
-export interface OutlinePlace {
+/** A quarter turn in steps: a square slab laid at step 0 and at step TURN_STEPS lies the same. */
+export const TURN_STEPS = 18;
+const STEP = Math.PI / 2 / TURN_STEPS;
+/** An outline that keeps its way for less than this many metres is a corner's rounding or the
+ * nose of an island: what lies there goes by a longer side near it, if there is one no more
+ * than CORNER_YIELDS metres further off. */
+const STRAIGHT = 5;
+const CORNER_YIELDS = 7;
+
+/** Which way polygons' outlines run near a point, and how far off they are. */
+export interface OutlineGuide {
   /** Metres to the nearest outline, holes' included; Infinity farther than the reach. */
-  distance: number;
-  /** Metres round that outline's ring to the point's foot on it, NaN farther than the reach.
-   * Unbroken along one ring, so a coordinate that runs with a kerb round its bends; it
-   * starts again on each ring, and on each clip of one. */
-  along: number;
+  distanceAt(x: number, z: number): number;
+  /** The way the outline a point lies along runs, in steps of a quarter turn from the x axis
+   * (0 to TURN_STEPS - 1); -1 farther than the reach from any. */
+  turnAt(x: number, z: number): number;
 }
 
-/** Where points are from the polygons' outlines (`OutlinePlace`), written into `out`: a
- * query built once over a grid of their segments, for asking of many points. */
-export function outlinePlace(polygons: readonly Polygon[], reach: number): (x: number, z: number, out: OutlinePlace) => void {
+/** `OutlineGuide` over a grid of the outlines' segments, built once for asking of many points.
+ * Segments `isCut` answers true for (a tile's own edge) are no side to lie along. */
+export function outlineGuide(
+  polygons: readonly Polygon[], reach: number, isCut: (a: LocalPoint, b: LocalPoint) => boolean = () => false,
+): OutlineGuide {
   const grid = segmentGrid(polygons, reach);
-  return (x, z, out) => {
-    out.distance = Infinity;
-    out.along = NaN;
-    const cell = grid ? cellAt(grid, x, z) : undefined;
-    if (!grid || !cell) return;
-    let best = reach * reach;
-    let nearest = -1;
-    for (const at of cell) {
-      const squared = segmentDistanceSquared(grid.segments, at, x, z);
-      if (squared <= best) {
-        best = squared;
-        nearest = at;
+  if (!grid) return { distanceAt: () => Infinity, turnAt: () => -1 };
+  const { segments } = grid;
+  /** By segment, in segmentGrid's own order: its turn, -1 for a cut, and whether it is short. */
+  const turns: number[] = [];
+  const isShort: boolean[] = [];
+  for (const polygon of polygons) {
+    for (const ring of [polygon.outer, ...polygon.holes]) {
+      const first = turns.length;
+      const lengths: number[] = [];
+      for (let index = 0; index < ring.length; index += 1) {
+        const a = ring[index];
+        const b = ring[(index + 1) % ring.length];
+        const steps = Math.round(Math.atan2(b.z - a.z, b.x - a.x) / STEP);
+        turns.push(isCut(a, b) ? -1 : ((steps % TURN_STEPS) + TURN_STEPS) % TURN_STEPS);
+        lengths.push(hypot2(b.x - a.x, b.z - a.z));
+      }
+      // Sides that bend a step at a time are one long side: a street's own curve.
+      const goesOn = (one: number, other: number) => {
+        const from = turns[first + one], to = turns[first + other];
+        const apart = Math.abs(from - to);
+        return from >= 0 && to >= 0 && Math.min(apart, TURN_STEPS - apart) <= 1;
+      };
+      const count = ring.length;
+      let start = 0;
+      while (start < count && goesOn((start + count - 1) % count, start)) start += 1;
+      // All of it one side: a circle in small steps.
+      if (start === count) start = 0;
+      for (let from = 0; from < count;) {
+        let until = from + 1;
+        let length = lengths[(start + from) % count];
+        while (until < count && goesOn((start + until - 1) % count, (start + until) % count)) {
+          length += lengths[(start + until) % count];
+          until += 1;
+        }
+        for (; from < until; from += 1) isShort[first + (start + from) % count] = length < STRAIGHT;
       }
     }
-    if (nearest < 0) return;
-    const { segments } = grid;
-    const ax = segments[nearest], az = segments[nearest + 1];
-    const dx = segments[nearest + 2] - ax, dz = segments[nearest + 3] - az;
-    const length = hypot2(dx, dz);
-    out.distance = Math.sqrt(best);
-    out.along = grid.starts[nearest / 4] + (length > 1e-9 ? ((x - ax) * dx + (z - az) * dz) / length : 0);
+  }
+  return {
+    distanceAt(x, z) {
+      let best = reach * reach;
+      let found = false;
+      for (const at of cellAt(grid, x, z) ?? []) {
+        const squared = segmentDistanceSquared(segments, at, x, z);
+        if (squared > best) continue;
+        best = squared;
+        found = true;
+      }
+      return found ? Math.sqrt(best) : Infinity;
+    },
+    turnAt(x, z) {
+      let best = Infinity;
+      let turn = -1;
+      for (const at of cellAt(grid, x, z) ?? []) {
+        const segment = at / 4;
+        if (turns[segment] < 0) continue;
+        const distance = Math.sqrt(segmentDistanceSquared(segments, at, x, z));
+        if (distance > reach) continue;
+        const score = distance + (isShort[segment] ? CORNER_YIELDS : 0);
+        if (score >= best) continue;
+        best = score;
+        turn = turns[segment];
+      }
+      return turn;
+    },
   };
 }
 

@@ -61,7 +61,7 @@ describe('the ground a street adds', () => {
     const job = islandSidewalkPieceJob(island, () => ROAD);
     let step = job.next();
     while (!step.done) step = job.next();
-    const top = buildSidewalkIndex([step.value]);
+    const top = buildSidewalkIndex([step.value!]);
     expect(streetRise(52.2, 60, null, top, flat)).toBeCloseTo(ROAD + ISLAND_HEIGHT, 6);
     const platform = buildSidewalkIndex([paved()], () => MAX_STREET_RISE);
     expect(streetRise(50, 67, null, platform, flat)).toBe(0);

@@ -174,13 +174,17 @@ export function islandOutlines(island: CrossingIsland): Polygon[] {
 /**
  * The island as a piece of sidewalk: laid at ISLAND_HEIGHT over `roadAt`, the
  * carriageway's height, all across it. Its own outlines are its carriageway, so every edge of it
- * is a kerb.
+ * is a kerb. A half that lies on paving already, by `isPaved`, is left out; null with neither.
  */
 export function* islandSidewalkPieceJob(
   island: CrossingIsland,
   roadAt: (x: number, z: number) => number,
-): Generator<void, SidewalkPiece, void> {
-  const outlines = islandOutlines(island);
+  isPaved: (x: number, z: number) => boolean = () => false,
+): Generator<void, SidewalkPiece | null, void> {
+  // Most of its corners: one that only reaches over a kerb still stands in the road.
+  const outlines = islandOutlines(island)
+    .filter(({ outer }) => outer.filter(({ x, z }) => isPaved(x, z)).length * 2 <= outer.length);
+  if (!outlines.length) return null;
   let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
   for (const point of outlines.flatMap((outline) => outline.outer)) {
     minX = Math.min(minX, point.x); maxX = Math.max(maxX, point.x);

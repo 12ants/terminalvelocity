@@ -84,12 +84,20 @@ describe('islandSidewalkPieceJob', () => {
   // A street climbing at 5% along x, so the island cannot be one level plate.
   const roadAt = (x: number) => 0.05 * x;
   const island = crossingIslandFor('i', street('secondary', 8.4), 10, 0, 1, 0)!;
-  const piece: SidewalkPiece = runJob(islandSidewalkPieceJob(island, roadAt));
+  const piece: SidewalkPiece = runJob(islandSidewalkPieceJob(island, roadAt))!;
 
   it('stands its height over the road it lies on, everywhere, on a slope too', () => {
     const { x, y } = piece.top;
     expect(x.length).toBeGreaterThan(0);
     for (let index = 0; index < x.length; index += 1) expect(y[index]).toBeCloseTo(roadAt(x[index]) + ISLAND_HEIGHT, 3);
+  });
+
+  it('is left out where the ground is paved already, a half at a time', () => {
+    expect(runJob(islandSidewalkPieceJob(island, roadAt, () => true))).toBeNull();
+    const half = runJob(islandSidewalkPieceJob(island, roadAt, (x) => x < 10))!;
+    expect(Math.min(...half.top.x)).toBeGreaterThan(10);
+    // A corner over a kerb is still an island.
+    expect(runJob(islandSidewalkPieceJob(island, roadAt, (_x, z) => z > 0.7))!.top.x).toHaveLength(piece.top.x.length);
   });
 
   it('is kerbed all the way round', () => {
