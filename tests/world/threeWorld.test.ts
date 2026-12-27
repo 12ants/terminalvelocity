@@ -252,62 +252,68 @@ describe('Three.js world geometry', () => {
       expect((plain.getObjectByName('world:parked-cars:body') as THREE.InstancedMesh).count).toBe(bodies.count);
     });
 
-    it('puts a previewed world\'s woods in ahead of its buildings and street, up to the player until the near trees are in', () => {
+    it('puts a previewed world\'s woods in ahead of its buildings and street, one tree in view a frame round the player, and loses none as the near ones take over', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
       const data = busyWorld();
       data.parks.push({ id: 'wood', kind: 'forest', rings: [[{ x: -200, z: 60 }, { x: 200, z: 60 }, { x: 200, z: 300 }, { x: -200, z: 300 }]] });
-      world.replace(data, { incremental: true, preview: true });
-      const farTrees = () => scene.getObjectByName('world:far-trees:cone') as THREE.InstancedMesh | undefined;
-      let guard = 0;
-      while (!farTrees() && world.pump(0) && guard < 20_000) guard += 1;
-      expect(world.previewing()).toBe(true);
-      // Ahead of the roads too, and one after another, nearest first.
-      expect(world.awaitingRoads()).toBe(true);
-      const total = farTrees()!.instanceMatrix.count;
-      world.setAnimationTime(0.3);
-      const early = farTrees()!.count;
-      expect(early).toBeGreaterThan(0);
-      expect(early).toBeLessThan(total);
-      // One slow frame does not bring them all.
-      world.setAnimationTime(2);
-      expect(farTrees()!.count).toBeLessThan(total);
-      for (let second = 2; second < 8; second += 0.1) world.setAnimationTime(second);
-      expect(farTrees()!.count).toBe(total);
-      expect(scene.getObjectByName('world:buildings-layer')).toBeUndefined();
-      expect(scene.getObjectByName('world:street')).toBeUndefined();
       const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1_000);
       camera.position.set(0, 2, 0);
       camera.lookAt(0, 2, 100);
       camera.updateMatrixWorld();
-      /** Where the wood's trees are drawn, by whichever side draws them. */
-      const drawnAt = () => {
+      /** Draws a frame, and says where the trees in it stand, by whichever side draws them. */
+      const draw = (): Set<string> => {
         scene.onBeforeRender(null as never, scene, camera, null as never, null as never, null as never);
-        const at: string[] = [];
+        const at = new Set<string>();
         for (const name of ['world:near-trees', 'world:far-trees-in-view']) {
-          for (const mesh of instancedNamed(scene.getObjectByName(name)!, `${name}:${name === 'world:near-trees' ? 'low-' : ''}cone`)) {
-            if (!mesh.visible) continue;
+          for (const mesh of scene.getObjectByName(name)!.children as THREE.InstancedMesh[]) {
+            if (!mesh.visible || /shade/.test(mesh.name)) continue;
             const { array } = mesh.instanceMatrix;
             for (let index = 0; index < mesh.count; index += 1) {
-              // In view, past the near ones' margin beside it, and of the one far cell that is in.
+              // In view, past the margin both draw beside it.
               const [x, z] = [array[index * 16 + 12], array[index * 16 + 14]];
-              if (x < 0 && -x < z * 0.4 && z < 170) at.push(`${x.toFixed(2)},${z.toFixed(2)}`);
+              if (Math.abs(x) >= z * 0.4 || z >= 170) continue;
+              const place = `${x.toFixed(2)},${z.toFixed(2)}`;
+              if (at.has(place)) throw new Error(`Drawn twice: ${place}`);
+              at.add(place);
             }
           }
         }
-        return at.sort();
+        return at;
       };
-      const before = drawnAt();
-      expect(before.length).toBeGreaterThan(0);
+      draw();
+      world.replace(data, { incremental: true, preview: true });
+      let guard = 0;
+      while (!scene.getObjectByName('world:far-trees:cone') && world.pump(0) && guard < 20_000) guard += 1;
+      expect(world.previewing()).toBe(true);
+      // Ahead of the roads too.
+      expect(world.awaitingRoads()).toBe(true);
+      expect(scene.getObjectByName('world:buildings-layer')).toBeUndefined();
+      expect(scene.getObjectByName('world:street')).toBeUndefined();
+
+      let seconds = 0;
+      let trees = draw();
+      const frame = () => {
+        // Slow ones, which bring no more than quick ones do.
+        world.setAnimationTime(seconds += 0.5);
+        const next = draw();
+        const come = [...next].filter((place) => !trees.has(place));
+        const near = come.filter((place) => Math.hypot(...(place.split(',').map(Number) as [number, number])) < 150);
+        expect(near.length).toBeLessThanOrEqual(1);
+        expect(come.length).toBeLessThanOrEqual(4);
+        expect([...trees].filter((place) => !next.has(place))).toEqual([]);
+        trees = next;
+      };
+      for (let count = 0; count < 30; count += 1) frame();
+      expect(trees.size).toBeGreaterThan(10);
+      expect(trees.size).toBeLessThan(31);
 
       while (world.pump(0) && guard < 20_000) guard += 1;
-      for (let second = 8; second < 20; second += 0.5) {
+      for (let count = 0; count < 400; count += 1) {
         world.pump(4);
-        world.setAnimationTime(second);
+        frame();
       }
-      expect(instancedNamed(scene, 'world:trees:low-cone').length).toBeGreaterThan(0);
-      // The near ones have come, and each tree is drawn once still: none gone and none twice.
-      expect(drawnAt()).toEqual(before);
+      expect(trees.size).toBeGreaterThan(60);
       expect(instancedNamed(scene, 'world:near-trees:low-cone')[0].count).toBeGreaterThan(0);
     });
 

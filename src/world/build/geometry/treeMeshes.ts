@@ -770,6 +770,9 @@ function placeSimpleTrees(mesh: THREE.InstancedMesh, trees: readonly TreePlaceme
   });
 }
 
+/** Which of a wood's trees are left out first with distance (FAR_TREE_RANKS_KEY). */
+export const farRankOf = (tree: TreePlacement): number => (tree.stand ? treeHash(tree.tint, tree.yaw, 11) : 0);
+
 const modelledFar = new Map<FarShape, THREE.BufferGeometry>();
 
 /** One cell of trees as they are from afar, which farTrees.ts draws the ones in view out of:
@@ -790,7 +793,7 @@ export function createFarTreeInstances(trees: readonly TreePlacement[], material
     const mesh = new THREE.InstancedMesh(model, material, stand.length);
     mesh.name = `world:far-trees:${shape}`;
     placeSimpleTrees(mesh, stand);
-    mesh.userData[FAR_TREE_RANKS_KEY] = Float32Array.from(stand, (tree) => (tree.stand ? treeHash(tree.tint, tree.yaw, 11) : 0));
+    mesh.userData[FAR_TREE_RANKS_KEY] = Float32Array.from(stand, farRankOf);
     group.add(mesh);
   }
   return group;
