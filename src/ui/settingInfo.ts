@@ -132,8 +132,33 @@ export const SETTING_INFO = {
   },
   grassSize: {
     impact: 'none',
-    what: 'How far out round your feet the grass goes and how tall it stands, up to about 4 metres and 20 centimetres.',
+    what: 'The whole of it larger or smaller: how far out round your feet it goes, and the blades with it. 100% is about a metre and a half.',
     cost: 'As many blades are drawn at any size. Not measured on its own.',
+  },
+  grassHeight: {
+    impact: 'none',
+    what: 'How tall the blades are.',
+    cost: 'The same blades, longer. Not measured on its own.',
+  },
+  grassDensity: {
+    impact: 'low',
+    what: 'How many blades stand on the same ground.',
+    cost: 'At 500% five times as many are drawn. Not measured on its own.',
+  },
+  grassWidth: {
+    impact: 'none',
+    what: 'How broad each blade is.',
+    cost: 'The same blades, broader. Not measured on its own.',
+  },
+  grassWind: {
+    impact: 'none',
+    what: 'How far the wind bends the grass. At 0% it stands still.',
+    cost: 'It is a number handed to the graphics chip.',
+  },
+  grassContrast: {
+    impact: 'none',
+    what: 'How much the blades stand out from the ground: darker at the root, lighter at the tip. At 0% they are the ground’s own colour.',
+    cost: 'It is a number handed to the graphics chip.',
   },
   lighting: {
     impact: 'medium',
@@ -156,14 +181,19 @@ export const SETTING_INFO = {
     cost: 'None at all while the PS2 look is on, which always uses the smallest. Without it, High took about a tenth longer than Medium.',
   },
   drawDistance: {
+    impact: 'high',
+    what: 'How far the city is drawn, and with it where the haze closes. Buildings come in as you drag. The furthest roads and trees follow as you travel.',
+    cost: 'A shorter one saves about a sixth by day. The furthest draws many times as many buildings, and has not been measured.',
+  },
+  haze: {
     impact: 'medium',
-    what: 'How far you can see before the fog takes over.',
-    cost: 'Near saved about a sixth by day and a twelfth by night. While the PS2 look is on, Far shows no more than Medium.',
+    what: 'How thick the haze is. Below 100% you see the edge where the city stops, unless you raise the draw distance too. At 0% there is none.',
+    cost: 'What the haze hides is not drawn, so less of it draws more. Not measured on its own.',
   },
   detailDistance: {
-    impact: 'low',
-    what: 'How far away lamps, benches, signs and trees are still drawn.',
-    cost: 'Near saved less than we could measure. While the PS2 look is on, Far and Medium are the same.',
+    impact: 'medium',
+    what: 'How far away trees, lamps, benches and signs are drawn in full.',
+    cost: 'A long one draws many more of them, trees above all. Not measured on its own.',
   },
   facadeDistance: {
     impact: 'medium',
@@ -192,8 +222,8 @@ export const SETTING_INFO = {
   },
   resolution: {
     impact: 'high',
-    what: 'How many pixels the picture is drawn with before it is stretched over the screen. Fewer is blurrier. Auto follows the frame rate.',
-    cost: 'With the PS2 look off, 50% took a third of the time of 100%. With it on, the picture is already so small that 50% and 75% change nothing on a phone. Auto is the one to have.',
+    what: 'How many pixels the picture is drawn with before it is stretched over the screen. Fewer is blurrier. Over 100% the PS2 look gets sharper than a PS2 was. With automatic quality on, 100% follows the frame rate.',
+    cost: 'About as many pixels as it says, both ways: at 200% there are four times as many to draw. With the PS2 look off, 50% took a third of the time of 100%.',
   },
   antialias: {
     impact: 'high',
@@ -209,6 +239,21 @@ export const SETTING_INFO = {
     impact: 'low',
     what: 'A colour filter over the whole picture, as films have.',
     cost: 'Under a twelfth, too close to nothing to measure well. The filters all cost the same.',
+  },
+  brightness: {
+    impact: 'none',
+    what: 'Makes the whole picture lighter or darker.',
+    cost: 'Part of a pass that is there anyway. Not measured on its own.',
+  },
+  contrast: {
+    impact: 'none',
+    what: 'How far apart the dark and the light of the picture are.',
+    cost: 'Part of a pass that is there anyway. Not measured on its own.',
+  },
+  saturation: {
+    impact: 'none',
+    what: 'How strong the colours are. At 0% the picture is black and white.',
+    cost: 'Part of a pass that is there anyway. Not measured on its own.',
   },
   bloom: {
     impact: 'low',
@@ -320,6 +365,6 @@ export const SETTING_INFO = {
     what: 'The buttons to steer with on a touch screen, or the list of keys on a computer.',
     cost: 'On a phone, hiding them leaves you with no way to steer.',
   },
-} as const satisfies Record<string, SettingInfo> & Record<keyof PostEffects, SettingInfo>;
+} as const satisfies Record<string, SettingInfo> & Record<Exclude<keyof PostEffects, `${string}Strength`>, SettingInfo>;
 
 export type SettingId = keyof typeof SETTING_INFO;

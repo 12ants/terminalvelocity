@@ -1,3 +1,10 @@
+import {
+  DEFAULT_RENDER_OPTIONS,
+  RESOLUTION_BOUNDS,
+  resolveEffectiveRenderQuality,
+  SIGHT_BOUNDS,
+  SLIDER_BOUNDS,
+} from '@/world/render/renderOptions';
 import type {
   Antialiasing,
   ArtworkComplexity,
@@ -6,12 +13,12 @@ import type {
   LampLightBake,
   LightingModel,
   RenderOptions,
-  ResolutionScale,
   ShadowMode,
   ShadowResolution,
   ViewDistance,
 } from '@/world/render/renderOptions';
 import { ChoiceRow, type Choice } from './ChoiceRow';
+import { SliderRow } from './SliderRow';
 
 const LIGHTING: Choice<LightingModel>[] = [{ value: 'simple', label: 'Simple' }, { value: 'full', label: 'Full' }];
 const LAMP_LIGHT: Choice<LampLightBake>[] = [
@@ -42,9 +49,6 @@ const ARTWORKS: Choice<ArtworkComplexity>[] = [
   { value: 'off', label: 'Off' }, { value: 'simple', label: 'Simple' },
   { value: 'detailed', label: 'Detailed' }, { value: 'intricate', label: 'Intricate' },
 ];
-const RESOLUTION: Choice<ResolutionScale>[] = [
-  { value: 'dynamic', label: 'Auto' }, { value: 0.5, label: '50%' }, { value: 0.75, label: '75%' }, { value: 1, label: '100%' },
-];
 const ANTIALIAS: Choice<Antialiasing>[] = [
   { value: 'off', label: 'Off' }, { value: 'fxaa', label: 'FXAA' },
   { value: 'msaa2', label: 'MSAA 2x' }, { value: 'msaa4', label: 'MSAA 4x' },
@@ -62,6 +66,8 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
   onUpdate: (next: RenderOptions) => void;
 }) {
   const set = (patch: Partial<RenderOptions>) => onUpdate({ ...renderOptions, ...patch });
+  // What is drawn to, with a sight of the player's own or with the tier's and the PS2 look's.
+  const sight = (sightMeters: number | null) => resolveEffectiveRenderQuality({ ...renderOptions, sightMeters }, 1).skylineDistance;
   return (
     <div className="world-options">
       <ChoiceRow info="lighting" label="Lighting" hint="ground and pavements: plain, or with sheen and patterns" choices={LIGHTING} value={renderOptions.lighting} onPick={(lighting) => set({ lighting })} />
@@ -77,8 +83,12 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
           onPick={(shadowResolution) => set({ shadowResolution })}
         />
       ) : null}
-      <ChoiceRow info="drawDistance" label="Draw distance" hint="how far the city is seen, and where the fog closes" choices={DISTANCES} value={renderOptions.drawDistance} onPick={(drawDistance) => set({ drawDistance })} />
-      <ChoiceRow info="detailDistance" label="Detail distance" hint="lamps, benches and signs along the streets" choices={DISTANCES} value={renderOptions.detailDistance} onPick={(detailDistance) => set({ detailDistance })} />
+      <SliderRow info="drawDistance" label="Draw distance" bounds={SIGHT_BOUNDS} normal={sight(null)} value={sight(renderOptions.sightMeters)}
+        format={(value) => `${value} m`}
+        onChange={(value) => set({ sightMeters: value === sight(null) ? null : value })} />
+      <SliderRow info="haze" label="Haze" bounds={SLIDER_BOUNDS.haze} value={renderOptions.haze} onChange={(haze) => set({ haze })} />
+      <SliderRow info="detailDistance" label="Detail distance" bounds={SLIDER_BOUNDS.detailScale} value={renderOptions.detailScale}
+        onChange={(detailScale) => set({ detailScale })} />
       <ChoiceRow info="facadeDistance" label="Full facades" hint="how much of that the buildings are drawn in full" choices={DISTANCES} value={renderOptions.facadeDistance} onPick={(facadeDistance) => set({ facadeDistance })} />
       <ChoiceRow info="distantBuildings" label="Distant buildings" hint="each one's own windows and shop, or a plain grid" choices={DISTANT} value={renderOptions.distantBuildings} onPick={(distantBuildings) => set({ distantBuildings })} />
       <ChoiceRow info="groundDetail" label="Ground detail" hint="hills grid: 64m, 16/32m, 8/16m or 4/8m; reloads the place" choices={GROUND} value={renderOptions.groundDetail} onPick={(groundDetail) => set({ groundDetail })} />
@@ -93,7 +103,10 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
       {renderOptions.streetFurniture ? (
         <ChoiceRow info="artworks" label="Artworks" hint="how elaborate the sculptures at the map’s art points are" choices={ARTWORKS} value={renderOptions.artworks} onPick={(artworks) => set({ artworks })} />
       ) : null}
-      <ChoiceRow info="resolution" label="Resolution" hint={renderOptions.autoQuality ? 'auto follows the frame rate' : 'auto is 100% with automatic quality off'} choices={RESOLUTION} value={renderOptions.resolution} onPick={(resolution) => set({ resolution })} />
+      <SliderRow info="resolution" label="Resolution" bounds={RESOLUTION_BOUNDS}
+        value={renderOptions.resolution === 'dynamic' ? 1 : renderOptions.resolution}
+        format={(value) => (renderOptions.resolution === 'dynamic' && renderOptions.autoQuality ? 'Auto' : `${Math.round(value * 100)}%`)}
+        onChange={(value) => set({ resolution: value === 1 ? DEFAULT_RENDER_OPTIONS.resolution : value })} />
       <ChoiceRow info="antialias" label="Antialiasing" hint="FXAA: a cheap blur on edges; MSAA: sampled edges, sharper and costlier" choices={ANTIALIAS} value={renderOptions.antialias} onPick={(antialias) => set({ antialias })} />
       <ChoiceRow info="celShaded" label="Cell shading" hint="toon-style lighting with hard edges" choices={CEL_SHADED} value={renderOptions.celShaded ? 'on' : 'off'} onPick={(celShaded) => set({ celShaded: celShaded === 'on' })} />
     </div>

@@ -60,6 +60,9 @@ const GUST_SHEEN = 0.14;
 /** The waves a wind sends through the grass: metres from one to the next, and how far each
  * bends it over in a still air and for a full wind on top. */
 const WAVE = { length: 4.5, still: 0.08, wind: 0.24 } as const;
+/** How far over a blade goes at most, in its heights: a full wind takes it nearly there, and a
+ * player can ask for five times that. */
+const MOST_BEND = 1.35;
 /** The grass is shorter the further from the player it stands (leonel, 2026-12-27): whole to so
  * many metres, and what is left of its height at the end of the reach, where it lies down into
  * the ground rather than ending at an edge. */
@@ -81,6 +84,8 @@ attribute vec3 tuftTint;
 uniform sampler2D uSurfaceNoise;
 uniform float uGrassReach;
 uniform float uGrassSize;
+// Height, width, wind and contrast.
+uniform vec4 uGrassLook;
 uniform vec2 uGrassBody;
 varying vec3 vGrassColor;
 ${windGlsl(SURFACE_NOISE_SPREAD)}
@@ -107,7 +112,7 @@ vec3 transformed;
   // The last in the order to stand at this distance are on their way into the ground.
   float grow = clamp((share - tuftShape.y) / (0.25 * share + 0.001), 0.0, 1.0);
   float taper = mix(1.0, ${glslFloat(TAPER.left)}, clamp((fromBody - ${glslFloat(TAPER.from)} * uGrassSize) / max(${glslFloat(GRASS_REACH)} * uGrassReach - ${glslFloat(TAPER.from)} * uGrassSize, 0.1), 0.0, 1.0));
-  float whole = tuftShape.x * ${glslFloat(TALLEST_TUFT)} * uGrassSize;
+  float whole = tuftShape.x * ${glslFloat(TALLEST_TUFT)} * uGrassSize * uGrassLook.x;
   float height = taper * whole * grow;
   vec2 turn = tuftShape.zw * 2.0 - 1.0;
   mat2 turned = mat2(turn.x, turn.y, -turn.y, turn.x);
@@ -116,9 +121,10 @@ vec3 transformed;
   // pixels each, and stood out from it as gravel does.
   float contrast = mix(0.7, 1.0, smoothstep(0.02, 0.06, whole));
   contrast *= 1.0 - smoothstep(${glslFloat(GRASS_FULL)}, ${glslFloat(GRASS_REACH)}, fromBody / uGrassSize);
+  contrast *= uGrassLook.w;
   float up = bladeCorner.x;
   vec2 across = turned * normalize(vec2(-bladeReach.y, bladeReach.x));
-  at += across * (bladeCorner.y * ${glslFloat(BLADE_WIDTH)} * uGrassSize * (1.0 + ${glslFloat(WIDER_PER_METER)} * away) * (0.8 + 0.2 * taper) * step(0.001, grow));
+  at += across * (bladeCorner.y * ${glslFloat(BLADE_WIDTH)} * uGrassSize * uGrassLook.y * (1.0 + ${glslFloat(WIDER_PER_METER)} * away) * (0.8 + 0.2 * taper) * step(0.001, grow));
   vec3 light = vec3(${glslFloat(ROOT_SHADE)});
   float lift = 0.0;
   if (up > 0.0) {
@@ -129,6 +135,8 @@ vec3 transformed;
     // Downwind, each tuft a little out of step with its neighbours.
     float wave = sin(uWind.w - dot(tuftRoot.xz, uWind.xy) * ${glslFloat(2 * Math.PI / WAVE.length)} + tuftShape.y * 1.5 + position.y * 2.0);
     float bend = (push + wave * (${glslFloat(WAVE.still)} + ${glslFloat(WAVE.wind)} * uWind.z)) * mix(0.3, 1.0, smoothstep(0.01, 0.09, height));
+    // Bent further than this its tip would come out under its root.
+    bend = clamp(bend * uGrassLook.z, ${glslFloat(-MOST_BEND)}, ${glslFloat(MOST_BEND)});
     vec2 aside = tuftRoot.xz - uGrassBody;
     float parted = 1.0 - smoothstep(${glslFloat(PARTED.full)}, ${glslFloat(PARTED.none)}, length(aside));
     at += (turned * bladeReach + uWind.xy * bend + aside / max(length(aside), 0.05) * parted) * height;
@@ -138,7 +146,7 @@ vec3 transformed;
   }
   transformed = vec3(at.x, tuftRoot.y - ${glslFloat(ROOT_SINK)} * uGrassSize + lift, at.y);
   // Folded away, it draws nothing: a tuft gathered for a step the camera has not taken yet.
-  vGrassColor = grow > 0.0 ? groundLight(tuftRoot, tuftTint * tuftTint) * mix(vec3(1.0), light, contrast) : vec3(0.0);
+  vGrassColor = grow > 0.0 ? groundLight(tuftRoot, tuftTint * tuftTint) * max(mix(vec3(1.0), light, contrast), 0.0) : vec3(0.0);
 }
 `;
 
@@ -149,6 +157,8 @@ export interface GrassUniforms {
   uGrassReach: THREE.IUniform<number>;
   /** GrassPatches.setSize. */
   uGrassSize: THREE.IUniform<number>;
+  /** GrassLook's height, width, wind and contrast. */
+  uGrassLook: THREE.IUniform<THREE.Vector4>;
   /** Where the player stands: x and z. */
   uGrassBody: THREE.IUniform<THREE.Vector2>;
 }
@@ -219,6 +229,22 @@ export function createGrassTuftGeometry(patches: Pick<GrassPatches, 'out'>): THR
 
 const INSTANCED = ['tuftRoot', 'tuftShape', 'tuftTint'] as const;
 
+/** What the player sets of the grass, each 1 as it was made. */
+export interface GrassLook {
+  /** The circle, the blades and the ground between them, all together. */
+  grassSize: number;
+  /** How tall the blades are, for their size. */
+  grassHeight: number;
+  /** How many stand on the same ground. */
+  grassDensity: number;
+  /** How broad a blade is. */
+  grassWidth: number;
+  /** How far the wind bends it. */
+  grassWind: number;
+  /** How much darker its root and lighter its tip are than the ground. */
+  grassContrast: number;
+}
+
 export interface GrassLayer {
   /** Outside every rebuild, like the skyline. */
   readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshLambertMaterial>;
@@ -231,9 +257,9 @@ export interface GrassLayer {
   /** Whether the player walks: in a vehicle or on a horse there is no grass round them, which
    * would only be hidden under it (leonel, 2026-12-27: "only while on foot"). */
   setOnFoot(onFoot: boolean): void;
-  /** How large the grass is, 1 as it was made. Nothing is rebuilt: it is planted again in a few
-   * frames, so a slider can be dragged. */
-  setSize(size: number): void;
+  /** Nothing is rebuilt: at most it is planted again, in a few frames, so a slider can be
+   * dragged. */
+  setLook(look: GrassLook): void;
   /** Plants what has come within reach, for up to `budgetMs`. */
   plant(budgetMs: number): void;
   /** Has the tufts `camera` sees drawn, `reach` (0..1) of the way out. Before every render,
@@ -252,6 +278,7 @@ export function createGrassLayer(lampPools: LampLightUniforms): GrassLayer {
     uSurfaceNoise: { value: getSurfaceNoise() },
     uGrassReach: { value: 1 },
     uGrassSize: { value: 1 },
+    uGrassLook: { value: new THREE.Vector4(1, 1, 1, 1) },
     uGrassBody: { value: new THREE.Vector2(Infinity, Infinity) },
   };
   const mesh = new THREE.Mesh(new THREE.InstancedBufferGeometry(), createGrassTuftMaterial(uniforms, lampPools));
@@ -268,6 +295,11 @@ export function createGrassLayer(lampPools: LampLightUniforms): GrassLayer {
   /** When they last got on or off, seconds: the grass goes and comes over GETTING_OFF. */
   let since = -Infinity;
   const eye = new THREE.Vector3(0, -Infinity, 0);
+  let density = 1;
+  const grow = () => {
+    patches?.setSize(uniforms.uGrassSize.value);
+    patches?.setGrowth(density, uniforms.uGrassLook.value.x);
+  };
 
   return {
     mesh,
@@ -286,9 +318,11 @@ export function createGrassLayer(lampPools: LampLightUniforms): GrassLayer {
       walking = onFoot;
       since = performance.now() / 1000;
     },
-    setSize(size) {
-      uniforms.uGrassSize.value = size;
-      patches?.setSize(size);
+    setLook(look) {
+      density = look.grassDensity;
+      uniforms.uGrassSize.value = look.grassSize;
+      uniforms.uGrassLook.value.set(look.grassHeight, look.grassWidth, look.grassWind, look.grassContrast);
+      grow();
     },
     plant(budgetMs) {
       if (!enabled || !patches || !walking) return;
@@ -321,7 +355,7 @@ export function createGrassLayer(lampPools: LampLightUniforms): GrassLayer {
       enabled = next;
       if (next && !patches) {
         patches = createGrassPatches();
-        patches.setSize(uniforms.uGrassSize.value);
+        grow();
         mesh.geometry.dispose();
         mesh.geometry = createGrassTuftGeometry(patches);
       }

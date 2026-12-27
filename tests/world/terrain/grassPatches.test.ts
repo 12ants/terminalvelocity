@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { GrassGround } from '@/world/terrain/grassGround';
 import {
-  createGrassPatches, GRASS_FULL, GRASS_REACH, grassShare, MOST_TUFTS, PATCH_METERS, TALLEST_TUFT, TUFTS_PER_PATCH,
+  createGrassPatches, GRASS_FULL, GRASS_REACH, grassShare, MOST_TUFTS, PATCH_METERS, TALLEST_TUFT,
 } from '@/world/terrain/grassPatches';
 
 /** A meadow on a slope, with a road along x = 2..5 that nothing grows on. */
@@ -217,6 +217,22 @@ describe('createGrassPatches', () => {
     patches.gather(down, 0, 0, 1, 100);
     expect(patches.drawn()).toBeLessThanOrEqual(MOST_TUFTS);
     expect(patches.out.roots.length).toBe(MOST_TUFTS * 3);
-    expect(TUFTS_PER_PATCH).toBeLessThan(256);
+  });
+
+  it('stands as many tufts on the same ground as it is asked for, as tall as it is asked for', () => {
+    const at = (density: number, height: number) => {
+      const patches = createGrassPatches();
+      patches.setGrowth(density, height);
+      patches.setGround(meadow);
+      patches.plant(0, 42, 0, Infinity);
+      patches.gather(cameraAt(0, 42, 0), 0, 0, 1, 100);
+      patches.gather(cameraAt(0, 42, 0), 0, 0, 1, 101);
+      return patches.drawn();
+    };
+    const usual = at(1, 1);
+    expect(at(5, 1) / usual).toBeGreaterThan(4.3);
+    expect(at(5, 1) / usual).toBeLessThan(5.7);
+    expect(at(0.2, 1) / usual).toBeLessThan(0.3);
+    expect(at(1, 10)).toBeGreaterThanOrEqual(usual);
   });
 });

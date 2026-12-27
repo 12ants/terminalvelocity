@@ -18,7 +18,8 @@ import {
 } from '@/world/terrain/elevation';
 import { DEFAULT_WORLD_GENERATION, normalizeWorldGeneration, type WorldGeneration } from '@/world/worldGeneration';
 
-import { DEFAULT_POST_EFFECTS, normalizePostEffects, postEffectsActive, type PostEffects } from './colorGrade';
+import type { GrassLook } from '@/world/terrain/grassTufts';
+import { clampedOr, DEFAULT_POST_EFFECTS, normalizePostEffects, postEffectsActive, type PostEffects } from './colorGrade';
 
 /** Which world surfaces to render and at what quality; persisted to localStorage between sessions. */
 export type RenderQuality = 'performance' | 'balanced' | 'high';
@@ -43,9 +44,10 @@ export type PropDensity = 'sparse' | 'normal' | 'dense';
 /** How finely the sculptures at the map's artworks are modelled (props/artworks.ts): not at
  * all, their masses in a few facets, rounded with a second material, or fully ornamented. */
 export type ArtworkComplexity = 'off' | 'simple' | 'detailed' | 'intricate';
-/** The frame's resolution as a share of the tier's pixel ratio: fixed, or moved by the
- * render budget (renderBudget.ts) between 35% and 100%. */
-export type ResolutionScale = 'dynamic' | 0.5 | 0.75 | 1;
+/** The frame's resolution as a share of the tier's pixel ratio, and of the PS2 look's lines:
+ * fixed (RESOLUTION_BOUNDS), or moved by the render budget (renderBudget.ts) between 35% and
+ * 100%. */
+export type ResolutionScale = 'dynamic' | number;
 /** How the buildings past the full facades are drawn (buildingSkyline.ts): with each one's
  * own window grid, frames and shop, or with one generic grid that costs less to build. */
 export type DistantBuildings = 'simple' | 'matched';
@@ -56,7 +58,7 @@ export type CelShaded = boolean;
  * samples a pixel in its scene target. */
 export type Antialiasing = 'off' | 'fxaa' | 'msaa2' | 'msaa4';
 
-export interface RenderOptions {
+export interface RenderOptions extends GrassLook {
   /** The preset last chosen: it set the options in QualityPreset and still decides what no
    * option names (the facade and tree budgets, the pixel ratio). */
   quality: RenderQuality;
@@ -86,8 +88,15 @@ export interface RenderOptions {
   shadowResolution: ShadowResolution;
   /** How far the city is drawn: the skyline, and the fog that hides its edge. */
   drawDistance: ViewDistance;
-  /** How far the street detail reaches: the level of detail. */
+  /** The same in metres, as the player set it, over what the option above and the PS2 look
+   * say; null leaves it to them. */
+  sightMeters: number | null;
+  /** The haze against what hides the city's edge at its distance, 1. No tier's. */
+  haze: number;
+  /** How far the street detail reaches detail is planned from: the level of detail. */
   detailDistance: ViewDistance;
+  /** How far of that the trees, lamps, benches and the rest are drawn, 1 as made. */
+  detailScale: number;
   /** How far the buildings are drawn in full (facades, roofs); past it they are the
    * skyline's (FACADE_DISTANCE). */
   facadeDistance: ViewDistance;
@@ -102,9 +111,6 @@ export interface RenderOptions {
   /** Grass blades round the camera in the wind (terrain/grassTufts.ts). On by default since
    * 2026-12-27; none at the performance tier's simple lighting. */
   grass: boolean;
-  /** How far out and how tall the grass stands, 1 as it was made. Changing it rebuilds nothing:
-   * the runtime hands it to the grass alone. */
-  grassSize: number;
   /** The patches, stripes and plots over the bare ground and the landuse
    * (terrain/surfacePattern.ts). On by default, on every tier: without them a lawn, a field
    * and a forest floor are flat sheets of one colour. Off is the cheap path, where the
@@ -147,7 +153,7 @@ celShaded: boolean;
  * how well it is drawn. */
 export type QualityPreset = Pick<RenderOptions,
   | 'cinematicMaterials' | 'facadeDetails' | 'lampLight' | 'shadows' | 'shadowResolution'
-  | 'drawDistance' | 'detailDistance' | 'facadeDistance' | 'distantBuildings' | 'groundDetail'
+  | 'drawDistance' | 'sightMeters' | 'detailDistance' | 'detailScale' | 'facadeDistance' | 'distantBuildings' | 'groundDetail'
   | 'lighting' | 'streetFurniture' | 'propDensity' | 'artworks' | 'resolution' | 'celShaded' | 'antialias'>;
 
 /** Each tier as it drew before the options were its own: Performance, the default since
@@ -156,13 +162,13 @@ export type QualityPreset = Pick<RenderOptions,
 export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPreset>>> = {
   performance: {
     cinematicMaterials: false, facadeDetails: false, lampLight: 'off', shadows: 'off', shadowResolution: 'low',
-    drawDistance: 'near', detailDistance: 'near', facadeDistance: 'near', distantBuildings: 'simple',
+    drawDistance: 'near', sightMeters: null, detailDistance: 'near', detailScale: 1, facadeDistance: 'near', distantBuildings: 'simple',
     groundDetail: 'low', lighting: 'simple',
     streetFurniture: true, propDensity: 'normal', artworks: 'simple', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
   },
   balanced: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'medium',
-    drawDistance: 'medium', detailDistance: 'medium', facadeDistance: 'medium', distantBuildings: 'matched',
+    drawDistance: 'medium', sightMeters: null, detailDistance: 'medium', detailScale: 1, facadeDistance: 'medium', distantBuildings: 'matched',
     groundDetail: 'low', lighting: 'full',
     // FXAA, not MSAA, since 2026-12-14: four samples a pixel were most of the frame at Nacka
     // (0.9 fps against 3.1 under SwiftShader), for edges the PS2 look's hard pixels and
@@ -171,7 +177,7 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
   },
   high: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'high',
-    drawDistance: 'far', detailDistance: 'far', facadeDistance: 'medium', distantBuildings: 'matched',
+    drawDistance: 'far', sightMeters: null, detailDistance: 'far', detailScale: 1, facadeDistance: 'medium', distantBuildings: 'matched',
     groundDetail: 'ultra', lighting: 'full',
     streetFurniture: true, propDensity: 'normal', artworks: 'intricate', resolution: 'dynamic', celShaded: false, antialias: 'msaa4',
   },
@@ -217,17 +223,46 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   quality: 'balanced', autoQuality: false, steadyFrames: true, ground: true, parks: true, water: true,
   roads: true, buildings: true, facades: true, landmarks: true, streetLights: true,
   ...QUALITY_PRESETS.balanced,
-  grass: true, grassSize: 1, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
+  grass: true, grassSize: 1, grassHeight: 1, grassDensity: 1, grassWidth: 1, grassWind: 1, grassContrast: 1,
+  haze: 1, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
   debugShowHiddenRoads: false,
   postEffects: { ...DEFAULT_POST_EFFECTS },
   terrain: { ...DEFAULT_GROUND },
   world: { ...DEFAULT_WORLD_GENERATION },
 };
 
-/** Shared by the normalizer and the slider, so it cannot offer what would be clamped away. At
- * the most the grass is out to 4 m and some 20 cm tall, as leonel had it before choosing it
- * smaller (2026-12-27). */
-export const GRASS_SIZE_BOUNDS = { min: 0.5, max: 3, step: 0.1 } as const;
+/** Shared by the normalizer and the sliders, so none can offer what would be clamped away. Far
+ * either side of what looks right, as leonel asked (2026-12-27): "let the sliders go very high
+ * and low". */
+export const SLIDER_BOUNDS = {
+  grassSize: { min: 0.2, max: 8, step: 0.05 },
+  grassHeight: { min: 0.1, max: 10, step: 0.05 },
+  grassDensity: { min: 0.05, max: 5, step: 0.05 },
+  grassWidth: { min: 0.2, max: 6, step: 0.05 },
+  grassWind: { min: 0, max: 5, step: 0.05 },
+  grassContrast: { min: 0, max: 3, step: 0.05 },
+  haze: { min: 0, max: 5, step: 0.05 },
+  detailScale: { min: 0.3, max: 5, step: 0.05 },
+} as const satisfies Partial<Record<keyof RenderOptions, { min: number; max: number; step: number }>>;
+export type SliderOption = keyof typeof SLIDER_BOUNDS;
+/** Metres. The buildings are loaded no further out (WORLD_DATA_RADIUS). */
+export const SIGHT_BOUNDS = { min: 50, max: 1_300, step: 10 } as const;
+/** Over 1 the PS2 look has more than its 448 lines; without it the screen's own pixels are the
+ * most there is. */
+export const RESOLUTION_BOUNDS = { min: 0.1, max: 3, step: 0.05 } as const;
+
+/** The options a change of which rebuilds nothing, so that a slider can be dragged: the runtime
+ * hands them to what draws by them (its applyLiveOptions). Any other rebuilds the world. */
+const LIVE_OPTIONS: ReadonlySet<keyof RenderOptions> = new Set<keyof RenderOptions>([
+  ...Object.keys(SLIDER_BOUNDS) as SliderOption[],
+  'sightMeters', 'resolution', 'postEffects', 'antialias', 'autoQuality', 'steadyFrames',
+]);
+
+/** Whether `next` is `previous` but for live options. The nested terrain and world settings are
+ * the same objects while they are not changed. */
+export function onlyLiveOptionsChanged(next: RenderOptions, previous: RenderOptions): boolean {
+  return (Object.keys(next) as Array<keyof RenderOptions>).every((key) => LIVE_OPTIONS.has(key) || next[key] === previous[key]);
+}
 
 export const RENDER_OPTIONS_STORAGE_KEY = 'terminalvelocity:render-options';
 const QUALITIES: readonly RenderQuality[] = ['performance', 'balanced', 'high'];
@@ -249,7 +284,6 @@ const CHOICES = {
   lighting: ['simple', 'full'],
   propDensity: ['sparse', 'normal', 'dense'],
   artworks: ['off', 'simple', 'detailed', 'intricate'],
-  resolution: ['dynamic', 0.5, 0.75, 1],
   antialias: ['off', 'fxaa', 'msaa2', 'msaa4'],
 } as const satisfies Partial<Record<keyof QualityPreset, readonly unknown[]>>;
 
@@ -272,9 +306,10 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
   for (const flag of FLAGS) {
     if (typeof input[flag] === 'boolean') options[flag] = input[flag];
   }
-  if (typeof input.grassSize === 'number' && Number.isFinite(input.grassSize)) {
-    options.grassSize = Math.min(GRASS_SIZE_BOUNDS.max, Math.max(GRASS_SIZE_BOUNDS.min, input.grassSize));
+  for (const key of Object.keys(SLIDER_BOUNDS) as SliderOption[]) {
+    options[key] = clampedOr(input[key], SLIDER_BOUNDS[key], options[key]);
   }
+  if (typeof input.sightMeters === 'number') options.sightMeters = clampedOr(input.sightMeters, SIGHT_BOUNDS, SIGHT_BOUNDS.max);
   const fromPresets = typeof input.lighting === 'string';
   for (const flag of PRESET_FLAGS) {
     if (typeof input[flag] !== 'boolean') continue;
@@ -282,6 +317,7 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
   }
   if (input.highQualityShadows === false) options.shadowResolution = 'low';
   if (input.dynamicResolution === false) options.resolution = 1;
+  if (typeof input.resolution === 'number') options.resolution = clampedOr(input.resolution, RESOLUTION_BOUNDS, 1);
   const pick = <K extends keyof typeof CHOICES>(key: K): void => {
     const value = input[key];
     if ((CHOICES[key] as readonly unknown[]).includes(value)) (options as unknown as Record<string, unknown>)[key] = value;
@@ -626,6 +662,8 @@ export interface EffectiveRenderQuality {
   /** Out to this, every building is drawn as the merged skyline. Never pulled in by the
    * render budget: a cell is one draw call, and the fog is set by this distance. */
   skylineDistance: number;
+  /** The haze's density, before the weather's. */
+  fogDensity: number;
   streetLightInstances: number;
   /** Trees scattered through the world's landuse polygons — see vegetation.ts. Instanced
    * per cell, so this bounds geometry and shadow-map cost rather than draw calls. */
@@ -669,16 +707,17 @@ export function resolveEffectiveRenderQuality(
   const detail = RENDER_QUALITY[VIEW_DISTANCE_TIER[options.detailDistance]].buildingDistance;
   const sight = RENDER_QUALITY[VIEW_DISTANCE_TIER[options.drawDistance]].skylineDistance;
   const reach = (cap: number) => Math.max(1, Math.round((options.retro ? Math.min(detail, cap) : detail) * distanceScale));
-  const buildingDistance = reach(RETRO_BUILDING_DISTANCE);
-  const skylineDistance = options.retro ? Math.min(sight, RETRO_SKYLINE_DISTANCE) : sight;
+  const skylineDistance = options.sightMeters ?? (options.retro ? Math.min(sight, RETRO_SKYLINE_DISTANCE) : sight);
+  // Set shorter than the street detail reaches, the sight is what holds.
+  const buildingDistance = Math.min(reach(RETRO_BUILDING_DISTANCE), options.sightMeters ?? Infinity);
   const full = options.lighting === 'full';
-  const propDistance = Math.max(1, Math.round(reach(RETRO_STREET_BASE) * PROP_DISTANCE_SHARE[options.facadeDistance]));
+  const propDistance = Math.max(1, Math.round(reach(RETRO_STREET_BASE) * PROP_DISTANCE_SHARE[options.facadeDistance] * options.detailScale));
   const streetReach = (share: number) => Math.min(propDistance, Math.max(LEAST_FURNITURE_DISTANCE, Math.round(propDistance * share)));
   return {
     pixelRatioCap: tier.pixelRatio * (options.resolution === 'dynamic' ? scale : options.resolution),
     retroLineScale: options.resolution === 'dynamic'
       ? Math.min(1, Math.max(MIN_RETRO_LINE_SCALE, scale + 0.3))
-      : 1,
+      : options.resolution,
     shadowRecentre: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_RECENTRE : null,
     shadowMapScale: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_MAP_SCALE : 1,
     // Not where there is no baked light to fall back on, nor for shadows asked for live.
@@ -704,6 +743,9 @@ export function resolveEffectiveRenderQuality(
     postDistance: streetReach(POST_DISTANCE_SHARE),
     furnitureDistance: streetReach(FURNITURE_DISTANCE_SHARE),
     skylineDistance: Math.max(buildingDistance, skylineDistance),
+    fogDensity: options.haze * (options.sightMeters === null
+      ? fogDensityFor(Math.max(buildingDistance, skylineDistance), options.retro)
+      : fogHiding(options.sightMeters, options.retro)),
     // Not scaled by the budget: the lamps are baked light, one instanced draw, and a
     // street going dark as the frame rate dips is the wrong thing to give up.
     streetLightInstances: options.streetLights ? tier.streetLightInstances : 0,
@@ -762,8 +804,13 @@ const RETRO_MAX_FOG_DENSITY = 0.0085;
 export function fogDensityFor(skylineDistance: number, retro = false): number {
   const max = retro ? RETRO_MAX_FOG_DENSITY : MAX_FOG_DENSITY;
   if (!(skylineDistance > 0)) return max;
-  const density = (retro ? RETRO_FOG_OPACITY_AT_DRAW_DISTANCE : FOG_OPACITY_AT_DRAW_DISTANCE) / skylineDistance;
-  return Math.min(max, Math.max(MIN_FOG_DENSITY, density));
+  return Math.min(max, Math.max(MIN_FOG_DENSITY, fogHiding(skylineDistance, retro)));
+}
+
+/** The density that hides whatever stops at `distance`, with no floor or ceiling: for one the
+ * player set, where a short sight is what they asked for. */
+function fogHiding(distance: number, retro: boolean): number {
+  return (retro ? RETRO_FOG_OPACITY_AT_DRAW_DISTANCE : FOG_OPACITY_AT_DRAW_DISTANCE) / distance;
 }
 
 /**

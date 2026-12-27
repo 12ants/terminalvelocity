@@ -111,6 +111,7 @@ import {
   RENDER_QUALITY,
   fogDensityFor,
   groundGridSpecFor,
+  onlyLiveOptionsChanged,
   resolveEffectiveRenderQuality,
   shadowQualityFor,
   type EffectiveRenderQuality,
@@ -130,7 +131,6 @@ import { applyWetness, setRainClock } from '@/world/render/wetness';
 import { createNightLights, type NightLights } from '@/world/render/nightLights';
 import { installProgramGate, type ProgramGate } from '@/world/render/programGate';
 import { createLinkWatch, createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
-import { samePostEffects } from '@/world/render/colorGrade';
 import { createPostPipeline, type PostPipeline } from '@/world/render/postEffects';
 import { worldPixelRatio, worldToneMapping } from '@/world/render/retroLook';
 import { DEFAULT_TIME_OF_DAY, HOME_SUN_PATH, lightingFrom, sceneLighting, skyState, SUN_DISTANCE, sunPathFor } from '@/world/render/timeOfDay';
@@ -1286,18 +1286,12 @@ interface RuntimeControl {
  * first regardless of whether this is available yet; once it becomes available,
  * whatever's currently in `control` is replayed once — see this file's top comment.
  */
-/** The options the post pass reads (postEffects.ts), which change without a rebuild of the
- * world. */
-type PostPassOptions = Pick<RenderOptions, 'postEffects' | 'antialias'>;
-const POST_PASS_KEYS: ReadonlySet<keyof RenderOptions> = new Set<keyof RenderOptions>(['postEffects', 'antialias']);
-
 interface SceneApi {
   applySource(source: WorldSource): void;
   applyRenderOptions(options: RenderOptions): void;
-  /** The post pass alone (effects and antialiasing), for a change that touches nothing else. */
-  applyPostPass(options: PostPassOptions): void;
-  /** RenderOptions.grassSize alone, so its slider can be dragged. */
-  applyGrassSize(size: number): void;
+  /** For a change of nothing but what rebuilds nothing (onlyLiveOptionsChanged), so its slider
+   * can be dragged. */
+  applyLiveOptions(options: RenderOptions, previous: RenderOptions): void;
   applyCameraMode(mode: CameraMode): void;
   applyTimeOfDay(hours: number): void;
   applyTeleport(lng: number, lat: number, vehicleHeading?: number): boolean;
@@ -3764,19 +3758,36 @@ function WorldScene({
       // and the old map was just disposed — the next frame must render a fresh one
       // regardless of how little the recentre target has moved.
       shadowNeedsUpdateRef.current = true;
-      fogDensityTargetRef.current = fogDensityFor(quality.skylineDistance, quality.retro);
+      fogDensityTargetRef.current = quality.fogDensity;
       const post = budgetedPostPass(options, renderBudgetRef.current.getScale());
       postPipelineRef.current().configure(post.postEffects, post.antialias);
       postPipelineRef.current().prepare(options.postEffects);
       world.setRenderOptions(options);
     };
-    const applyPostPass = (options: PostPassOptions) => {
-      const { postEffects: effects, antialias } = budgetedPostPass(options, renderBudgetRef.current.getScale());
-      sys('render', () => `post pass: grade ${effects.grade}, bloom ${effects.bloom ? 'on' : 'off'}, `
-        + `grain ${effects.filmGrain ? 'on' : 'off'}, aberration ${effects.chromaticAberration ? 'on' : 'off'}, `
-        + `antialiasing ${antialias}`);
-      postPipelineRef.current().configure(effects, antialias);
-      postPipelineRef.current().prepare(options.postEffects);
+    const applyLiveOptions = (options: RenderOptions, previous: RenderOptions) => {
+      const scale = renderBudgetRef.current.getScale();
+      if (options.postEffects !== previous.postEffects || options.antialias !== previous.antialias) {
+        const { postEffects: effects, antialias } = budgetedPostPass(options, scale);
+        sys('render', () => `post pass: grade ${effects.grade}, bloom ${effects.bloom ? 'on' : 'off'}, `
+          + `grain ${effects.filmGrain ? 'on' : 'off'}, aberration ${effects.chromaticAberration ? 'on' : 'off'}, `
+          + `antialiasing ${antialias}`);
+        postPipelineRef.current().configure(effects, antialias);
+        // Its programs are there already but for an effect just switched on.
+        if (options.postEffects.bloom !== previous.postEffects.bloom
+          || options.postEffects.chromaticAberration !== previous.postEffects.chromaticAberration) {
+          postPipelineRef.current().prepare(options.postEffects);
+        }
+      }
+      const quality = resolveEffectiveRenderQuality(options, scale);
+      if (options.resolution !== previous.resolution) applyResolutionRef.current(quality);
+      else appliedQualityRef.current = quality;
+      if (quality.fogDensity !== fogDensityTargetRef.current) {
+        fogDensityTargetRef.current = quality.fogDensity;
+        // At once, not over FOG_TAU: the picture has to follow the thumb, and the frames that
+        // carry the drift are longest at the far end of the slider.
+        if (scene.fog) (scene.fog as THREE.FogExp2).density = weatheredFog(quality.fogDensity, weatherRef.current);
+      }
+      world.setLiveOptions(options);
     };
 
     /**
@@ -5968,7 +5979,7 @@ function WorldScene({
     const applyStopAutoDrive = () => clearAutoDrive();
 
     onReadyRef.current({
-      applySource, applyRenderOptions, applyPostPass, applyGrassSize: (size) => world.setGrassSize(size), applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
+      applySource, applyRenderOptions, applyLiveOptions, applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
       applyStartBusRide, applyStopBusRide, applyStartAutoDrive, applyStopAutoDrive, applyLeaveOpeningRide, applyStartOpeningRide, applyResetProgress, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
       applySpawnVehicle, applySummonHorse, applyClearVehicles, applyToggleHeadlights, retryWorldLoad,
@@ -9484,25 +9495,10 @@ export function createTerminalVelocityRuntime({
     setRenderOptions(options) {
       const previous = control.renderOptions;
       control.renderOptions = options;
-      // A change of the post pass alone rebuilds nothing: every other option is the same
-      // value (or, for the nested terrain and world settings, the same object).
-      const postOnly = (Object.keys(options) as Array<keyof RenderOptions>)
-        .every((key) => POST_PASS_KEYS.has(key) || options[key] === previous[key]);
-      const postChanged = !samePostEffects(options.postEffects, previous.postEffects) || options.antialias !== previous.antialias;
-      if (postOnly && postChanged) {
-        sceneApi?.applyPostPass(options);
+      if (onlyLiveOptionsChanged(options, previous)) {
+        sceneApi?.applyLiveOptions(options, previous);
         return;
       }
-      if (options.grassSize !== previous.grassSize
-        && (Object.keys(options) as Array<keyof RenderOptions>).every((key) => key === 'grassSize' || options[key] === previous[key])) {
-        sceneApi?.applyGrassSize(options.grassSize);
-        return;
-      }
-      // Automatic quality and the steady frame rate alone rebuild nothing either: the frame
-      // loop reads them, and moves the budget back to full by itself when it is off.
-      if ((options.autoQuality !== previous.autoQuality || options.steadyFrames !== previous.steadyFrames)
-        && (Object.keys(options) as Array<keyof RenderOptions>)
-          .every((key) => key === 'autoQuality' || key === 'steadyFrames' || options[key] === previous[key])) return;
       sceneApi?.applyRenderOptions(options);
     },
     setCameraMode(mode) {

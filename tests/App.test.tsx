@@ -13,7 +13,7 @@ import { BALL, PLAYER_FORMS } from '@/game/gameplayConfig';
 import { START_LOCATION, START_PLACE } from '@/game/config';
 import maplibregl from 'maplibre-gl';
 import { loadUserSettings, USER_SETTINGS_STORAGE_KEY } from '@/game/userSettings';
-import { QUALITY_PRESETS, RENDER_OPTIONS_STORAGE_KEY } from '@/world/render/renderOptions';
+import { DEFAULT_RENDER_OPTIONS, QUALITY_PRESETS, RENDER_OPTIONS_STORAGE_KEY, SIGHT_BOUNDS, SLIDER_BOUNDS } from '@/world/render/renderOptions';
 import {
   loadStaminaSave, saveStaminaSave, STAMINA_SAVE_INTERVAL_MS, STAMINA_SAVE_STORAGE_KEY, staminaSaveScope,
 } from '@/game/player/staminaSave';
@@ -1085,18 +1085,29 @@ describe('App', () => {
     }));
   });
 
-  it('sizes the grass with a slider that is off with it, and leaves the tier as it was', () => {
+  it('shapes the grass with sliders that are gone with it, puts them back, and leaves the tier as it was', () => {
     render(<App />);
     revealHud();
     openSettings('Graphics');
     const slider = screen.getByRole('slider', { name: 'Grass size' });
-    expect(slider).toHaveValue('1');
-    fireEvent.change(slider, { target: { value: '2' } });
-    expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({ grass: true, grassSize: 2 }));
+    // The middle is the grass as it was made; the ends are the ends.
+    expect(slider).toHaveValue('100');
+    const reset = screen.getByRole('button', { name: 'Reset grass settings' });
+    expect(reset).toBeDisabled();
+    fireEvent.change(slider, { target: { value: '200' } });
+    expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({ grass: true, grassSize: SLIDER_BOUNDS.grassSize.max }));
+    fireEvent.change(screen.getByRole('slider', { name: 'Wind' }), { target: { value: '0' } });
+    fireEvent.change(screen.getByRole('slider', { name: 'Density' }), { target: { value: '200' } });
+    fireEvent.change(screen.getByRole('slider', { name: 'Height' }), { target: { value: '0' } });
+    expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+      grassWind: 0, grassDensity: SLIDER_BOUNDS.grassDensity.max, grassHeight: SLIDER_BOUNDS.grassHeight.min,
+    }));
     expect(within(screen.getByRole('group', { name: 'Render quality' })).getByRole('button', { name: 'Balanced' })).toHaveAttribute('aria-pressed', 'true');
-    expect(JSON.parse(localStorage.getItem('terminalvelocity:render-options')!).grassSize).toBe(2);
+    expect(JSON.parse(localStorage.getItem('terminalvelocity:render-options')!).grassSize).toBe(SLIDER_BOUNDS.grassSize.max);
+    fireEvent.click(reset);
+    expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(DEFAULT_RENDER_OPTIONS);
     fireEvent.click(screen.getByRole('switch', { name: 'Grass' }));
-    expect(slider).toBeDisabled();
+    expect(screen.queryByRole('slider', { name: 'Wind' })).not.toBeInTheDocument();
   });
 
   it('sets every graphics option, shows the tier as Custom once one is changed, and a tier puts them all back', () => {
@@ -1117,17 +1128,19 @@ describe('App', () => {
     pick('Shadow detail', 'High');
     pick('Lamp light', 'Low');
     pick('Lighting', 'Full');
-    pick('Draw distance', 'Far');
-    pick('Detail distance', 'Medium');
+    const slide = (name: string, position: string) => fireEvent.change(screen.getByRole('slider', { name }), { target: { value: position } });
+    slide('Draw distance', '200');
+    slide('Haze', '0');
+    slide('Detail distance', '200');
     pick('Full facades', 'Near');
     pick('Distant buildings', 'Simple');
     pick('Ground detail', 'Fine');
     pick('Props', 'Dense');
-    pick('Resolution', '75%');
+    slide('Resolution', '50');
     const chosen = {
       quality: 'balanced', shadows: 'live', shadowResolution: 'high', lampLight: 'low', lighting: 'full',
-      drawDistance: 'far', detailDistance: 'medium', facadeDistance: 'near', distantBuildings: 'simple',
-      groundDetail: 'fine', streetFurniture: true, propDensity: 'dense', resolution: 0.75,
+      sightMeters: SIGHT_BOUNDS.max, haze: 0, detailScale: SLIDER_BOUNDS.detailScale.max, facadeDistance: 'near', distantBuildings: 'simple',
+      groundDetail: 'fine', streetFurniture: true, propDensity: 'dense', resolution: 0.55,
     };
     expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining(chosen));
     expect(JSON.parse(localStorage.getItem(RENDER_OPTIONS_STORAGE_KEY) ?? '{}')).toMatchObject(chosen);
