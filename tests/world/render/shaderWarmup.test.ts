@@ -15,7 +15,7 @@ describe('createShaderWarmup', () => {
     const names = new Set<string>();
     for (const layer of compiled) layer.traverse((object) => names.add(object.name));
     for (const name of [
-      'world:roads', 'world:railings:blocks', 'world:railings:beams', 'world:parks', 'world:water', 'world:buildings-layer', 'world:roofs',
+      'world:roads', 'world:railings:panels', 'world:railings:beams', 'world:parks', 'world:water', 'world:buildings-layer', 'world:roofs',
     ]) expect(names, name).toContain(name);
     expect([...names].some((name) => name.startsWith('terminalvelocity-facades:'))).toBe(true);
     warmup.dispose();

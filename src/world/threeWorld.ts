@@ -23,6 +23,7 @@ import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
 import { bakeLanduseLevels, bakeTile, doorPavingKey, type SurfaceBake, type SurfaceBakeFile } from '@/world/roads/surfaceBake';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { cuttingWalksJob } from '@/world/roads/cuttingWalks';
+import { approachPavementsJob } from '@/world/roads/approachPavements';
 import { deckKerbsJob } from '@/world/roads/deckKerbs';
 import { pavementTapersJob } from '@/world/roads/pavementTapers';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
@@ -4432,7 +4433,7 @@ export function createThreeWorld(
         (road) => road.structure !== 'bridge' && road.structure !== 'tunnel',
       );
       yield;
-      const { ways: surfaceWays, ribbons, lifted, landings } = yield* surfaceWaysForJob(visibleRoads, {
+      const { ways: groundWays, ribbons, lifted, landings } = yield* surfaceWaysForJob(visibleRoads, {
         tapers,
         profileOf: (road) => roadElevationProfiles.get(road.id),
         baseElevation: roadSurfaceElevation,
@@ -4452,6 +4453,8 @@ export function createThreeWorld(
         takesDeckSidewalk,
         (points) => !!density && points.some((point) => densityAt(density, point.x, point.z) >= PAVEMENT_MIN_DENSITY),
       );
+      // And down on the ground the street goes on with one, until it joins another.
+      const surfaceWays = yield* approachPavementsJob(landings.filter(({ road }) => !!road && walkedOn.has(road)), groundWays);
       const deckWays: DeckWay[] = [];
       const markedRibbons = ribbons.filter((road) => {
         const profile = roadElevationProfiles.get(road.id);
@@ -5646,7 +5649,7 @@ export function createThreeWorld(
       // Instanced, a prop per section, so a car can go through one (railingMeshes.ts).
       for (const cell of railingCells(nearRailings.map(({ road, look, sections }) => ({ id: road.id, look, sections })))) {
         const batches = yield* createRailingBatchesJob(cell, railingMaterials);
-        for (const batch of [batches.parapet, batches.guardrail]) {
+        for (const batch of [batches.railing, batches.guardrail]) {
           if (!batch) continue;
           target.add(batch.group);
           yield;

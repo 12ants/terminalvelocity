@@ -66,6 +66,10 @@ describe('deck kerbs', () => {
     expect(wedgesFor([on])).toHaveLength(2);
   });
 
+  it('meets it where the street runs through under the deck\'s foot, with no vertex on the joint', () => {
+    expect(wedgesFor([street([{ x: 14, z: 60 }, { x: 71, z: 60 }])])).toHaveLength(2);
+  });
+
   it('stops short of a side street on its own side, and gives up where one joins at the ramp\'s foot', () => {
     const side = (x: number) => street([{ x, z: 60 }, { x, z: 110 }], 3);
     const met = street([{ x: 14, z: 60 }, { x: 45, z: 60 }, { x: 64, z: 60 }]);

@@ -36,9 +36,13 @@ const CARRIES_ON = Math.cos((30 * Math.PI) / 180);
 /** Where past the joint the deck is asked for its sidewalk, metres: its end is rounded or cut
  * a little off the line, and a bend there leaves a wedge. */
 const DECK_PROBES = [1, 2.5, 4];
-/** A wedge with less road than this to close in over is a step with a slant on it: the
- * street has a junction right at the joint, and the corner there is the kerb's own end. */
-const MIN_LENGTH = 4;
+/** The least a wedge closes in over, metres: a corner cut at 45 degrees, where a side street
+ * leaves so near the joint that there is no room for more. Until 2026-12-27 there was none
+ * under 4 m, and the deck's pavement ended square in front of the corner it led to, with the
+ * street's own pavement a step to the side of it. */
+const MIN_LENGTH = DECK_SIDEWALK;
+/** What a wedge has room for up to a side street's own rounded corner, where it is short. */
+const SHORT = 4;
 /** A kerb this near the deck's is the same kerb. */
 const MIN_STEP = 0.15;
 /** Metres between two points of the wedge: a kerb round a bend follows the bend. */
@@ -51,6 +55,8 @@ const WAYS_PER_YIELD = 400;
 interface Pass {
   way: SurfaceWay;
   index: number;
+  /** The way it is a piece of, where the node was set into a copy of it (`passAlong`). */
+  of?: SurfaceWay;
 }
 
 const isStreet = (way: SurfaceWay) => (way.layer === 'carriageway' || way.layer === 'cobble') && way.endHalfWidth === undefined;
@@ -63,15 +69,37 @@ function towards(from: LocalPoint, to: LocalPoint): { x: number; z: number } {
 /** One street out of a node: the piece it is in, which way along it, and its direction. */
 interface Arm {
   way: SurfaceWay;
+  of: SurfaceWay;
   index: number;
   step: 1 | -1;
   on: { x: number; z: number };
 }
 
+/**
+ * The street that runs through `joint` between two of its vertices, with one set into it there,
+ * or null. The ground's street often runs on under the deck's foot, and thinned out it has no
+ * vertex on the line the deck lands on: a third of the joints in the places surveyed had no
+ * street back from them, and the deck's pavement stood square in the road (2026-12-27).
+ */
+function passAlong(way: SurfaceWay, joint: LocalPoint): Pass | null {
+  for (let index = 1; index < way.points.length; index += 1) {
+    const a = way.points[index - 1];
+    const b = way.points[index];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lengthSq = dx * dx + dz * dz;
+    if (lengthSq < 1e-6) continue;
+    const t = ((joint.x - a.x) * dx + (joint.z - a.z) * dz) / lengthSq;
+    if (t <= 0 || t >= 1 || Math.hypot(a.x + dx * t - joint.x, a.z + dz * t - joint.z) > SAME_NODE) continue;
+    return { way: { ...way, points: [...way.points.slice(0, index), joint, ...way.points.slice(index)] }, index, of: way };
+  }
+  return null;
+}
+
 function armsAt(node: LocalPoint, passes: PointNodes<Pass[]>): Arm[] {
-  return (passes.at(node) ?? []).flatMap(({ way, index }) => ([1, -1] as const).flatMap((step) => {
+  return (passes.at(node) ?? []).flatMap(({ way, index, of = way }) => ([1, -1] as const).flatMap((step) => {
     const next = way.points[index + step];
-    return next ? [{ way, index, step, on: towards(way.points[index], next) }] : [];
+    return next ? [{ way, of, index, step, on: towards(way.points[index], next) }] : [];
   }));
 }
 
@@ -105,13 +133,16 @@ function streetBack(landing: Landing, side: 1 | -1, passes: PointNodes<Pass[]>, 
       } else if (ahead(arm) > -CARRIES_ON && out(arm) > 0) joining = Math.max(joining, arm.way.halfWidth);
     }
     if (joining) {
-      length -= joining + 2 * CLOSE_RADIUS;
+      const room = length - joining - 2 * CLOSE_RADIUS;
+      // A slanting mouth's corner is further back than a square one's: only where there is
+      // room to spare is that allowed for.
+      length = Math.max(MIN_LENGTH, Math.min(room < SHORT ? room + CLOSE_RADIUS : room, length));
       break;
     }
     if (!next || !(next.way.pavement > 0) || (halfWidth && Math.abs(next.way.halfWidth - halfWidth) > MIN_STEP)) break;
-    const { way, index, step } = next;
+    const { way, of, index, step } = next;
     halfWidth ||= way.halfWidth;
-    ways.add(way);
+    ways.add(of);
     const to = way.points[index + step];
     length += Math.hypot(to.x - node.x, to.z - node.z);
     heading = towards(node, to);
@@ -204,6 +235,16 @@ export function* deckKerbsJob(landings: readonly Landing[], sheets: readonly Dec
       filed = true;
     });
     if (filed) beside.push(besideWay(way));
+  }
+  yield;
+  for (const { landing: { points: [joint, next] } } of joints) {
+    const back = towards(next, joint);
+    if (armsAt(joint, passes).some(({ on }) => back.x * on.x + back.z * on.z >= CARRIES_ON)) continue;
+    for (const { way, minX, maxX, minZ, maxZ } of beside) {
+      if (joint.x < minX || joint.x > maxX || joint.z < minZ || joint.z > maxZ) continue;
+      const pass = passAlong(way, joint);
+      if (pass) passes.ensure(joint, () => []).push(pass);
+    }
   }
   yield;
 
