@@ -25,6 +25,8 @@
  * smoothing ends on the raw ground at its ends, so the ways of one road meeting end to end
  * are smoothed as one.
  */
+import { levelUnderRects } from '@/world/landmarks/landmarkGround';
+import type { LandmarkRect } from '@/world/landmarks/landmarkPlaces';
 import type { LocalPoint } from '@/world/types';
 import { constrainInnerSeam, ElevationSampler, type ElevationGrid, type WorldElevation } from './elevation';
 
@@ -410,6 +412,7 @@ function* settleGridJob(
   grid: ElevationGrid,
   original: Float32Array,
   lines: readonly GradedLine[],
+  pads: readonly Uint32Array[],
 ): Generator<void, number, void> {
   const { columns, rows, cellSize, heights } = grid;
   // Each constraint is up to nine nodes with a share each, flat in two arrays.
@@ -496,25 +499,41 @@ function* settleGridJob(
       const near = graded + Math.max(-SETTLE_MAX_SHIFT, Math.min(SETTLE_MAX_SHIFT, back - graded));
       settled[node] = original[node] + Math.max(-FLAT_MAX_SHIFT, Math.min(FLAT_MAX_SHIFT, near - original[node]));
     }
+    // Last, so the ground under a landmark ends the sweep level, at whatever height the
+    // streets round it have pulled it to. Held at one height instead, it left the streets
+    // beside it to take up the whole of the difference, and twice as many of them leaned.
+    for (let round = 0; round < PAD_ROUNDS; round += 1) {
+      for (const pad of pads) {
+        let sum = 0;
+        for (const node of pad) sum += settled[node];
+        for (const node of pad) settled[node] = sum / pad.length;
+      }
+    }
     yield;
   }
   for (const node of touched) heights[node] = settled[node];
+  for (const pad of pads) for (const node of pad) heights[node] = settled[node];
   return touched.length;
 }
+
+/** Rounds a sweep makes of the landmarks: those near each other share nodes on a coarse grid,
+ * and levelling one tips the next. */
+const PAD_ROUNDS = 4;
 
 const withHeights = (grid: ElevationGrid): ElevationGrid => ({ ...grid, heights: grid.heights.slice() });
 
 /**
- * The elevation with the ground bent to fit under `streets`, or the very same object when
- * no street reaches it. Each tier's streets are profiled on the ground the tiers before
+ * The elevation with the ground bent to fit under `streets` and level under `landmarks`, or the
+ * very same object when none of either reaches it. Each tier's streets are profiled on the ground the tiers before
  * left, and graded into both grid tiers; then the inner one's seam is put back on the
  * outer's edges so the two stay watertight.
  */
 export function* gradeElevationUnderStreetsJob(
   elevation: WorldElevation,
   streets: readonly GradingStreet[],
+  landmarks: readonly LandmarkRect[] = [],
 ): Generator<void, WorldElevation, void> {
-  if (streets.length === 0) return elevation;
+  if (streets.length === 0 && landmarks.length === 0) return elevation;
   const outer = withHeights(elevation);
   const inner = elevation.inner ? withHeights(elevation.inner) : undefined;
   const grids = inner ? [outer, inner] : [outer];
@@ -568,7 +587,11 @@ export function* gradeElevationUnderStreetsJob(
   // Highest class first, as the settling expects them.
   const lines = TIERS.flatMap((_, tier) => joinedLines(streets.filter((street) => street.tier === tier)));
   const long = lines.filter(({ points }) => points.length > 1);
-  for (let at = 0; at < grids.length; at += 1) moved += yield* settleGridJob(grids[at], originals[at], long);
+  const left = new ElevationSampler(inner ? { ...withHeights(outer), inner: withHeights(inner) } : withHeights(outer), 1);
+  for (let at = 0; at < grids.length; at += 1) {
+    const pads = levelUnderRects(grids[at], landmarks, (x, z) => left.heightAt(x, z));
+    moved += pads.length + (yield* settleGridJob(grids[at], originals[at], long, pads));
+  }
   if (!moved) return elevation;
   if (inner) constrainInnerSeam(outer, inner);
   return inner ? { ...outer, inner } : outer;

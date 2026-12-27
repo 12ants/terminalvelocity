@@ -9,12 +9,14 @@
  * together.
  */
 import * as THREE from 'three';
-import { getChunkKeys } from '@/world/geo';
+import { getChunkKeys, ringBounds } from '@/world/geo';
+import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 import {
   footprintGround,
   terrainHeightAtXZIndexed,
   type TerrainIndex,
 } from '@/world/terrain/terrain';
+import { waterHeightAtXZ, type WaterIndex } from '@/world/terrain/waterIndex';
 import type { ChunkKey, LngLat, LocalPoint } from '@/world/types';
 import {
   LANDMARK_TILE_EXTENT,
@@ -22,6 +24,7 @@ import {
   tileExtentToLocal,
   type LandmarkRecord,
 } from './landmarkGeometry';
+import { landmarkPlaceAt } from './landmarkPlaces';
 import {
   disposeLandmarkRecords,
   isLandmarkSourceUnavailable,
@@ -39,7 +42,7 @@ export interface LandmarkLayer {
    * that leave the area still go. Let go, it asks for what the last area wants. */
   setHeld(held: boolean): void;
   setShadows(enabled: boolean): void;
-  setTerrain(terrain: TerrainIndex | null): void;
+  setTerrain(terrain: TerrainIndex | null, water?: WaterIndex | null): void;
   /** Requests z14 landmark tiles covering `radiusMeters` around `center` in `origin`'s frame. */
   setArea(center: LngLat, radiusMeters: number, origin: LngLat): void;
   /** Currently active (enabled & mounted) landmarks. Empty when disabled. */
@@ -66,9 +69,43 @@ export function landmarkTilesWithin(center: LngLat, radiusMeters: number): Chunk
   }).slice(0, MAX_LANDMARK_TILES);
 }
 
-function snapLandmarkToTerrain(record: LandmarkRecord, terrain: TerrainIndex | null): void {
+/** What the world inspector reads off a landmark: what is written down of it
+ * (landmarkPlaces.ts), and what the model itself says. */
+export function landmarkInspection(
+  record: Pick<LandmarkRecord, 'id' | 'footprints' | 'maxY'>,
+  origin: LngLat,
+): WorldInspectionRecord {
+  const { minX, maxX, minZ, maxZ } = ringBounds(record.footprints.flat());
+  const place = landmarkPlaceAt({ x: (minX + maxX) / 2, z: (minZ + maxZ) / 2 }, origin);
+  return {
+    id: `landmark:${record.id}`,
+    category: 'landmark',
+    title: place?.name ?? 'Landmark',
+    source: 'runtime',
+    properties: {
+      height: Math.round(record.maxY),
+      ...(place && {
+        name: place.name,
+        kind: place.kind,
+        ...(place.built && { built: place.built }),
+        ...(place.architect && { architect: place.architect }),
+        ...(place.also && { also: place.also }),
+      }),
+    },
+    rings: record.footprints,
+  };
+}
+
+function snapLandmarkToTerrain(record: LandmarkRecord, terrain: TerrainIndex | null, water: WaterIndex | null): void {
   if (!terrain) {
     record.group.position.y = 0;
+    return;
+  }
+  // Af Chapman lies in the water: on the ground, which runs on under the water there, she
+  // stood as high as the quay, over the surface.
+  const surface = water && waterHeightAtXZ(record.anchor.x, record.anchor.z, water);
+  if (typeof surface === 'number') {
+    record.group.position.y = surface;
     return;
   }
   const outer = record.footprints[0];
@@ -107,6 +144,7 @@ export function createLandmarkLayer(
   let held = false;
   let shadowsEnabled = true;
   let terrain: TerrainIndex | null = null;
+  let water: WaterIndex | null = null;
   let lastArea: { center: LngLat; radiusMeters: number; origin: LngLat } | null = null;
   let disposed = false;
 
@@ -143,9 +181,11 @@ export function createLandmarkLayer(
   const mountWaiting = () => {
     if (inFlightTiles.size || !waitingTiles.size) return;
     let changed = false;
+    const origin = lastArea?.origin;
     for (const [key, records] of waitingTiles) {
       for (const record of records) {
-        snapLandmarkToTerrain(record, terrain);
+        if (origin) record.group.userData[INSPECTION_USER_DATA_KEY] = landmarkInspection(record, origin);
+        snapLandmarkToTerrain(record, terrain, water);
         root.add(record.group);
       }
       applyShadowsToRecords(records, shadowsEnabled);
@@ -245,10 +285,11 @@ export function createLandmarkLayer(
         applyShadowsToRecords(records, shadowsEnabled);
       }
     },
-    setTerrain(nextTerrain) {
+    setTerrain(nextTerrain, nextWater = null) {
       terrain = nextTerrain;
+      water = nextWater;
       for (const records of loadedTiles.values()) {
-        for (const record of records) snapLandmarkToTerrain(record, terrain);
+        for (const record of records) snapLandmarkToTerrain(record, terrain, water);
       }
     },
     setArea(center, radiusMeters, origin) {

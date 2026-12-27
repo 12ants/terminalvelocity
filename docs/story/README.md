@@ -3,7 +3,10 @@
 this folder is the development folder for the story elements of Terminal Velocity
 put ideas, etc here, to be worked on 
 --------
-[suggestions.md](suggestions.md) - suggestions for this material, written against what
+[2026-12-27-where-the-story-goes.md](2026-12-27-where-the-story-goes.md) - the newest suggestions: a main story in
+eight chapters from the driver's errand on, errands, and what to build first. opinion, not agreed work.
+
+[suggestions.md](suggestions.md) - older suggestions for this material, written against what
 the engine can actually do today. opinion, not agreed work.
 --------
 -- the game should be story driven (rpg - open-world). 

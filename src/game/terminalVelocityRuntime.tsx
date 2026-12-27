@@ -3680,7 +3680,7 @@ function WorldScene({
         waterIndexRef.current = arrived.water;
         // Collision uses the full building set, not whatever threeWorld currently has
         // instanced (rendering visibility must not control collision — backlog item 4).
-        landmarkLayer.setTerrain(terrainIndexRef.current);
+        landmarkLayer.setTerrain(terrainIndexRef.current, waterIndexRef.current);
         landmarkLayer.setArea(center, WORLD_DATA_RADIUS.buildings, WORLD_ORIGIN);
         syncLandmarkSuppression(false);
         sys('game', () => `physics: building colliders from ${data.buildings.length} buildings; world build handed off`);
@@ -3789,7 +3789,7 @@ function WorldScene({
         // Building base elevations are sampled from this same profile; a stale one would
         // leave colliders floating above or buried under whichever relief setting just
         // changed.
-        landmarkLayer.setTerrain(terrainIndexRef.current);
+        landmarkLayer.setTerrain(terrainIndexRef.current, waterIndexRef.current);
         landmarkLayer.setEnabled(options.landmarks && options.buildings);
         syncLandmarkSuppression(false);
       } else {
@@ -6643,6 +6643,7 @@ function WorldScene({
         hold: control.inspectorHold !== null,
         targets: () => [
           ...world.getInspectionTargets(),
+          ...(landmarkLayerRef.current?.activeLandmarks() ?? []).map((landmark) => landmark.group),
           car,
           ...(bus ? [bus] : []),
           horse,
