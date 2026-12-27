@@ -17,6 +17,10 @@ import { hashMix } from './propCells';
  * (400 m) is in within three seconds: no later than a driver through town could reach any. */
 export const ARRIVAL_SPEED = 160;
 
+/** Seconds the front takes to run `metres` out from the player. */
+export type ArrivalPace = (metres: number) => number;
+const steadily: ArrivalPace = (metres) => metres / ARRIVAL_SPEED;
+
 interface Standing { x: number; z: number }
 
 /** The front queued cells come in along: when it set off, and how far out it began. Null until
@@ -37,7 +41,7 @@ export function orderArrivals<T extends Standing>(
   player: Standing,
   now: number,
   front: ArrivalFront,
-  speed = ARRIVAL_SPEED,
+  pace: ArrivalPace = steadily,
 ): { items: T[]; times: number[] } {
   const there = new Set(standing.map(placeKey));
   const ranked = items.map((item) => ({
@@ -50,10 +54,10 @@ export function orderArrivals<T extends Standing>(
   front.from ??= nearest ?? null;
   // From when the cell is built if the front has passed it by then: caught up with all at
   // once, a cell that was late would pop in whole.
-  const start = Math.max(now, front.since + Math.max(0, first - (front.from ?? first)) / speed);
+  const start = Math.max(now, front.since + Math.max(0, pace(first) - pace(front.from ?? first)));
   return {
     items: ranked.map(({ item }) => item),
-    times: ranked.map(({ distance }) => (distance < 0 ? -Infinity : start + (distance - first) / speed)),
+    times: ranked.map(({ distance }) => (distance < 0 ? -Infinity : start + pace(distance) - pace(first))),
   };
 }
 

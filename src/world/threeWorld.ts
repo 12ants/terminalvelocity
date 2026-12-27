@@ -352,7 +352,7 @@ import {
   TREES_PER_YIELD,
   type BusStopBatch,
 } from '@/world/build/geometry/instanceMeshes';
-import { createFarTreeInstances, farShapeOf, createRootShadeInstances, createTreeInstances, createTreeMaterials, createUndergrowthInstances, setWoodShadeLight, treePartsOf } from '@/world/build/geometry/treeMeshes';
+import { createFarTreeInstances, farShapeOf, createRootShadeInstances, createTreeInstances, createTreeMaterials, createUndergrowthInstances, liftRootShade, setWoodShadeLight, treePartsOf } from '@/world/build/geometry/treeMeshes';
 import { withFacadeWear, withWear } from '@/world/render/wear';
 
 export {
@@ -1611,17 +1611,22 @@ const signLamp = (hash: number, lamp: LampPlacement): number => {
 /** A side of a cell of far trees, metres. Twice the near cells': a cell is up to three draws,
  * and what a phone spends the most on is the number of them. */
 const FAR_TREE_CELL_METERS = 512;
-/** Metres a second the far trees fill in outwards at, and the most seconds of that one frame
- * brings: a wood is seen to fill in tree after tree, the nearest at once and those in the haze
- * some five seconds later. At 300 it was there in a blink. */
-const FAR_ARRIVAL_SPEED = 90;
-const FAR_ARRIVAL_STEP = 0.1;
+/** How the far trees fill in outwards: by the ground covered rather than the distance, out to
+ * the haze. Run out at one speed, the front brings a few trees a frame round the player and
+ * hundreds further off; this way it is as many each frame, and the whole is in sooner for no
+ * batch being larger. Past the haze, where few see it, it runs on at a steady pace. */
+const FAR_ARRIVAL = { haze: 450, seconds: 2.5, beyond: 150 } as const;
+const farArrivalPace = (metres: number): number =>
+  FAR_ARRIVAL.seconds * Math.min(1, metres / FAR_ARRIVAL.haze) ** 2 + Math.max(0, metres - FAR_ARRIVAL.haze) / FAR_ARRIVAL.beyond;
+/** The most seconds of that one frame brings, or a slow one brings a whole wood. */
+const FAR_ARRIVAL_STEP = 0.05;
 /** Whether the woods have bushes between their trunks (undergrowthAt). Off for now: leonel's
  * call, 2026-12-27. */
 const WOODS_HAVE_BUSHES: boolean = false;
 /** Whether trees have a soft dark patch at their roots (createRootShadeInstances), which in a
- * wood is their only shadow. Off: leonel's call, 2026-12-27. */
-const TREES_HAVE_ROOT_SHADE: boolean = false;
+ * wood is their only shadow. leonel had it off for a morning, and then back and smaller
+ * (2026-12-27). */
+const TREES_HAVE_ROOT_SHADE: boolean = true;
 /** What a wood's colour is taken down by: the shade of its own canopy, which no tree there
  * casts one by one past the shadow map's reach, and what the gaps between trunks show. */
 const CANOPY_SHADE = 0.88;
@@ -2038,6 +2043,8 @@ export function createThreeWorld(
   /** Ids of the props knocked over this session, kept across street rebuilds so that no lamp
    * comes back on and no shade back under where one stood. */
   const knockedOver = new Set<string>();
+  /** The trees among them, by the key their root shade is found by (treeKey). */
+  const felledTrees = new Map<string, number>();
   /** Of those, the lit boards whose light is still going out, and when each was hit. They stay
    * among the lit ones until it has. */
   const signsBreaking = new Map<string, number>();
@@ -2184,7 +2191,7 @@ export function createThreeWorld(
       return { mesh, itemOf };
     }),
     onArrive: (tree) => revealFade.markCircle('planted', tree.x, tree.z, 0),
-    arrivalSpeed: FAR_ARRIVAL_SPEED,
+    arrivalPace: farArrivalPace,
     arrivalStep: FAR_ARRIVAL_STEP,
     dispose: (batch) => {
       for (const mesh of batch.meshes) mesh.dispose();
@@ -2920,6 +2927,8 @@ export function createThreeWorld(
    * takes the shade from its foot. */
   const applyKnockedOver = (propId: string) => {
     footShade?.lift(propId);
+    const felled = felledTrees.get(propId);
+    if (felled !== undefined) for (const mesh of atTheRoots) liftRootShade(mesh, felled);
     if (lampIds.has(propId)) {
       // Its cell may not be built yet; one built later switches it off itself.
       const lamp = lampCells.find(propId);
@@ -7224,6 +7233,8 @@ export function createThreeWorld(
     propKnockedOver(propId) {
       if (knockedOver.has(propId)) return;
       knockedOver.add(propId);
+      const tree = props.find(({ id, kind }) => kind === 'tree' && id === propId);
+      if (tree) felledTrees.set(propId, treeKey(tree.position.x, tree.position.z));
       if (boardIndexById.has(propId)) signsBreaking.set(propId, animationTime);
       applyKnockedOver(propId);
     },
@@ -7296,6 +7307,7 @@ export function createThreeWorld(
       revealFade.dispose();
       queuedData = null;
       knockedOver.clear();
+      felledTrees.clear();
       removedTrees.clear();
       signsBreaking.clear();
       scheduler.cancel();

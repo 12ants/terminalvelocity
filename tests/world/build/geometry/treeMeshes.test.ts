@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { createFarTreeInstances, createRootShadeInstances, createTreeInstances, createTreeMaterials, setWoodShadeLight } from '@/world/build/geometry/treeMeshes';
+import { treeKey } from '@/world/props/farTrees';
+import { createFarTreeInstances, createRootShadeInstances, createTreeInstances, createTreeMaterials, liftRootShade, setWoodShadeLight } from '@/world/build/geometry/treeMeshes';
 import { treeProps } from '@/world/props/registerWorldProps';
 import { TREE_CROWN_SHAPES, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
 
@@ -106,6 +107,18 @@ describe('tree instances', () => {
     expect(roots.castShadow).toBe(false);
   });
 
+  it('takes the root shade from under one tree alone', () => {
+    const roots = createRootShadeInstances([tree('pine', 0), tree('pine', 1)], new THREE.MeshBasicMaterial());
+    const before = roots.instanceMatrix.array.slice(16);
+    const { x, z } = tree('pine', 0);
+    liftRootShade(roots, treeKey(x + 500, z));
+    expect(roots.instanceMatrix.array[0]).not.toBe(0);
+    liftRootShade(roots, treeKey(x, z));
+    expect([...roots.instanceMatrix.array.slice(0, 12)]).toEqual(Array(12).fill(0));
+    expect(roots.instanceMatrix.array[12]).toBeCloseTo(x);
+    expect(roots.instanceMatrix.array.slice(16)).toEqual(before);
+  });
+
   it('draws a wood\'s shade away from the light: long under a low sun, round under a closed sky', () => {
     const material = createTreeMaterials().woodShade;
     const shader = {
@@ -117,7 +130,7 @@ describe('tree instances', () => {
     expect(away.x).toBeCloseTo(-0.5);
     expect(away.y).toBeCloseTo(0);
     setWoodShadeLight(new THREE.Vector3(1, 0.02, 0).normalize());
-    expect(away.length()).toBeCloseTo(1.6);
+    expect(away.length()).toBeCloseTo(0.6);
     setWoodShadeLight(new THREE.Vector3(1, 2, 0).normalize(), 1);
     expect(away.length()).toBeCloseTo(0);
     setWoodShadeLight(new THREE.Vector3(0, 1, 0));

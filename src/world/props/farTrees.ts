@@ -42,9 +42,6 @@ const SHRINK_BAND = 0.12;
 
 /** Half the size of the box a tree is looked for by, metres: no crown is taller or wider. */
 const TREE_BOUNDS = { wide: 8, tall: 12 } as const;
-/** Frames between gathers while trees are coming in one by one: at a phone's 30 a second and
- * six of them, a wood came in as rings twenty metres deep. */
-const ARRIVING_FRAMES = 3;
 
 /** The share of a wood's trees that stand `distance` metres from the player, all of them out
  * to `wholeTo`. */
@@ -94,7 +91,8 @@ export function createFarTrees(fading: THREE.Material): FarTrees {
   group.name = 'world:far-trees-in-view';
   const drawn = new Map<string, THREE.InstancedMesh>();
   let seen = { view: -1, inner: -1, ids: -1, counts: -1, taken: -1 };
-  let framesSince = 0;
+  /** How many of each source's trees the last gather had gone through. */
+  const gone = new Map<THREE.InstancedMesh, number>();
 
   /** The batch `source`'s trees are drawn in, with room for `room`. */
   const batchFor = (source: THREE.InstancedMesh, room: number, material: THREE.Material): THREE.InstancedMesh => {
@@ -121,22 +119,29 @@ export function createFarTrees(fading: THREE.Material): FarTrees {
     return mesh;
   };
 
-  const upload = (mesh: THREE.InstancedMesh, count: number) => {
+  /** Draws `count` of a batch, of which those from `from` on are new. */
+  const upload = (mesh: THREE.InstancedMesh, count: number, from = 0) => {
     mesh.count = count;
     mesh.visible = count > 0;
-    if (!count) return;
+    if (count === from) return;
     for (const attribute of [mesh.instanceMatrix, mesh.instanceColor!]) {
-      attribute.clearUpdateRanges();
-      attribute.addUpdateRange(0, count * attribute.itemSize);
+      // One not uploaded yet, since nothing of the batch was in view, keeps its range.
+      if (!from) attribute.clearUpdateRanges();
+      attribute.addUpdateRange(from * attribute.itemSize, (count - from) * attribute.itemSize);
       attribute.needsUpdate = true;
     }
   };
 
-  const gather = (named: ReadonlyMap<string, THREE.InstancedMesh[]>, watch: ViewWatch, x: number, z: number, inner: number, taken: TreesTaken) => {
-    for (const mesh of drawn.values()) mesh.visible = false;
+  const gather = (named: ReadonlyMap<string, THREE.InstancedMesh[]>, watch: ViewWatch, x: number, z: number, inner: number, taken: TreesTaken, arrivedOnly: boolean) => {
+    if (!arrivedOnly) {
+      for (const mesh of drawn.values()) mesh.visible = false;
+      gone.clear();
+    }
     for (const sources of named.values()) {
       // Whole, so that a wood walked into does not make a new batch every few steps.
       const whole = { mesh: batchFor(sources[0], sources.reduce((sum, source) => sum + source.instanceMatrix.count, 0), sources[0].material as THREE.Material), to: 0 };
+      const before = arrivedOnly ? whole.mesh.count : 0;
+      whole.to = before;
       // Found first, for the room: they are few, and most often none.
       const dissolving: Array<[THREE.InstancedMesh, number]> = [];
       const put = (batch: { mesh: THREE.InstancedMesh; to: number }, source: THREE.InstancedMesh, index: number, width: number) => {
@@ -163,7 +168,9 @@ export function createFarTrees(fading: THREE.Material): FarTrees {
         const from = source.instanceMatrix.array;
         const keys = source.userData[TREE_KEYS_KEY] as Float64Array;
         const ranks = source.userData[FAR_TREE_RANKS_KEY] as Float32Array | undefined;
-        for (let index = 0; index < source.count; index += 1) {
+        const start = gone.get(source) ?? 0;
+        gone.set(source, source.count);
+        for (let index = start; index < source.count; index += 1) {
           const at = index * 16;
           const px = from[at + 12];
           const py = from[at + 13];
@@ -179,18 +186,20 @@ export function createFarTrees(fading: THREE.Material): FarTrees {
           else if (rank <= 0 && distance >= inner) dissolving.push([source, index]);
         }
       }
-      upload(whole.mesh, whole.to);
+      upload(whole.mesh, whole.to, before);
       if (!dissolving.length) continue;
+      // Those just come are few, and few of them on the edge: the whole gather finds them all.
+      if (arrivedOnly) return false;
       const faded = { mesh: batchFor(sources[0], dissolving.length, fading), to: 0 };
       for (const [source, index] of dissolving) put(faded, source, index, 1);
       upload(faded.mesh, faded.to);
     }
+    return true;
   };
 
   return {
     group,
     update(sources, watch, view, x, z, inner, taken) {
-      framesSince += 1;
       const named = new Map<string, THREE.InstancedMesh[]>();
       let ids = 0;
       let counts = 0;
@@ -202,12 +211,17 @@ export function createFarTrees(fading: THREE.Material): FarTrees {
         ids += mesh.id;
         counts += mesh.count;
       }
-      const arrived = counts !== seen.counts && framesSince >= ARRIVING_FRAMES;
-      if (!watch.outgrown(seen.view) && !arrived && ids === seen.ids && inner === seen.inner && taken.revision === seen.taken) return false;
+      const same = !watch.outgrown(seen.view) && ids === seen.ids && inner === seen.inner && taken.revision === seen.taken;
+      if (same && counts === seen.counts) return false;
+      // The same view of the same batches, of which more has come in: only that is added, which
+      // is little enough to do each frame, and so for the trees to come a few at a time.
+      if (same && counts > seen.counts && gather(named, watch, x, z, inner - VIEW_MOVE, taken, true)) {
+        seen.counts = counts;
+        return true;
+      }
       seen = { view, inner, ids, counts, taken: taken.revision };
-      framesSince = 0;
       // The player goes this much further before the view is outgrown.
-      gather(named, watch, x, z, inner - VIEW_MOVE, taken);
+      gather(named, watch, x, z, inner - VIEW_MOVE, taken, false);
       return true;
     },
     dispose() {

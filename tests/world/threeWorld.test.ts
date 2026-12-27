@@ -310,6 +310,28 @@ describe('Three.js world geometry', () => {
       expect(instancedNamed(scene, 'world:near-trees:low-cone')[0].count).toBeGreaterThan(0);
     });
 
+    it('takes the shade from under a tree that is knocked over, and keeps it off when the street is built again', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      const data = busyWorld();
+      data.parks.push({ id: 'wood', kind: 'forest', rings: [[{ x: -200, z: 60 }, { x: 200, z: 60 }, { x: 200, z: 300 }, { x: -200, z: 300 }]] });
+      world.replace(data);
+      const felled = world.getProps().find(({ kind }) => kind === 'tree')!;
+      const { x, z } = felled.position;
+      /** How wide the patches at the tree's foot are. */
+      const widths = () => instancedNamed(scene, 'world:wood-shade')
+        .filter((mesh) => mesh.parent?.name !== 'world:near-trees')
+        .flatMap(({ count, instanceMatrix: { array } }) => Array.from({ length: count }, (_, index) => index * 16)
+          .filter((at) => Math.hypot(array[at + 12] - x, array[at + 14] - z) < 0.01)
+          .map((at) => Math.hypot(array[at], array[at + 1], array[at + 2])));
+      expect(widths()).toEqual([expect.any(Number)]);
+      expect(widths()[0]).toBeGreaterThan(0.3);
+      world.propKnockedOver(felled.id);
+      expect(widths()).toEqual([0]);
+      world.replace(data);
+      expect(widths()).toEqual([0]);
+    });
+
     it('brings a streamed world\'s woods in while the rest of it is still building', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
