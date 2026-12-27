@@ -65,7 +65,7 @@ import {
   type EffectiveRenderQuality,
   type RenderOptions,
 } from '@/world/render/renderOptions';
-import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PIER_KIND, ROAD_PAINT_KIND, roadMeshRenderOrder, roadSurfaceOverride, type RoadStyleKey } from '@/world/roads/roadStyle';
+import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PIER_KIND, ROAD_PAINT_KIND, ROADS_BLEND_INTO_GROUND, roadMeshRenderOrder, roadSurfaceOverride, type RoadStyleKey } from '@/world/roads/roadStyle';
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import { generateStreetLightsJob, STREET_LAMP_SPACING, LAMP_SHAPES, type LampPlacement } from '@/world/props/streetLights';
 import { createStreetLightInstances, createStreetLightMaterials, LAMP_HALOS_NAME, type StreetLightBatch } from '@/world/props/streetLightMeshes';
@@ -4885,16 +4885,16 @@ export function createThreeWorld(
         heightAt: (x, z) => roadReliefGradeAtXZ(x, z, base, relief),
         contoursIn: (box) => reliefContoursIn(box, relief, base - ROAD_TERRAIN_CLEARANCE),
       });
-      // Gravel thins out toward its edges, so it is cut along where it starts to as well.
-      const gravel = gravelEdges([...surfaceWays, ...doorPaving]);
+      // Where gravel thins out toward its edges it is cut along where it starts to as well.
+      const gravel = ROADS_BLEND_INTO_GROUND ? gravelEdges([...surfaceWays, ...doorPaving]) : null;
       yield;
       const pathGround = groundFor(ROAD_BASE_ELEVATION);
       const surfaceLayers: Array<{
         name: string; kind: string; polygonsOf: (tile: SurfaceTile) => Polygon[]; ground: SurfaceGround; outAt?: (x: number, z: number) => number;
       }> = [
         {
-          name: 'paths', kind: 'path', polygonsOf: (tile: SurfaceTile) => tile.gravel, outAt: gravel.outAt,
-          ground: { ...pathGround, contoursIn: (box) => [...pathGround.contoursIn(box), ...gravel.coresIn(box)] },
+          name: 'paths', kind: 'path', polygonsOf: (tile: SurfaceTile) => tile.gravel, outAt: gravel?.outAt,
+          ground: !gravel ? pathGround : { ...pathGround, contoursIn: (box) => [...pathGround.contoursIn(box), ...gravel.coresIn(box)] },
         },
         {
           name: 'carriageway', kind: 'residential', polygonsOf: (tile: SurfaceTile) => tile.carriageway, ground: groundFor(CARRIAGEWAY_BASE_ELEVATION),
