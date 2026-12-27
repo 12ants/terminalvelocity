@@ -7,7 +7,9 @@
  * know. A front runs out from the player at ARRIVAL_SPEED and each stands as it passes, so
  * the street fills in from where the player is, across cells as within one.
  *
- * What is in is a function of the animation clock alone, like everything else that moves.
+ * What is in is a function of the animation clock alone, like everything else that moves. The
+ * trees are the exception: they come in one a frame, so that no frame brings a crowd of them
+ * however late it is (propCellLayer.ts' `turnOf`).
  */
 import type * as THREE from 'three';
 import { hashMix } from './propCells';
@@ -16,10 +18,6 @@ import { hashMix } from './propCells';
  * about six a second each way, which reads as one after another, and the whole street layer
  * (400 m) is in within three seconds: no later than a driver through town could reach any. */
 export const ARRIVAL_SPEED = 160;
-
-/** Seconds the front takes to run `metres` out from the player. */
-export type ArrivalPace = (metres: number) => number;
-const steadily: ArrivalPace = (metres) => metres / ARRIVAL_SPEED;
 
 interface Standing { x: number; z: number }
 
@@ -41,7 +39,6 @@ export function orderArrivals<T extends Standing>(
   player: Standing,
   now: number,
   front: ArrivalFront,
-  pace: ArrivalPace = steadily,
 ): { items: T[]; times: number[] } {
   const there = new Set(standing.map(placeKey));
   const ranked = items.map((item) => ({
@@ -54,10 +51,10 @@ export function orderArrivals<T extends Standing>(
   front.from ??= nearest ?? null;
   // From when the cell is built if the front has passed it by then: caught up with all at
   // once, a cell that was late would pop in whole.
-  const start = Math.max(now, front.since + Math.max(0, pace(first) - pace(front.from ?? first)));
+  const start = Math.max(now, front.since + Math.max(0, first - (front.from ?? first)) / ARRIVAL_SPEED);
   return {
     items: ranked.map(({ item }) => item),
-    times: ranked.map(({ distance }) => (distance < 0 ? -Infinity : start + pace(distance) - pace(first))),
+    times: ranked.map(({ distance }) => (distance < 0 ? -Infinity : start + (distance - first) / ARRIVAL_SPEED)),
   };
 }
 
@@ -82,9 +79,15 @@ export function instanceArrivals(meshes: Arrivals['meshes'], times: readonly num
 
 /** Draws every item due by `seconds`. Returns how many are in. */
 export function shownAt(arrivals: Arrivals, seconds: number): number {
-  const { meshes, times } = arrivals;
+  const { times } = arrivals;
   let shown = arrivals.shown;
   while (shown < times.length && times[shown] <= seconds) shown += 1;
+  return showFirst(arrivals, shown);
+}
+
+/** Draws the first `shown` items. Returns how many are in. */
+export function showFirst(arrivals: Arrivals, shown: number): number {
+  const { meshes } = arrivals;
   if (shown === arrivals.shown) return shown;
   arrivals.shown = shown;
   for (const { mesh, itemOf } of meshes) {
