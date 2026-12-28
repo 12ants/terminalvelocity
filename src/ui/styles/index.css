@@ -340,25 +340,34 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .hud-dot.loading { background: #f3c96b; box-shadow: 0 0 8px #f3c96b; animation: pulse 1s infinite alternate; }
 .hud-dot.error { background: #ff715b; box-shadow: 0 0 8px #ff715b; }
 
-/* Centred white text with nothing behind it, fading in on each change. */
+/* Where you are, on the tag the names over places have (hud-place-tags.css). */
 .hud-announce {
   position: fixed;
   top: max(52px, calc(env(safe-area-inset-top) + 40px));
   left: 50%;
   z-index: 24;
   transform: translateX(-50%);
-  width: min(560px, calc(100vw - 40px));
-  text-align: center;
+  width: max-content;
+  max-width: calc(100vw - 40px);
   pointer-events: none;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, .6);
 }
-.hud-announce p { margin: 0; animation: announce-in .5s ease both; }
 .hud-announce-area {
-  color: #fff;
-  font: 600 15px/1.2 Inter, ui-sans-serif, system-ui, sans-serif;
-  letter-spacing: .02em;
+  margin: 0;
+  padding: 7px 12px;
+  border: 1px solid var(--game-ui-border);
+  border-bottom-color: var(--game-ui-accent);
+  color: var(--game-ui-text);
+  background: var(--game-ui-bg);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.1;
+  text-align: center;
+  animation: announce 4s ease both;
 }
 @keyframes announce-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+/* In and out within the time it is up: it is taken away at the end. */
+@keyframes announce { 0% { opacity: 0; transform: translateY(-6px); } 6%, 90% { opacity: 1; transform: none; } 100% { opacity: 0; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .hud-announce .hud-announce-area { animation: none !important; } }
 
 /* Somebody talking to you. Sits above the action hint rather than with the announcements
    at the top: what a person says belongs near them and near the key you pressed to hear

@@ -246,6 +246,7 @@ import {
 import type { StaminaSave } from '@/game/player/staminaSave';
 import { climbWalker, noteClimbFace, TOP_OUT_REACH, topsOut, walkerMayClimb } from '@/game/player/walkerClimb';
 import { resolveCurrentStreet } from './currentStreet';
+import { createAreaTracker } from './currentArea';
 import { applyNightGlow, collectNightGlowMaterials } from './nightGlow';
 import { CAR_HALF_TRACK, CAR_HALF_WHEELBASE, createCarModel, isCarBraking, setCarLights, setCarShown, type CarModel } from '@/game/vehicles/carModel';
 import { createPhysicsWorld, type PhysicsWorld } from '@/physics/world';
@@ -678,7 +679,8 @@ interface RuntimeOptions {
   /** The name of wherever the player currently is — the street they are on, falling back
    * to the starting district when no named road is near. Fired only on change, so the
    * HUD can treat each one as something new to announce. */
-  onArea: (area: string) => void;
+  /** The street or part of town the player is in, or null where the map names neither. */
+  onArea: (area: string | null) => void;
   /** Fired on every change of what the player currently is. The runtime decides
    * some of these on its own from inside useFrame (a bus reaching the end of its
    * path sets the player down), so App.tsx cannot infer the mode from its own
@@ -2526,6 +2528,7 @@ function WorldScene({
   /** The smoothed length of a frame, in seconds, or 0 before the first. */
   const frameSecondsRef = useRef(0);
   const lastAreaRef = useRef<string | null>(null);
+  const areaTrackerRef = useRef(createAreaTracker());
   const keysRef = useRef(new Set<string>());
   const labelsRef = useRef<WorldLabel[]>([]);
   const currentDataRef = useRef<WorldData | null>(null);
@@ -9382,8 +9385,13 @@ function WorldScene({
         renderBudgetRef.current.getScale(),
       );
       if (currentData) {
-        const area = resolveCurrentStreet(active.position, currentData.roads, currentData.names ?? currentData.labels)
-          ?? ORIGIN_NAME;
+        const area = areaTrackerRef.current.update({
+          point: active.position,
+          street: resolveCurrentStreet(active.position, currentData.roads, currentData.names ?? currentData.labels),
+          districts: currentData.districts,
+          isWaterAt,
+          time,
+        });
         if (area !== lastAreaRef.current) {
           lastAreaRef.current = area;
           callbacksRef.current.onArea(area);
