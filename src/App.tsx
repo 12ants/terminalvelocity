@@ -767,6 +767,11 @@ export default function App({ newGame = false }: {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('game');
   const devDialogRef = useRef<HTMLElement>(null);
   useDialogFocus(devDialogRef, closeOverlay, activeOverlay === 'dev');
+  // One panel at a time beside the game: the RV's opening puts the others away.
+  const openCabinStation = useCallback((station: CabinStation | null) => {
+    setCabinStation(station);
+    if (station) { closeOverlay(); setPhoneOpen(false); }
+  }, [closeOverlay]);
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -855,7 +860,7 @@ export default function App({ newGame = false }: {
         rvStoreProgressRef.current = next;
         inventorySaveThrottleRef.current?.request();
       },
-      onCabinStation: setCabinStation,
+      onCabinStation: openCabinStation,
       initialRvStore,
       onCombatSound: (sound) => combatSoundsRef.current?.play(sound),
       onRainSound: (amount, sheltered) => rainSoundRef.current?.set(amount, sheltered),
@@ -895,7 +900,7 @@ export default function App({ newGame = false }: {
       runtime.dispose();
       runtimeRef.current = null;
     };
-  }, [recordStoryFlags, updateSettings, initialStaminaSave, initialPlaces, initialInventory, initialRvStore, announceOpeningHold, announceMultiplayer, receiveChat]);
+  }, [recordStoryFlags, updateSettings, initialStaminaSave, initialPlaces, initialInventory, initialRvStore, announceOpeningHold, announceMultiplayer, receiveChat, openCabinStation]);
 
   useEffect(() => {
     multiplayerSessionRef.current = multiplayerSession;
@@ -1717,12 +1722,11 @@ export default function App({ newGame = false }: {
   useEffect(() => { inspectorEnabledRef.current = inspectorEnabled; }, [inspectorEnabled]);
   useEffect(() => { inPlayRef.current = !onTitle && !openingHeld; }, [onTitle, openingHeld]);
 
-  /** A menu, panel or the phone is up beside the game, to be closed by a press on the view. */
   const leaveCabinStation = useCallback(() => runtimeRef.current?.leaveCabinStation(), []);
-  // One panel at a time beside the game: opening either puts the other away.
-  useEffect(() => { if (cabinStation) { closeOverlay(); setPhoneOpen(false); } }, [cabinStation, closeOverlay]);
+  // And opening one of those leaves the RV's panel.
   useEffect(() => { if (activeOverlay !== null || phoneOpen) leaveCabinStation(); }, [activeOverlay, phoneOpen, leaveCabinStation]);
   useEffect(() => { cabinStationRef.current = cabinStation; }, [cabinStation]);
+  /** A menu, panel or the phone is up beside the game, to be closed by a press on the view. */
   const panelOpen = phoneOpen || cabinStation !== null || (activeOverlay !== null && !coversGame(activeOverlay));
   useOutsidePress(panelOpen || resetConfirmOpen, () => {
     if (resetConfirmOpen) {
