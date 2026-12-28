@@ -3404,6 +3404,7 @@ function WorldScene({
       groundAt: (x, z, maxHeight) => physics.groundHeightAt(x, z, maxHeight),
       canSpawnAt: (x, z) => surfaceUnderBody(x, z).waterY === null,
       hauntAt: (x, z) => (currentDataRef.current ? haunts.at(x, z, currentDataRef.current.parks) : null),
+      dayHauntAt: (x, z) => (currentDataRef.current ? haunts.dayAt(x, z, currentDataRef.current.parks) : null),
       vehicles: () => gtaVehiclesRef.current,
       wreck: (target) => {
         // Any of them: a crash or another player's shot can wreck an ambient car too.
@@ -7902,8 +7903,23 @@ function WorldScene({
           trigger: control.trigger || input.attack,
           enemiesOn: control.enemies,
           night: nightFactorRef.current,
+          stamina: staminaRef.current.current,
+          grounded: motion.grounded,
           random: Math.random,
         });
+        if (standing) {
+          if (result.staminaDrain > 0) {
+            staminaRef.current = {
+              ...staminaRef.current,
+              current: Math.max(0, staminaRef.current.current - result.staminaDrain),
+            };
+          }
+          if (result.shoveX !== 0 || result.shoveZ !== 0) {
+            person.position.x += result.shoveX * 0.12;
+            person.position.z += result.shoveZ * 0.12;
+            personBody?.position.set(person.position.x, person.position.y, person.position.z);
+          }
+        }
         if (result.downed) sayRef.current('Knocked flat. They scatter, for now.');
         for (const sound of result.sounds) {
           callbacksRef.current.onCombatSound(sound);

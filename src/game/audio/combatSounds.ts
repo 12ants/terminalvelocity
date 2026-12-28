@@ -29,7 +29,11 @@ export type CombatSound =
   | 'groan'
   | 'shriek'
   | 'growl'
-  | 'breath';
+  | 'breath'
+  | 'mumble'
+  | 'clack'
+  | 'stomp'
+  | 'wail';
 
 interface Sweep {
   from: number;
@@ -150,6 +154,34 @@ export const COMBAT_SOUNDS: Record<CombatSound, CombatSoundRecipe> = {
     layers: [
       { source: 'noise', filter: { type: 'bandpass', frequency: { from: 900, to: 1700 }, q: 3 }, gain: 0.4, attack: 0.3, length: 0.5 },
       { source: 'noise', filter: { type: 'bandpass', frequency: { from: 620, to: 330 }, q: 2.5 }, gain: 0.5, attack: 0.12, delay: 0.55, length: 0.75 },
+    ],
+  },
+  // Office rat droning on about Q3 deliverables: low nasal formant hum.
+  mumble: {
+    layers: [
+      { source: 'sawtooth', pitch: { from: 125, to: 112 }, filter: { type: 'bandpass', frequency: { from: 520, to: 420 }, q: 3.5 }, gain: 0.22, attack: 0.06, length: 0.45 },
+      { source: 'triangle', pitch: { from: 118, to: 105 }, filter: { type: 'lowpass', frequency: { from: 600, to: 380 } }, gain: 0.16, delay: 0.12, length: 0.35 },
+    ],
+  },
+  // Power walker double trekking-pole clack and shove.
+  clack: {
+    layers: [
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 3200, to: 1800 }, q: 4 }, gain: 0.55, length: 0.05 },
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 2900, to: 1500 }, q: 4 }, gain: 0.5, delay: 0.06, length: 0.05 },
+    ],
+  },
+  // Giant Man Baby tantrum stomp: deep sub-bass tarmac thud + rubble crack.
+  stomp: {
+    layers: [
+      { source: 'sine', pitch: { from: 95, to: 26 }, gain: 1, length: 0.42 },
+      { source: 'noise', filter: { type: 'lowpass', frequency: { from: 900, to: 180 } }, gain: 0.75, length: 0.34 },
+    ],
+  },
+  // Giant Man Baby pathetic meltdown wail: warbling sawtooth cry.
+  wail: {
+    layers: [
+      { source: 'sawtooth', pitch: { from: 390, to: 270 }, filter: { type: 'bandpass', frequency: { from: 1100, to: 650 }, q: 2.2 }, gain: 0.5, attack: 0.08, length: 0.7 },
+      { source: 'triangle', pitch: { from: 510, to: 340 }, gain: 0.35, delay: 0.15, length: 0.55 },
     ],
   },
   // Knocked flat: the grunt, longer and lower, and a fall.
