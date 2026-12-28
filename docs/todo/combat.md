@@ -24,11 +24,13 @@ a `logs/` entry. Built in
 - **A prop shot loose rocks rather than settles on its side.** The engine turns a loose
   body about its origin, which the prop generators put at the base. Struck by a car, props
   behave the same; it shows more here, since a weapon hits a prop standing still.
-- **The weapons are box models at a fixed point by the right hand**, not on the boxman's
-  arm bone (`arm_lower.R`).
-  - The walk and run clips swing the arm without them.
-  - There is no aiming pose and no swing clip: the crowbar's swing is the pivot's own
-    rotation.
+- **The arms hold a weapon, but the body does not aim it.** Since 2026-12-28 the hands are on the
+  weapon on foot; the back stays straight, the gun does not tilt with the aim, and the left hand
+  falls short on the longest. The crowbar's swing is still the pivot's own rotation.
+- **The heavy weapons' numbers are first guesses** (2026-12-28), and their cost on a phone has not
+  been measured. A dropped one is not found again short of a new game: no place holds them.
+- **Other players see neither a rocket nor its blast**, only what it does to them.
+- **The touch weapon button walks through all eight.** The inventory draws one directly.
 - **The reticle sits over the walker's head** for most aims. That is where a far aim
   point projects from a camera behind and above the chest. An over-the-shoulder camera
   while armed would move it off.

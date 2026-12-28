@@ -51,6 +51,16 @@ describe('TouchControls', () => {
     expect(screen.queryByRole('button', { name: 'Change weapon', hidden: true })).toBeNull();
   });
 
+  it('offers SCOPE with the sniper rifle in hand, and no other weapon', () => {
+    const onScope = vi.fn();
+    const props = { ...baseProps, mode: 'foot' as const, onCycleWeapon: vi.fn(), onScope };
+    const { rerender } = render(<TouchControls {...props} weapon="rifle" />);
+    expect(screen.queryByRole('button', { name: 'Scope', hidden: true })).toBeNull();
+    rerender(<TouchControls {...props} weapon="sniper" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Scope', hidden: true }));
+    expect(onScope).toHaveBeenCalledTimes(1);
+  });
+
   it('gives a boat a way to slow down and no auto drive, which follows roads', () => {
     const props = { ...baseProps, mode: 'vehicle' as const, onAutoDrive: vi.fn() };
     const { rerender } = render(<TouchControls {...props} vehicleKind="sedan" />);

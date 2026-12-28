@@ -6,13 +6,19 @@ Part of the [progress folder](README.md).
   at most, spawn 24-40 m round the walker, dry and in the open, and close in. They walk along
   a wall that stops them and turn back at a corner, and hurt the walker on contact. At no
   health it is knocked down: the enemies are cleared, health comes back, and spawning
-  pauses. 1, 2 and 3 draw a crowbar, a pistol and a shotgun; the left button or R attacks
-  (touch: ARM and FIRE).
+  pauses. 1 to 8 draw a crowbar, a pistol, a shotgun, an AK-47, a sniper
+  rifle, an RPG, grenades and a chainsaw; the left button or R attacks (touch: ARM and FIRE).
 - At night, in some places, others come instead (`haunts.ts`, `nightMinds.ts`): zombies and a
   few stalkers on burial ground and round industry, railways, hospitals, quarries and building
   sites; stalkers and wolves in woods and parks. A stalker stands still while on screen and
   creeps up when not; a wolf wanders, bites whoever comes near and backs off. By day the dead
   and the stalkers fall and the wolves leave (`logs/2026-12-27-zombies-stalkers-and-wolves.md`).
+- **The heavy weapons** (2026-12-28). The AK-47 fires for as long as it is held; the sniper rifle
+  has a scope (Q, the right button, or SCOPE); a rocket goes off on what it meets and a grenade
+  on its fuse (`explosives.ts`), hurting everything near that no building shelters, the one who
+  fired it too; the chainsaw cuts for as long as it is held, trees included. On foot the hands
+  hold what is drawn (`riderRig.ts`'s `reach`).
+  See [the log](../logs/2026-12-28-heavy-weapons.md).
 - Shots aim along the walker, which a drag now turns while armed. They bend onto an enemy
   a few degrees off and dip onto something they can damage under the aim.
 - Street furniture has hit points by kind and is torn loose at none, through the same
