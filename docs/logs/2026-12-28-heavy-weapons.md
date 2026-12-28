@@ -64,7 +64,7 @@ opens and closes, explosions fell trees. The phone layout was looked at 844 by 3
 After merging `origin/main`:
 
 ```
-pnpm check                    # lint 0 errors (484 warnings), tsc clean, Vitest 487 files, 5,358 passed, 3 skipped
+pnpm check                    # lint 0 errors (484 warnings), tsc clean, Vitest 487 files, 5,359 passed, 3 skipped
 playwright test --grep @lean  # 13 passed (two shards)
 ```
 
