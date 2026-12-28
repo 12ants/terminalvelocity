@@ -28,6 +28,9 @@ a `logs/` entry.
   - Where two decks part at different heights the parapets still end in a blunt nose between
     the lanes (Liljeholmen, local -8964, 576): there is no asphalt between them to hatch
     (`docs/logs/2026-12-24-every-bridge-connection.md`).
+  - Two small railed holes in the road west of Gullmarsplan's roundabout (local -5436, 1121),
+    between two deck sheets that a third way at another height keeps apart (`planDeckSheetsJob`).
+  - Tram ballast in the lanes of service ways, at Hammarby (-4064, 592) and Tegelbacken (-6722, -2158).
   - A pavement on the ground meets a deck's sidewalk with a seam of 1 to 4 cm (Skanstull).
   - A slit of 3 cm, 2 m long, in the asphalt of a deck at local -10059, -2643, and one of 1 cm, 3 m
     long, at -6900, -2224 (`docs/logs/2026-12-25-no-slits-in-the-decks.md`).

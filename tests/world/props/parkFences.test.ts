@@ -5,6 +5,7 @@ import {
   createParkFenceInstances, FENCE_HEIGHT, isFencedPark, planParkFence, standingFences, type FenceSection,
 } from '@/world/props/parkFences';
 import { parkFenceProps } from '@/world/props/registerWorldProps';
+import { PAVEMENT_WIDTH } from '@/world/roads/pavements';
 import type { LocalPoint, WorldArea, WorldRoad } from '@/world/types';
 
 const rect = (minX: number, minZ: number, maxX: number, maxZ: number): LocalPoint[] => [
@@ -56,8 +57,8 @@ describe('planParkFence', () => {
 
   it('stands behind the pavement of a street the park is drawn to the middle of', () => {
     const street = way('residential', [{ x: -50, z: 0 }, { x: 150, z: 0 }], 8);
-    // Half the street, 7.2 m of pavement, the gap and the inset.
-    expect(Math.min(...middles(planParkFence(green, [], [street])).map(({ z }) => z))).toBeCloseTo(12, 0);
+    // Half the street, its pavement, the gap and the inset.
+    expect(Math.min(...middles(planParkFence(green, [], [street])).map(({ z }) => z))).toBeCloseTo(4 + PAVEMENT_WIDTH + 0.8, 0);
   });
 
   it('leaves the edge two parks share open, as a tile seam through one is', () => {

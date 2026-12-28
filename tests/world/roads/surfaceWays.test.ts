@@ -205,6 +205,25 @@ describe('passageMouths', () => {
   });
 });
 
+describe('a ramp mapped in short pieces', () => {
+  it('has its cut carried on into the piece it goes on in, and not into a road that turns off', () => {
+    const first = road('first', 'primary', line(0, 10), { structure: 'bridge' });
+    const second = road('second', 'primary', line(10, 80), { structure: 'bridge' });
+    const off = road('off', 'primary', [{ x: 10, z: 0 }, { x: 10, z: 30 }, { x: 10, z: 60 }], { structure: 'bridge' });
+    const cuts = (roads: WorldRoad[]) => surfaceWaysFor(roads, context({
+      first: profileOf(first, [0, 0.2]),
+      second: profileOf(second, [0.2, 0.4, 0.8, 1.2, 2, 3, 4, 5]),
+      off: profileOf(off, [0.2, 2, 4]),
+    })).ways.filter((way) => way.layer === 'ramp');
+    const furthest = (roads: WorldRoad[]) => Math.max(...cuts(roads).flatMap(({ points }) => points.map(({ x }) => x)));
+    expect(furthest([first])).toBeLessThanOrEqual(10);
+    // Until the deck of it is out of the way of the pavement, half a metre up.
+    expect(furthest([first, second])).toBeGreaterThan(20);
+    expect(furthest([first, second])).toBeLessThan(50);
+    expect(cuts([first, off])).toHaveLength(cuts([first]).length + cuts([off]).length);
+  });
+});
+
 describe('offGradeSpans', () => {
   it('spans each stretch off grade and the segment climbing into it from each run at grade', () => {
     const way = road('ramp', 'primary', line(0, 90));

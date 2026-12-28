@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RoadCrossing, RoadElevationProfile } from '@/world/roads/roadElevationProfile';
-import { levelStreetMouthsJob } from '@/world/roads/streetMouths';
+import { levelLandingsJob, levelStreetMouthsJob } from '@/world/roads/streetMouths';
+import type { WorldRoad } from '@/world/types';
 
 /** A raised way from (x0, z0) to (x1, z1), sampled every 5 m, over ground at 0. */
 function way(roadId: string, [x0, z0]: [number, number], [x1, z1]: [number, number], heightAt: (along: number) => number, width = 8): RoadElevationProfile {
@@ -73,5 +74,30 @@ describe('levelStreetMouthsJob', () => {
     expect(level([bridge(), slip])('slip', 10)).toBeCloseTo(5.5, 6);
     const path = { ...side(), roadId: 'path' };
     expect(level([bridge(), path])('path', 5)).toBeCloseTo(6 - 5 * 0.07, 6);
+  });
+});
+
+describe('levelLandingsJob', () => {
+  /** A road down from the middle of a street 12 m wide along x, from 0 at the street's middle. */
+  const down = () => way('down', [0, 0], [0, 80], (along) => -along * 0.07);
+  const street = { id: 'street', kind: 'primary', width: 12, points: [{ x: -50, z: 0 }, { x: 0, z: 0 }, { x: 50, z: 0 }] };
+  const land = (roads: WorldRoad[]) => {
+    const profile = down();
+    const own = { id: 'down', kind: 'primary', width: 8, points: profile.samples.map(({ point }) => point) };
+    const job = levelLandingsJob(new Map([['down', profile]]), [...roads, own], [], { snap: 0.75, isCarriageway: () => true });
+    while (!job.next().done) { /* to completion */ }
+    return (along: number) => profile.samples.find((sample) => Math.abs(sample.distanceAlong - along) < 0.6)?.height;
+  };
+
+  it('keeps a road down out of a street nearly level until it is out of the street\'s lanes', () => {
+    const height = land([street]);
+    expect(height(5)!).toBeGreaterThan(-0.13);
+    // And at its own height again further on.
+    expect(height(80)!).toBeCloseTo(-5.6, 6);
+  });
+
+  it('leaves one that begins at a street\'s end as it was', () => {
+    const height = land([{ ...street, points: street.points.slice(1) }]);
+    expect(height(5)!).toBeCloseTo(-0.35, 6);
   });
 });
