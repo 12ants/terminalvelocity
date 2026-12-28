@@ -115,6 +115,9 @@ export interface SurfaceWay {
 export interface SurfaceArea {
   outer: readonly LocalPoint[];
   holes: ReadonlyArray<readonly LocalPoint[]>;
+  /** Not paving but the opposite, where no pavement reaches: a roundabout's planted middle
+   * (roundabouts.ts), the gap between two ways that a deck has closed (bridgeDecks.ts). */
+  clear?: true;
 }
 
 export interface SurfaceTile {
@@ -157,6 +160,7 @@ function signatureOf(runs: readonly SurfaceWay[], areas: readonly SurfaceArea[])
     for (const point of run.points) { mix(point.x); mix(point.z); }
   }
   for (const area of areas) {
+    if (area.clear) mix(1);
     for (const ring of [area.outer, ...area.holes]) {
       mix(ring.length);
       for (const point of ring) { mix(point.x); mix(point.z); }
@@ -746,7 +750,7 @@ export function* tileSidewalkJob(
     paving,
     CLOSE_RADIUS,
     (run) => run.halfWidth + (run.layer === 'carriageway' || run.layer === 'cobble' ? run.pavement : 0),
-    areas,
+    areas.filter((area) => !area.clear),
   );
   yield;
   // Round the end of a street's surface, the sidewalk goes on round: a dead end's. Where
@@ -756,7 +760,8 @@ export function* tileSidewalkJob(
   for (const run of runs) {
     if (run.layer === 'cut' || run.layer === 'ramp' || run.layer === 'mouth') cuts.push(...bufferPolylines([run.points], run.halfWidth, 'butt'));
   }
-  const clear = cuts.length ? [...closedCarriageway, ...cuts] : closedCarriageway;
+  const cleared = areas.filter((area) => area.clear).flatMap((area) => polygonPaths(area.outer, area.holes));
+  const clear = cuts.length || cleared.length ? [...closedCarriageway, ...cuts, ...cleared] : closedCarriageway;
   const laid = differencePaths(band, clear);
   if (cuts.length === 0) return toPolygons(laid, box);
   yield;

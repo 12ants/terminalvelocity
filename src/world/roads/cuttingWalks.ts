@@ -132,12 +132,14 @@ function heightOver({ kerb, back, heights, far }: Strip): (x: number, z: number)
 /**
  * The pavements along the cuttings of `plan`, each at its own heights. `isPaved` says
  * whether a road has a pavement at a point: a motorway or a railway has none.
- * `tiles` hold the streets on the ground.
+ * `tiles` hold the streets on the ground, and `gores` what is road between two in the cutting
+ * (gores.ts).
  */
 export function* cuttingWalksJob(
   plan: Pick<TunnelPlan, 'walls' | 'medians'>,
   isPaved: (roadId: string, point: LocalPoint) => boolean,
   tiles: ReadonlyArray<Pick<SurfaceTile, 'box' | 'carriageway' | 'cobble'>>,
+  gores: readonly Polygon[] = [],
 ): Generator<void, SidewalkPiece[], void> {
   const strips = [
     ...plan.walls.flatMap((wall) => (wall.kind === 'cutting' && !wall.across ? wallStrips(wall, (point) => isPaved(wall.roadId, point)) : [])),
@@ -162,6 +164,7 @@ export function* cuttingWalksJob(
     }
     const streets = tiles.filter((tile) => meets(tile.box, box))
       .flatMap((tile) => [...tile.carriageway, ...tile.cobble])
+      .concat(gores)
       .filter(({ outer }) => meets(boundsOfPoints(outer), box));
     const outlines = streets.length
       ? differenceToPolygons(polygonPaths(whole), streets.flatMap(({ outer, holes }) => polygonPaths(outer, holes)))

@@ -553,8 +553,6 @@ export function* buildTunnelGeometryJob(
       const length = Math.hypot(b.x - a.x, b.z - a.z);
       if (length < 1e-6) continue;
       const [unitA, unitB] = acrossEnds(floor, index, length, 1);
-      const ya = floor.heights[index - 1];
-      const yb = floor.heights[index];
       // A strip each side, from under the road's edge to the wall: none under the road. On
       // real ground the road is cut onto the elevation grid, and a floor straight between
       // stations stood over most of its width.
@@ -562,11 +560,16 @@ export function* buildTunnelGeometryJob(
       for (const side of [-1, 1]) {
         const near = side * inner;
         const far = side * floor.halfWidth;
+        const drop = floor.drops?.[side < 0 ? 0 : 1];
+        const dropA = drop?.[index - 1] ?? 0;
+        const dropB = drop?.[index] ?? 0;
+        const ya = floor.heights[index - 1] - dropA;
+        const yb = floor.heights[index] - dropB;
         const edge = floor.edgeHeights?.[side < 0 ? 0 : 1] ?? floor.heights;
         const nearA = new THREE.Vector3(a.x + unitA.x * near, ya, a.z + unitA.z * near);
         const nearB = new THREE.Vector3(b.x + unitB.x * near, yb, b.z + unitB.z * near);
-        const farA = new THREE.Vector3(a.x + unitA.x * far, edge[index - 1], a.z + unitA.z * far);
-        const farB = new THREE.Vector3(b.x + unitB.x * far, edge[index], b.z + unitB.z * far);
+        const farA = new THREE.Vector3(a.x + unitA.x * far, edge[index - 1] - dropA, a.z + unitA.z * far);
+        const farB = new THREE.Vector3(b.x + unitB.x * far, edge[index] - dropB, b.z + unitB.z * far);
         // Seen from above: the ceiling's quad wound the other way.
         if (side < 0) builder.quad(farA, nearA, nearB, farB);
         else builder.quad(nearA, farA, farB, nearB);
