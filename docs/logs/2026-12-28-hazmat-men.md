@@ -1,7 +1,7 @@
 # Hazmat men at night
 
 Date: 2026-12-28
-Branch: `claude/project-thread-wsfkkn` (open)
+Branch: `claude/project-thread-wsfkkn` (merged to `main`)
 Worktree: none (in place)
 
 ## Scope
@@ -45,7 +45,7 @@ three zombies within 9 s at Tomteboda's rails (18.0165, 59.3470). One put down 9
 took the walker from 100 to 28.
 
 ```
-pnpm check           # 0 errors, 482 warnings; tsc clean; 484 files, 5324 passed, 3 skipped
+pnpm check           # 0 errors, 482 warnings; tsc clean; 485 files, 5332 passed, 3 skipped, with main merged in
 playwright @lean     # 13 passed
 ```
 
