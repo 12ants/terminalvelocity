@@ -94,7 +94,8 @@ Part of the [progress folder](README.md).
   top-right corner holds the menu button (2026-12-27, `GameMenu.tsx`): it opens every button
   there is (`src/game/quickMenu.ts`) in one block under it, each doing its thing or opening its
   own panel. The ones picked in the settings' Screen tab stay on screen while the menu is
-  closed (`QuickMenu.tsx`), none to begin with (since 2026-12-28). Touch controls show only what does
+  closed (`QuickMenu.tsx`), Objectives to begin with
+  (since 2026-12-28), with the number still open on it (`QuickAction.open`). Touch controls show only what does
   something now: the interact button only while E would, named by its prompt. The look
   pad covers the whole screen under every other piece of HUD; it was the right half, on
   top of the action bar, and swallowed its taps. See

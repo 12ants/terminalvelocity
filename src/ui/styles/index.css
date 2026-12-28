@@ -843,6 +843,9 @@ button:focus-visible,
   background: #ff4d3d; color: #fff; border-radius: 7px;
   font: 700 9px/14px ui-monospace, monospace; text-align: center; vertical-align: middle;
 }
+/* A count of what is still to do: not red, which is for something new. The border keeps it
+   apart from a tile lit in the same colour. */
+.hud-badge.is-open { border: 1px solid var(--game-ui-on-accent); color: var(--game-ui-on-accent); background: var(--game-ui-accent); }
 
 .phone {
   position: absolute; right: calc(18px + var(--quick-column, 0px)); bottom: 96px; z-index: 6;
