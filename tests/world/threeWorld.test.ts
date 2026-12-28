@@ -5233,6 +5233,31 @@ describe('OSM2World world richness', () => {
     expect(scene.getObjectByName('world:pitch-props:goals')).toBeInstanceOf(THREE.InstancedMesh);
   });
 
+  it('fences a park near the player with breakable sections, and nothing with street furniture off', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.buildings = [];
+    data.roads = [{ id: 'way-in', kind: 'path', width: 2, points: [{ x: 0, z: -60 }, { x: 0, z: 60 }] }];
+    data.parks = [{
+      id: 'park', kind: 'grass', cover: 'park',
+      rings: [[{ x: -30, z: -20 }, { x: 30, z: -20 }, { x: 30, z: 20 }, { x: -30, z: 20 }, { x: -30, z: -20 }]],
+    }];
+    world.replace(data);
+
+    const mesh = scene.getObjectByName('world:park-fences:sections') as THREE.InstancedMesh;
+    expect(mesh).toBeInstanceOf(THREE.InstancedMesh);
+    const matrix = new THREE.Matrix4();
+    for (let index = 0; index < mesh.count; index += 1) {
+      mesh.getMatrixAt(index, matrix);
+      expect(Math.abs(matrix.elements[12])).toBeGreaterThan(1.5);
+    }
+    expect(world.getProps().filter((prop) => prop.kind === 'park-fence')).toHaveLength(mesh.count);
+
+    world.setRenderOptions({ ...TEST_RENDER_OPTIONS, streetFurniture: false });
+    expect(scene.getObjectByName('world:park-fences:sections')).toBeUndefined();
+  });
+
   it('renders instanced rooftop details when secondaryDetails is on and omits them when off', () => {
     const scene = new THREE.Scene();
     const world = createThreeWorld(scene);

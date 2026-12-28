@@ -22,6 +22,7 @@ import * as THREE from 'three';
 import { colliderVolume } from '@/physics/rigidBody';
 import { box, collider, type Collider } from '@/physics/types';
 import { NO_SIGN_SHAPE } from './noSigns';
+import { FENCE_HEIGHT } from './parkFences';
 import type { PropPieceSpec } from './propRegistry';
 import {
   SHELTER_BENCH_DEPTH,
@@ -44,7 +45,8 @@ export type PropKind =
   | 'small-furniture'
   | 'mast'
   | 'no-sign'
-  | 'railing';
+  | 'railing'
+  | 'park-fence';
 
 interface PropProfile {
   colliders: Collider[];
@@ -103,6 +105,8 @@ const KINDS: Record<PropKind, KindProfile> = {
   // stopped it dead. Held by the floor alone, so it gives at about 24 km/h in a
   // 1500kg car whatever it is made of.
   railing: { density: 600, anchorPerKg: 0, minAnchor: 10_000, friction: 0.6, restitution: 0.05 },
+  // Knee high, on two thin posts in a lawn: any car at all takes it along, and nobody on foot.
+  'park-fence': { density: 260, anchorPerKg: 0, minAnchor: 2_500, friction: 0.6, restitution: 0.05 },
 };
 
 /**
@@ -125,6 +129,7 @@ const HITBOX_MARGIN: Readonly<Record<PropKind, number>> = {
   'bus-stop': 0,
   fountain: 0,
   railing: 0,
+  'park-fence': 0,
 };
 
 /** The colliders a standing prop is hit by: its drawn boxes widened by HITBOX_MARGIN. The
@@ -247,6 +252,12 @@ export function noSignPieces(): PropPieceSpec[] {
       kick: { along: 0.8, up: 0.6, spin: 1.2 },
     },
   ];
+}
+
+/** A section of park fence (parkFences.ts) as one level board, `length` down local +z. Thicker
+ * than its rails, or a car would be through it between two physics steps. */
+export function parkFenceColliders(length: number): Collider[] {
+  return [collider(box(0.05, FENCE_HEIGHT / 2, length / 2), new THREE.Vector3(0, FENCE_HEIGHT / 2, 0))];
 }
 
 export function mailboxColliders(): Collider[] {

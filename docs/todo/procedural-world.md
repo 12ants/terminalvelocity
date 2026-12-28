@@ -16,3 +16,5 @@ moves to [`progress/`](../progress/README.md) and gets a `logs/` entry.
   pill and the blob stand on the roof's own volume (`roofVolumes.ts`'s `roofSurfaceHeight`,
   through the building layer). The physics collider is still the eave-height box, so a
   dislodged prop or a vehicle that somehow got up there would still see a flat roof.
+- **Park fences** (`props/parkFences.ts`, 2026-12-28): none round the holes in a park, and a
+  horse has not been tried against one.

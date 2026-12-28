@@ -56,8 +56,8 @@ const BOARD_REACH = 0.15;
 const PROP_STRENGTH = 0.42;
 /** Feet nearer together than this lie in one patch: two would darken the ground twice. */
 const JOINED = 0.35;
-/** Bridge railings stand on a deck's edge; trees and shelters are leonel's call. */
-const WITHOUT: ReadonlySet<string> = new Set(['railing', 'tree', 'bus-stop']);
+/** Bridge railings stand on a deck's edge; a park fence's thin posts would each draw a line; trees and shelters are leonel's call. */
+const WITHOUT: ReadonlySet<string> = new Set(['railing', 'park-fence', 'tree', 'bus-stop']);
 
 /** The most a patch rises or falls across its reach. Steeper is a kerb's edge or a cutting's,
  * and one corner over it would tip the rest of the patch into the pavement. */
