@@ -14,8 +14,9 @@ describe('createGrassTuftGeometry', () => {
   it('is one small tuft, drawn as often as was gathered', () => {
     const patches = createGrassPatches();
     const geometry = createGrassTuftGeometry(patches);
-    // Four blades of a triangle each.
-    expect(geometry.getAttribute('position').count).toBe(12);
+    // Four blades of two triangles each.
+    expect(geometry.getAttribute('position').count).toBe(16);
+    expect(geometry.getIndex()!.count).toBe(24);
     expect(geometry.instanceCount).toBe(0);
     // The gathered buffers themselves, not copies.
     expect(geometry.getAttribute('tuftRoot').array).toBe(patches.out.roots);
@@ -160,7 +161,7 @@ describe('createGrassLayer', () => {
     layer.setFocus(0, 0);
     layer.look(cameraAt(0, 7, 0), 1);
     layer.plant(Infinity);
-    expect(furthest).toBeGreaterThan(5);
+    expect(furthest).toBeGreaterThan(30);
     layer.dispose();
   });
 
@@ -173,16 +174,16 @@ describe('createGrassLayer', () => {
     layer.setEnabled(true);
     layer.setGround((x, z, out) => { asked.push(x); lawn(x, z, out); });
     layer.setFocus(0, 0);
-    layer.look(cameraAt(50, 7, 0), 1);
+    layer.look(cameraAt(80, 7, 0), 1);
     layer.plant(Infinity);
-    expect(Math.max(...asked)).toBeLessThan(10);
+    expect(Math.max(...asked)).toBeLessThan(25);
     asked.length = 0;
     layer.setLook({ ...DEFAULT_RENDER_OPTIONS, grassOrigin: 'camera', grassWindSpeed: 0.5 });
     layer.plant(Infinity);
-    expect(Math.min(...asked)).toBeGreaterThan(40);
+    expect(Math.min(...asked)).toBeGreaterThan(55);
     // The blades still part at the player's feet.
     expect(shader.uniforms.uGrassBody.value.x).toBe(0);
-    expect(shader.uniforms.uGrassMiddle.value.x).toBe(50);
+    expect(shader.uniforms.uGrassMiddle.value.x).toBe(80);
     layer.setTime(30);
     expect(shader.uniforms.uWind.value.w).toBeCloseTo(windAt(15).flutter);
     layer.dispose();

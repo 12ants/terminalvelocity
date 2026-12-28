@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 
+/** How long the area's name is up, its fades included. */
+export const AREA_HOLD_MS = 4_000;
+
 /**
  * Shows `value` for a while after each change, then lets it go.
  *

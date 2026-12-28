@@ -909,13 +909,14 @@ describe('App', () => {
   });
 
   it('opens every button there is under the menu button, in place of the ones on screen', () => {
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ quickMenu: ['radio'], revision: 3 }));
     render(<App />);
     showWorld();
     act(() => { captured.onMode?.('foot'); });
     const button = screen.getByRole('button', { name: 'Menu' });
     const quick = () => screen.queryByRole('group', { name: 'Quick menu' });
     expect(button).toHaveAttribute('aria-expanded', 'false');
-    expect(within(quick()!).getAllByRole('button').map((entry) => entry.getAttribute('aria-label'))).toEqual(['Inventory', 'Dev tools']);
+    expect(within(quick()!).getAllByRole('button').map((entry) => entry.getAttribute('aria-label'))).toEqual(['Radio']);
     fireEvent.click(button);
     expect(button).toHaveAttribute('aria-expanded', 'true');
     expect(quick()).toBeNull();
@@ -1316,11 +1317,11 @@ describe('App', () => {
     fireEvent.keyDown(window, { key: 'p' });
     expect(screen.queryByRole('region', { name: 'Performance monitor' })).not.toBeInTheDocument();
     expect(isDevModeEnabled()).toBe(false);
-    fireEvent.click(within(screen.getByRole('group', { name: 'Quick menu' })).getByRole('button', { name: 'Dev tools' }));
+    fireEvent.click(menuButton('Dev tools'));
     expect(screen.getByRole('dialog', { name: 'Developer tools panel' })).toBeInTheDocument();
     expect(isDevModeEnabled()).toBe(true);
-    // Pressed again it closes the panel, and dev mode stays.
-    fireEvent.click(within(screen.getByRole('group', { name: 'Quick menu' })).getByRole('button', { name: 'Dev tools' }));
+    // Dev mode outlives the panel.
+    pressKey('Escape');
     expect(screen.queryByRole('dialog', { name: 'Developer tools panel' })).not.toBeInTheDocument();
     expect(isDevModeEnabled()).toBe(true);
   });
@@ -1612,10 +1613,10 @@ describe('App', () => {
     expect(screen.queryByRole('dialog', { name: 'Inventory' })).toBeNull();
   });
 
-  it('opens the inventory from its symbol button, pulls out the phone, shows GPS coordinates, and toggles building info', () => {
+  it('opens the inventory from the menu, pulls out the phone, shows GPS coordinates, and toggles building info', () => {
     render(<App />);
     act(() => { captured.onArea?.('Sickla'); });
-    fireEvent.click(screen.getByRole('button', { name: 'Inventory' }));
+    fireEvent.click(menuButton('Inventory'));
     const panel = screen.getByRole('dialog', { name: 'Inventory' });
     const gps = within(panel).getByRole('region', { name: 'GPS reader' });
     expect(gps).toHaveTextContent('Sickla');
@@ -1637,7 +1638,7 @@ describe('App', () => {
     openSettings('Screen');
     // Its name is not given away before it is found.
     expect(screen.queryByRole('switch', { name: 'Flashlight button' })).not.toBeInTheDocument();
-    for (const name of ['Headlights', 'Inspect world', 'Inventory', 'Dev tools']) {
+    for (const name of ['Headlights', 'Inspect world']) {
       fireEvent.click(screen.getByRole('switch', { name: `${name} button` }));
     }
     const quick = () => within(screen.getByRole('group', { name: 'Quick menu' }));

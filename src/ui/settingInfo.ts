@@ -126,19 +126,19 @@ export const SETTING_INFO = {
     cost: 'Off saved about a sixth by day and little by night.',
   },
   grass: {
-    impact: 'low',
-    what: 'Short grass round your feet while you walk, moving in the wind.',
-    cost: 'Next to nothing: too little to measure in an open park without a graphics chip.',
+    impact: 'medium',
+    what: 'A field of tall grass round you while you walk, with the wind rolling through it.',
+    cost: 'In an open park a frame took about a quarter longer without a graphics chip, on a street nothing. Half the area costs about half, a quarter of it a fifth.',
   },
   grassOrigin: {
     impact: 'none',
-    what: 'Whether the grass stands round you or round the camera. The camera is a few metres behind you, so a small area round it is out of the picture.',
+    what: 'Whether the grass stands round you or round the camera. The camera is a few metres behind you, so a small area round it is mostly out of the picture.',
     cost: 'The same grass, somewhere else.',
   },
   grassArea: {
     impact: 'medium',
     what: 'How far out the grass goes, in metres. The blades keep their size. Far out in a large area there are fewer of them, and they are broader.',
-    cost: 'More of it is more to plant and to draw, up to thirty times as many blades as normal.',
+    cost: 'More of it is more to plant and to draw, up to about three times as many blades as normal.',
   },
   grassSize: {
     impact: 'none',
@@ -153,7 +153,7 @@ export const SETTING_INFO = {
   grassDensity: {
     impact: 'low',
     what: 'How many blades stand on the same ground.',
-    cost: 'At 500% five times as many are drawn. Not measured on its own.',
+    cost: 'As many more to draw, up to about three times as many as normal. Not measured on its own.',
   },
   grassWidth: {
     impact: 'none',
