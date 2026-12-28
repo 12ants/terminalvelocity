@@ -914,7 +914,7 @@ describe('App', () => {
   });
 
   it('opens every button there is under the menu button, in place of the ones on screen', () => {
-    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ quickMenu: ['radio'], revision: 3 }));
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ quickMenu: ['radio'], revision: 4 }));
     render(<App />);
     showWorld();
     act(() => { captured.onMode?.('foot'); });
@@ -1648,7 +1648,7 @@ describe('App', () => {
     }
     const quick = () => within(screen.getByRole('group', { name: 'Quick menu' }));
     // Nothing to light on foot.
-    expect(quick().getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Inspect world']);
+    expect(quick().getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Objectives', 'Inspect world']);
     fireEvent.click(quick().getByRole('button', { name: 'Inspect world' }));
     expect(runtime.setInspectorEnabled).toHaveBeenLastCalledWith(true);
     act(() => { captured.onMode?.('car'); });
@@ -1656,7 +1656,7 @@ describe('App', () => {
     expect(runtime.toggleHeadlights).toHaveBeenCalledTimes(1);
 
     fireEvent(window, new Event('pagehide'));
-    expect(loadUserSettings(localStorage).quickMenu).toEqual(['inspect', 'headlights']);
+    expect(loadUserSettings(localStorage).quickMenu).toEqual(['objectives', 'inspect', 'headlights']);
   });
 
   it('starts the runtime from the saved inventory, and saves what it reports', () => {
@@ -1945,6 +1945,9 @@ describe('App', () => {
     fireEvent.keyDown(window, { key: 'Enter' });
     act(() => { captured.onDriverDialogue?.(false); });
 
+    // Its button is on screen from the first, with how many are still open.
+    expect(within(screen.getByRole('group', { name: 'Quick menu' })).getByRole('button', { name: 'Objectives, 1 open' })).toHaveTextContent('1');
+
     // The finder is on from the driver's word; off and on again from the list.
     fireEvent.keyDown(window, { key: 'h' });
     fireEvent.click(screen.getByRole('button', { name: /^Stop showing the way/ }));
@@ -1957,6 +1960,7 @@ describe('App', () => {
     expect(document.querySelector('.hud-gps')).toBeNull();
     act(() => { captured.onGpsFound?.(); });
     const device = screen.getByRole('button', { name: 'Open GPS' });
+    expect(screen.getByRole('button', { name: 'Objectives' })).toHaveTextContent('');
     expect(runtime.setGps).toHaveBeenLastCalledWith(device);
     expect(runtime.setGpsPickupAvailable).toHaveBeenLastCalledWith(false);
     expect(screen.queryByRole('group', { name: 'Looking for' })).not.toBeInTheDocument();
@@ -2054,7 +2058,7 @@ describe('App', () => {
 
     it('opens a small menu of its own from its button on the screen, which plays the station picked', () => {
       sessionStorage.clear();
-      localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ quickMenu: ['radio'], revision: 2 }));
+      localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ quickMenu: ['radio'], revision: 4 }));
       localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place: { lng: 18.07, lat: 59.32 }, timeOfDay: 12 }));
       render(<App />);
       const button = within(screen.getByRole('group', { name: 'Quick menu' })).getByRole('button', { name: 'Radio' });

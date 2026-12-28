@@ -1672,7 +1672,7 @@ export default function App({ newGame = false }: {
   });
   const playersInRoom = multiplayerRoom && multiplayerStatus?.connection === 'connected' ? multiplayerStatus.peers.length + 1 : 0;
   const quickActions: QuickActions = {
-    objectives: opens('objectives'),
+    objectives: { ...opens('objectives'), open: objectives.filter(({ done }) => !done).length },
     map: { onPress: openMap },
     lookfor: opens('lookfor'),
     bus: { onPress: handleBusAction, pressed: mode === 'bus', detail: mode === 'bus' ? 'Get off' : undefined },

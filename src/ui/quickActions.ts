@@ -9,6 +9,9 @@ export interface QuickAction {
   expanded?: boolean;
   /** Something waiting behind it: unread messages. */
   waiting?: number;
+  /** How many are still open behind it: objectives. Quieter than `waiting`, being there most
+   * of the time. */
+  open?: number;
   /** What it is set to or would do now, which the menu shows in place of its name. */
   detail?: string;
 }
@@ -17,6 +20,6 @@ export interface QuickAction {
 export type QuickActions = Record<QuickMenuId, QuickAction | null>;
 
 /** What a button is called to a screen reader: its name, and what its symbol cannot say. */
-export function quickActionName(label: string, { detail, waiting }: QuickAction): string {
-  return [label, detail, waiting ? `${waiting} unread` : null].filter(Boolean).join(', ');
+export function quickActionName(label: string, { detail, waiting, open }: QuickAction): string {
+  return [label, detail, waiting ? `${waiting} unread` : null, open ? `${open} open` : null].filter(Boolean).join(', ');
 }
