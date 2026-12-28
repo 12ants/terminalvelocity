@@ -600,24 +600,24 @@ const LAZY_FINE_REACH = 200;
 const MIN_RETRO_LINE_SCALE = 0.65;
 
 /**
- * What the post pass runs at a budget scale. The aberration is the first thing given up, at
- * any scale under 1: it is a whole frame's pass and target of its own (postEffects.ts), for
- * fringes a pixel wide in the corners. MSAA becomes FXAA, never none, and either effect only
- * goes where something else keeps the pass on: a frame drawn without the pass needs other
- * programs (postEffects.ts), so switching it off would stop the game to compile them all.
+ * What the post pass runs at a budget scale. The aberration stays at every one: it was the first
+ * thing given up (until 2026-12-28), and a phone that never holds twenty frames a second sits at
+ * the lowest scale, automatic quality on or off, so its slider did nothing there at any strength.
+ * MSAA becomes FXAA, never none, and bloom only goes where something else keeps the pass on: a
+ * frame drawn without the pass needs other programs (postEffects.ts), so switching it off would
+ * stop the game to compile them all.
  */
 export function budgetedPostPass(
   options: Pick<RenderOptions, 'postEffects' | 'antialias'>,
   budgetScale: number,
 ): Pick<RenderOptions, 'postEffects' | 'antialias'> {
   const { postEffects, antialias } = options;
-  if (budgetScale > 1 - 1e-6) return { postEffects, antialias };
-  const isCheap = budgetScale <= CHEAP_POST_SCALE + 1e-6;
-  const cheaper = { ...postEffects, chromaticAberration: false, bloom: postEffects.bloom && !isCheap };
+  if (budgetScale > CHEAP_POST_SCALE + 1e-6) return { postEffects, antialias };
+  const cheaper = { ...postEffects, bloom: false };
   const passStays = antialias !== 'off' || postEffectsActive(cheaper);
   return {
     postEffects: passStays ? cheaper : postEffects,
-    antialias: !isCheap ? antialias : antialias === 'msaa2' || antialias === 'msaa4' ? 'fxaa' : antialias,
+    antialias: antialias === 'msaa2' || antialias === 'msaa4' ? 'fxaa' : antialias,
   };
 }
 
