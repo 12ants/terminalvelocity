@@ -19,13 +19,19 @@ import { NOISE_LATTICE_GLSL, noiseLatticeUniform } from '@/world/render/noiseLat
 import { groundWearUniform } from '@/world/render/wearTextures';
 import { MATTE_UNIFORMS } from '@/world/render/matteShading';
 
-/** Paving out from the kerb: wide enough that street edges meet building lines naturally
- * without leaving awkward thin strips of ground between sidewalk and facade. */
-export const PAVEMENT_WIDTH = 7.2;
-/** A main road's pavement, generously sized for avenues and commercial frontages. */
-export const MAJOR_PAVEMENT_WIDTH = 10;
-/** A living street's or a service road's pavement. */
-export const NARROW_PAVEMENT_WIDTH = 4.2;
+/**
+ * Paving out from the kerb, metres: what two people with a pram need to meet and the lamps to
+ * stand beside them, as Stockholm builds a street's. Where houses stand close behind it, the
+ * paving goes on to their walls (doorPaving.ts's frontages), so it is wide where a city's is:
+ * from the kerb to the shops. Until 2026-12-27 every street had 7.2 m and every main road 10,
+ * houses or not, and out of town that was a square of paving at every corner.
+ */
+export const PAVEMENT_WIDTH = 3.5;
+/** A main road's, with its lamps, signs and stops. */
+export const MAJOR_PAVEMENT_WIDTH = 4.5;
+/** A living street's or a service road's: nearly a deck's own (bridgeDecks.ts's
+ * DECK_SIDEWALK), which it carries on from where a bridge lands. */
+export const NARROW_PAVEMENT_WIDTH = 2.5;
 /** A service road at most this wide is a driveway or a car park's entrance: it has no
  * pavement of its own. */
 export const DRIVEWAY_MAX_WIDTH = 6;

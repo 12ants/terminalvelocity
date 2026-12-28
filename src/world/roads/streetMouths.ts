@@ -13,7 +13,8 @@
  */
 import { createSpatialGrid } from '@/world/spatialGrid';
 import { hypot2 } from '@/world/hypot';
-import type { LocalPoint } from '@/world/types';
+import type { LocalPoint, WorldRoad } from '@/world/types';
+import { PointNodes } from './pointNodes';
 import { sampleRoadElevation, type RoadCrossing, type RoadElevationProfile, type RoadElevationSample } from './roadElevationProfile';
 
 /** Two arms this straight on from each other (25 degrees) are one road through the node. */
@@ -35,12 +36,21 @@ const MOST = 1.2;
 /** The most the easing adds to the side street's own grade, and the least room it takes. */
 const EASE_SLOPE = 0.04;
 const EASE_LEAST = 24;
+/** The same where it leaves the ground, on its way to a tunnel or a bridge at the steepest it may
+ * be: gently, or two lanes that go down side by side were eased by as much as each had room for,
+ * a step between them. */
+const LANDING_SLOPE = 0.02;
 /** Steeper than this the easing makes no street that was not. */
 const STEEPEST = 0.105;
 /** Metres between the samples put in to carry the easing. */
 const STEP = 4;
 /** How near a crossing with another road, past its edge, an easing stops, metres. */
 const HEADROOM_REACH = 2;
+/** Two arms this far on from each other (60 degrees off straight) are one street round a bend,
+ * where a way leaves the ground at it. */
+const BENDS = Math.cos((60 * Math.PI) / 180);
+/** No street's half is wider than this along the way that leaves it, metres. */
+const WIDEST = 12;
 /** Samples filed or looked up between two yields. */
 const SAMPLES_PER_YIELD = 600;
 
@@ -92,6 +102,55 @@ function withSamplesAt(samples: readonly RoadElevationSample[], distances: reado
     out.push(b);
   });
   return out;
+}
+
+/** Per way, how far along it each road over or under it crosses, and how much of it that takes. */
+function crossingsOf(crossings: readonly RoadCrossing[], profiles: ReadonlyMap<string, RoadElevationProfile>): Map<string, Array<{ along: number; reach: number }>> {
+  const crossed = new Map<string, Array<{ along: number; reach: number }>>();
+  for (const { roadId, otherRoadId, distanceAlong, otherDistanceAlong } of crossings) {
+    for (const [id, along, other] of [[roadId, distanceAlong, otherRoadId], [otherRoadId, otherDistanceAlong, roadId]] as const) {
+      const list = crossed.get(id) ?? [];
+      list.push({ along, reach: (profiles.get(other)?.width ?? 8) / 2 + HEADROOM_REACH });
+      crossed.set(id, list);
+    }
+  }
+  return crossed;
+}
+
+/** Puts the way of `side` on the surface it leaves (`surfaceAt`, metres out from the node) as far
+ * as its `mouth`, where it is `step` off it, and eases it back to its own height within `room`. */
+function easeMouth(
+  profile: RoadElevationProfile, side: Arm, mouth: number, room: number, step: number, surfaceAt: (away: number) => number,
+  slope = EASE_SLOPE,
+): void {
+  const out = side.forward ? 1 : -1;
+  const ownAt = (away: number) => sampleRoadElevation(profile, side.at + out * away);
+  const over = Math.min(room, Math.max(EASE_LEAST, (1.5 * Math.abs(step)) / slope));
+  const share = (away: number) => {
+    const t = Math.min(1, Math.max(0, (away - mouth) / over));
+    return 1 - t * t * (3 - 2 * t);
+  };
+  // Where there is little room, or the street is steep, only as much as keeps it no
+  // steeper than it was or than STEEPEST.
+  let part = 1;
+  for (let away = mouth; away < mouth + over; away += 2) {
+    const before = (ownAt(away + 2) - ownAt(away)) / 2;
+    const added = (step * (share(away + 2) - share(away))) / 2;
+    const allowed = Math.max(STEEPEST, Math.abs(before));
+    if (Math.abs(before + added) > allowed) part = Math.min(part, Math.max(0, (allowed - Math.abs(before)) / Math.abs(added)));
+  }
+  if (part * Math.abs(step) < LEAST) return;
+  const distances = [mouth];
+  for (let away = mouth + STEP; away < mouth + over; away += STEP) distances.push(away);
+  distances.push(mouth + over);
+  profile.samples = withSamplesAt(profile.samples, distances.map((away) => side.at + out * away)).map((sample) => {
+    const away = (sample.distanceAlong - side.at) * out;
+    if (away <= 0 || away >= mouth + over) return sample;
+    const raise = away <= mouth ? surfaceAt(away) - sample.height : step * share(away);
+    const height = sample.height + raise * part;
+    // Not into the ground.
+    return { ...sample, height: Math.max(height, Math.min(sample.height, sample.grade ?? -Infinity)) };
+  });
 }
 
 export function* levelStreetMouthsJob(
@@ -176,15 +235,7 @@ export function* levelStreetMouthsJob(
   mouths.sort((a, b) => b.width - a.width || (a.side.roadId < b.side.roadId ? -1 : 1) || a.side.at - b.side.at);
   yield;
 
-  const crossed = new Map<string, Array<{ along: number; reach: number }>>();
-  for (const { roadId, otherRoadId, distanceAlong, otherDistanceAlong } of crossings) {
-    for (const [id, along, other] of [[roadId, distanceAlong, otherRoadId], [otherRoadId, otherDistanceAlong, roadId]] as const) {
-      const list = crossed.get(id) ?? [];
-      list.push({ along, reach: (profiles.get(other)?.width ?? 8) / 2 + HEADROOM_REACH });
-      crossed.set(id, list);
-    }
-  }
-
+  const crossed = crossingsOf(crossings, profiles);
   for (const { side, through } of mouths) {
     const profile = profiles.get(side.roadId)!;
     const length = profile.samples[profile.samples.length - 1].distanceAlong;
@@ -219,33 +270,118 @@ export function* levelStreetMouthsJob(
     const ownAt = (away: number) => sampleRoadElevation(profile, side.at + out * away);
     const step = surfaceAt(mouth) - ownAt(mouth);
     if (Math.abs(step) < LEAST || Math.abs(step) > MOST) continue;
-    const over = Math.min(room, Math.max(EASE_LEAST, (1.5 * Math.abs(step)) / EASE_SLOPE));
-    const share = (away: number) => {
-      const t = Math.min(1, Math.max(0, (away - mouth) / over));
-      return 1 - t * t * (3 - 2 * t);
-    };
-    // Where there is little room, or the street is steep, only as much as keeps it no
-    // steeper than it was or than STEEPEST.
-    let part = 1;
-    for (let away = mouth; away < mouth + over; away += 2) {
-      const before = (ownAt(away + 2) - ownAt(away)) / 2;
-      const added = (step * (share(away + 2) - share(away))) / 2;
-      const allowed = Math.max(STEEPEST, Math.abs(before));
-      if (Math.abs(before + added) > allowed) part = Math.min(part, Math.max(0, (allowed - Math.abs(before)) / Math.abs(added)));
-    }
-    if (part * Math.abs(step) < LEAST) continue;
-    const distances = [mouth];
-    for (let away = mouth + STEP; away < mouth + over; away += STEP) distances.push(away);
-    distances.push(mouth + over);
-    profile.samples = withSamplesAt(profile.samples, distances.map((away) => side.at + out * away)).map((sample) => {
-      const away = (sample.distanceAlong - side.at) * out;
-      if (away <= 0 || away >= mouth + over) return sample;
-      const raise = away <= mouth ? surfaceAt(away) - sample.height : step * share(away);
-      const height = sample.height + raise * part;
-      // Not into the ground.
-      return { ...sample, height: Math.max(height, Math.min(sample.height, sample.grade ?? -Infinity)) };
-    });
+    easeMouth(profile, side, mouth, room, step, surfaceAt);
     work += profile.samples.length;
     if (work > SAMPLES_PER_YIELD) { work = 0; yield; }
+  }
+}
+
+/** A street on the ground at a node: its half width, and its directions out of there. */
+interface GroundArm { halfWidth: number; x: number; z: number }
+
+/**
+ * The same where a way leaves the ground at a street: it stays level across the street, and
+ * climbs or falls from its edge. Left to start at the node, the arm that goes down into the
+ * cutting at Nackarondellen was 0.4 m under the roundabout's own lanes where it reached their
+ * edge, and the lanes were cut open there to show it.
+ */
+export function* levelLandingsJob(
+  profiles: Map<string, RoadElevationProfile>,
+  roads: readonly WorldRoad[],
+  crossings: readonly RoadCrossing[],
+  { snap, isCarriageway }: StreetMouthOptions,
+): Generator<void, void> {
+  const offGround = ({ height, grade }: RoadElevationSample) => Math.abs(height - (grade ?? height));
+  /** Every point of a way at grade that it is off within a street's width of. */
+  const nodes = new PointNodes<{ leaving: Array<{ roadId: string; at: number; forward: boolean }>; arms: Array<GroundArm & { roadId: string }> }>(snap);
+  let work = 0;
+  for (const [roadId, { samples, structure }] of profiles) {
+    // One on its way down to a tunnel too: it is a street until its portal.
+    if (samples.length < 2 || structure === 'tunnel' || !isCarriageway(roadId)) continue;
+    work += samples.length;
+    if (work > SAMPLES_PER_YIELD) { work = 0; yield; }
+    samples.forEach((sample, index) => {
+      if (offGround(sample) > LANDED) return;
+      for (const forward of [true, false]) {
+        for (let at = index + (forward ? 1 : -1); at >= 0 && at < samples.length; at += forward ? 1 : -1) {
+          if (offGround(samples[at]) > LANDED) {
+            nodes.ensure(sample.point, () => ({ leaving: [], arms: [] })).leaving.push({ roadId, at: sample.distanceAlong, forward });
+            break;
+          }
+          if (Math.abs(samples[at].distanceAlong - sample.distanceAlong) > WIDEST) break;
+        }
+      }
+    });
+  }
+  if (nodes.values.length === 0) return;
+  yield;
+  for (const road of roads) {
+    if (road.structure === 'tunnel' || road.points.length < 2 || !isCarriageway(road.id)) continue;
+    work += road.points.length;
+    if (work > SAMPLES_PER_YIELD * 4) { work = 0; yield; }
+    road.points.forEach((point, index) => {
+      const node = nodes.at(point);
+      if (!node) return;
+      for (const step of [1, -1]) {
+        let far: LocalPoint | undefined;
+        for (let at = index + step; road.points[at]; at += step) {
+          far = road.points[at];
+          if (hypot2(far.x - point.x, far.z - point.z) >= HEADING) break;
+        }
+        const length = far ? hypot2(far.x - point.x, far.z - point.z) : 0;
+        if (far && length >= 0.5) node.arms.push({ roadId: road.id, halfWidth: road.width / 2, x: (far.x - point.x) / length, z: (far.z - point.z) / length });
+      }
+    });
+  }
+  yield;
+  const crossed = crossingsOf(crossings, profiles);
+  for (const { leaving, arms } of nodes.values) {
+    if (arms.length < 3) continue;
+    for (const { roadId, at, forward } of leaving) {
+      const profile = profiles.get(roadId)!;
+      const out = forward ? 1 : -1;
+      const { samples } = profile;
+      const from = samples.find((sample) => Math.abs(sample.distanceAlong - at) < 0.05);
+      const along = forward ? samples : samples.slice().reverse();
+      const far = along.find((sample) => (sample.distanceAlong - at) * out >= HEADING) ?? along[along.length - 1];
+      const length = from ? hypot2(far.point.x - from.point.x, far.point.z - from.point.z) : 0;
+      if (!from || length < 0.5) continue;
+      const side: Arm = { roadId, at, forward, x: (far.point.x - from.point.x) / length, z: (far.point.z - from.point.z) / length };
+      // The street that runs through here, the widest: a bend of it, as a roundabout's ring is
+      // one between any two of its arms.
+      let halfWidth = 0;
+      let cosine = 0;
+      const others = arms.filter((arm) => arm.x * side.x + arm.z * side.z < TURNING);
+      others.forEach((a, first) => {
+        for (const b of others.slice(first + 1)) {
+          if (a.x * b.x + a.z * b.z > -BENDS || Math.max(a.halfWidth, b.halfWidth) <= halfWidth) continue;
+          halfWidth = Math.max(a.halfWidth, b.halfWidth);
+          cosine = Math.max(a.x * side.x + a.z * side.z, b.x * side.x + b.z * side.z);
+        }
+      });
+      if (!halfWidth) continue;
+      const mouth = Math.min(WIDEST, halfWidth / Math.sqrt(1 - Math.min(0.99, cosine * cosine)));
+      let room = forward ? samples[samples.length - 1].distanceAlong - side.at : side.at;
+      for (const crossing of crossed.get(roadId) ?? []) {
+        const away = (crossing.along - at) * out;
+        if (away > mouth) room = Math.min(room, away - crossing.reach);
+      }
+      room -= mouth;
+      if (room < STEP) continue;
+      const gradeAt = (away: number) => {
+        const along = side.at + out * away;
+        const next = samples.findIndex((sample) => sample.distanceAlong >= along);
+        const b = samples[next < 0 ? samples.length - 1 : next];
+        const a = samples[Math.max(0, (next < 0 ? samples.length - 1 : next) - 1)];
+        const span = b.distanceAlong - a.distanceAlong;
+        const t = span > 0 ? Math.max(0, Math.min(1, (along - a.distanceAlong) / span)) : 1;
+        return (a.grade ?? a.height) + ((b.grade ?? b.height) - (a.grade ?? a.height)) * t;
+      };
+      const step = gradeAt(mouth) - sampleRoadElevation(profile, side.at + out * mouth);
+      if (Math.abs(step) < LEAST || Math.abs(step) > MOST) continue;
+      easeMouth(profile, side, mouth, room, step, gradeAt, LANDING_SLOPE);
+      work += samples.length;
+      if (work > SAMPLES_PER_YIELD) { work = 0; yield; }
+    }
   }
 }

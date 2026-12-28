@@ -36,6 +36,7 @@ import { CHEVRON_HALF_LENGTH, hatchedAreasJob, type PaintSegment } from './hatch
 import { CROSSING_WIDTH } from './roadCrossings';
 import { roadEdgesJob, type EdgePoint, type RoadEdgeSource } from './roadEdges';
 import { roadRibbonFrames } from './roadRibbon';
+import { onRing, type Roundabout } from './roundabouts';
 import { effectiveRoadKind, getRoadFamily, PIER_KIND, ROAD_LANES, ROADS_BLEND_INTO_GROUND, roadLaneCentres, roadMarkingLines, roadMarkingsOf, roadRank, ROAD_EDGE_STRIPS, RUT_HALF_WIDTH, RUT_WEIGHT } from './roadStyle';
 import { taperExtra, type WidthTaper } from './widthTapers';
 import type { LocalPoint, WorldRoad } from '@/world/types';
@@ -91,6 +92,8 @@ export interface MarkingContext {
   pavedAt?(x: number, z: number): boolean;
   /** The side traffic keeps to; the right when absent. */
   drivingSide?: 'left' | 'right';
+  /** The roundabouts: no lines round their rings, and a give-way line at the end of every arm. */
+  roundabouts?: readonly Roundabout[];
 }
 
 interface RoadMarkings {
@@ -337,6 +340,24 @@ export function* planRoadMarkingsJob(
       if (arms >= 2 && !along) endsOn[way][atStart ? 0 : 1] = { rank, crosses };
     }
   }
+  /** The roundabout each way goes round some of, or ends on. */
+  const roundOf = new Map<WorldRoad, Roundabout[]>();
+  for (const roundabout of context.roundabouts ?? []) {
+    for (const road of roundabout.roads) roundOf.set(road, [...(roundOf.get(road) ?? []), roundabout]);
+  }
+  if (context.roundabouts?.length) {
+    // An arm gives way whatever its class, and however it curves in.
+    ways.forEach(({ road }, way) => {
+      for (const atStart of [true, false]) {
+        const end = road.points[atStart ? 0 : road.points.length - 1];
+        const on = context.roundabouts!.find((roundabout) => onRing(roundabout, end));
+        if (!on) continue;
+        const out = pointFrom(road.points, atStart, END_DIRECTION_REACH);
+        if (Math.hypot(out.x - on.centre.x, out.z - on.centre.z) < on.radius + 1) continue;
+        endsOn[way][atStart ? 0 : 1] = { rank: Math.max(GIVE_WAY_TO, ranks[way]), crosses: false };
+      }
+    });
+  }
   yield;
   /** What of the ways other than `self`, running (dirX, dirZ) here, covers (x, z), at `lift` over the ground. Within a
    * segment's own length, not round its ends: the way a road carries on into past its last
@@ -409,6 +430,7 @@ export function* planRoadMarkingsJob(
     const lines = unpaved ? [] : roadMarkingLines(markings, road.width, road.oneway ? ROAD_LANES.oneWay : ROAD_LANES.style);
     const lanes = unpaved ? (profile ? [] : [0]) : roadLaneCentres(road);
     const breaks = breaksOf.get(road) ?? NO_BREAKS;
+    const rings = roundOf.get(road);
     if (lines.length === 0 && lanes.length === 0) continue;
     const half = road.width / 2;
     const frames = roadRibbonFrames(road.points as LocalPoint[], road.width);
@@ -511,6 +533,12 @@ export function* planRoadMarkingsJob(
       const outAt = (along: number) => (edge && taper ? taperExtra(taper, half, walked, along) / half * Math.sign(line.offset) : 0);
       const covers: Cover[] = [];
       for (let sample = 0; sample < alongs.length; sample += 1) {
+        // Traffic goes round one behind the other: the ring's own dashes, between one arm's
+        // mouth and the next, were stray strokes going nowhere.
+        if (!edge && rings?.some((ring) => onRing(ring, { x: xs[sample], z: zs[sample] }))) {
+          covers.push(COVERED);
+          continue;
+        }
         // Its direction, square to the offset, which is to the left of it.
         const unit = Math.hypot(ox[sample], oz[sample]) || 1;
         const from = Math.max(0, sample - 1);

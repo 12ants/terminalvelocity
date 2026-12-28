@@ -29,7 +29,7 @@ import { roadDatum, structureDatumsJob } from './roadDatum';
 import { DECK_CURVE_REACH, deckBends, roundDeckBends, roundJoint } from './deckCurves';
 import { levelMergingRoadsJob } from './mergeLevels';
 import { levelPairedApproachesJob } from './pairedApproaches';
-import { levelStreetMouthsJob } from './streetMouths';
+import { levelLandingsJob, levelStreetMouthsJob } from './streetMouths';
 import { layDeckFootwaysJob } from './deckFootways';
 import { fairDeck, fairDeckChain, reshapeAsOne, followCarriageway, reattachEnd } from './deckFairing';
 import { getRoadFamily, PIER_KIND } from './roadStyle';
@@ -2519,6 +2519,14 @@ export function* buildRoadElevationProfilesJob(
     });
   }
   yield;
+  // First of all, whether or not there is a deck: what is evened out after is evened from here.
+  yield* levelLandingsJob(profiles, roads, crossings, {
+    snap: JUNCTION_SNAP_METERS,
+    isCarriageway: (roadId) => {
+      const road = roadById.get(roadId);
+      return !!road && isCarriageway(road);
+    },
+  });
   if (fairedDecks.length) {
     fairDeckChains(profiles, fairedDecks, fairHolds, (roadId) => baseElevationOf(roadById.get(roadId)!));
     yield;
