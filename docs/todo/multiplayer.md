@@ -12,7 +12,7 @@ Ordered roughly by what a room of friends would ask for first.
   shortening the interpolation delay (`INTERPOLATION_DELAY_MS`) tightens movement.
 - **An end-to-end spec.** The first slice's two-browser spec ran against its own relay and
   went with it. A new one needs the secret in CI, or a fake service.
-- **Remaining vehicle models for remote players.** Sedans, helicopters, airplanes and
+- **Remaining vehicle models for remote players.** Library cars, helicopters, airplanes and
   winnebagos are drawn as their models (static: no spinning rotors, wheels, doors). The
   walking-pace car, bus, train and horse are still tinted boxes, so a rider looks like a box
   too: the horse's gait and the rider's pose would both follow from its speed.

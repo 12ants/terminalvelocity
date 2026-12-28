@@ -2,6 +2,11 @@
 
 Part of the [progress folder](README.md). 
 
+- **Old vehicles and bodies removed** (2026-12-28): the GTA sedan, the fourteen older library
+  cars and motorhomes, and the eight bodies before the four main characters. The garage's library
+  is the twelve 90s cars and the SL bus; entries below that name the others are history
+  ([log](../logs/2026-12-28-old-vehicles-and-bodies-out.md)).
+
 - **New vehicles, rigged Dude, and Bearman enemy** (2026-12-07): replaced the three removed
   traffic library vehicles with Muscle car, Peugeot 504 (stripping `KHR_materials_transmission`
   in `fixTrafficMaterial` so glass stays single-pass), and Volkswagen Golf II, and updated
