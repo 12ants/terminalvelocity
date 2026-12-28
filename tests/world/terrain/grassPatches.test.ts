@@ -59,8 +59,8 @@ describe('createGrassPatches', () => {
     for (const { x, y, z, height } of tufts) {
       expect(y).toBeCloseTo(40 + x * 0.1 - z * 0.05, 2);
       expect(x > 2 && x < 5).toBe(false);
-      expect(height).toBeGreaterThan(0.02);
-      expect(height).toBeLessThan(0.13);
+      expect(height).toBeGreaterThan(0.2);
+      expect(height).toBeLessThan(0.7);
     }
     // In patches, some taller and some shorter, not one height all over.
     const heights = tufts.map(({ height }) => height);
@@ -74,8 +74,14 @@ describe('createGrassPatches', () => {
     expect(tufts.every(({ z }) => z < 3)).toBe(true);
     // Of those gathered for a step to come, the ones the shader stands up now.
     const standing = tufts.filter(({ x, z, rank }) => rank < grassShare(Math.hypot(x, z), 1));
-    const near = standing.filter(({ x, z }) => Math.hypot(x, z) < GRASS_FULL).length / GRASS_FULL ** 2;
-    const far = standing.filter(({ x, z }) => { const away = Math.hypot(x, z); return away > 1.1 && away < 1.3; }).length / (1.3 ** 2 - 1.1 ** 2);
+    expect(standing.length).toBeGreaterThan(tufts.length / 3);
+    // Out along the view, how many stand on a square metre.
+    patches.gather(cameraAt(0, 42, 0, 0, -0.4), 0, 0, 1, 100);
+    const per = (from: number, to: number) => tuftsOf(patches).filter(({ x, z, rank }) => (
+      -z > from && -z < to && Math.abs(x) < 1.5 && rank < grassShare(Math.hypot(x, z), 1)
+    )).length / (3 * (to - from));
+    const near = per(3, GRASS_FULL);
+    const far = per(10, 13);
     expect(far).toBeGreaterThan(0);
     expect(far).toBeLessThan(near / 2);
     // Every tuft the shader would draw is there: those whose place in the order is under the share.
@@ -94,7 +100,7 @@ describe('createGrassPatches', () => {
     expect(behind.some(({ z }) => z < -0.8)).toBe(true);
     expect(behind.every(({ x, z }) => Math.hypot(x, z) < GRASS_REACH + 0.5)).toBe(true);
     expect(patches.reach()).toBe(1);
-    patches.gather(cameraAt(0, 44, 25), 0, 0, 1, 100);
+    patches.gather(cameraAt(0, 44, 31), 0, 0, 1, 100);
     expect(patches.reach()).toBeLessThan(0.6);
     patches.gather(cameraAt(0, 44, 40), 0, 0, 1, 100);
     expect(patches.drawn()).toBe(0);
@@ -104,7 +110,9 @@ describe('createGrassPatches', () => {
 
   it('grows as a whole with its size, as many tufts at any', () => {
     const patches = planted();
-    const camera = cameraAt(0, 46, 0, 0, -Math.PI / 2);
+    const camera = cameraAt(0, 60, 0, 0, -Math.PI / 2);
+    camera.fov = 140;
+    camera.updateProjectionMatrix();
     const at = (size: number) => {
       patches.setSize(size);
       expect(patches.pending()).toBeGreaterThan(0);
@@ -137,7 +145,7 @@ describe('createGrassPatches', () => {
     expect(patches.gather(cameraAt(0.8, 42, 0, 0.2), 0.8, 0, 1, 101)).toBe(true);
     const all = patches.drawn();
     expect(patches.gather(cameraAt(0.8, 42, 0, 0.2), 0.8, 0, 0.5, 101)).toBe(true);
-    expect(patches.drawn()).toBeLessThan(all / 2);
+    expect(patches.drawn()).toBeLessThan(all * 0.6);
   });
 
   it('asks the ground once a patch, and only for the strip that comes into reach', () => {
@@ -230,8 +238,8 @@ describe('createGrassPatches', () => {
       return patches.drawn();
     };
     const usual = at(1, 1);
-    expect(at(5, 1) / usual).toBeGreaterThan(4.3);
-    expect(at(5, 1) / usual).toBeLessThan(5.7);
+    expect(at(2, 1) / usual).toBeGreaterThan(1.7);
+    expect(at(2, 1) / usual).toBeLessThan(2.3);
     expect(at(0.2, 1) / usual).toBeLessThan(0.3);
     expect(at(1, 10)).toBeGreaterThanOrEqual(usual);
   });
@@ -252,15 +260,15 @@ describe('createGrassPatches', () => {
     };
     // As it was made, all of it stands as far out as ever.
     expect(at(1).full).toBeCloseTo(GRASS_FULL);
-    for (const [area, density] of [[4, 1], [10, 1], [30, 1], [30, 5]]) {
+    for (const [area, density] of [[0.1, 1], [2, 1], [3, 1], [3, 5]]) {
       const { out, count, full } = at(area, density);
       expect(out).toBeGreaterThan(GRASS_REACH * area * 0.85);
       expect(out).toBeLessThan(GRASS_REACH * area + 1.5);
       expect(count).toBeLessThan(MOST_TUFTS);
-      expect(full).toBeGreaterThan(1.4);
+      expect(full).toBeGreaterThan(area < 1 ? 0.5 : 2.5);
     }
     // Back again, over what was planted for the wide one.
-    const { patches } = at(30);
+    const { patches } = at(3);
     patches.setArea(1);
     patches.plant(0, 42, 0, Infinity);
     patches.gather(cameraAt(0, 42, 0, 0, -0.2), 0, 0, 1, 200);

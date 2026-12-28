@@ -34,6 +34,8 @@ const TILE_LAYERS = [
   'poi',
   // Nodes with an `ele` tag: the one layer of the tiles that carries mapped heights.
   'mountain_peak',
+  // Districts, islands and towns by name.
+  'place',
 ] as const;
 
 export function decodeVectorTile(key: ChunkKey, bytes: ArrayBuffer): MapLibreFeature[] {

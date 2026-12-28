@@ -475,6 +475,22 @@ describe('buildings across a tile seam', () => {
   });
 });
 
+describe('parts of town', () => {
+  const place = (tile: string, name: string, kind: string, lng: number) => ({
+    layer: 'place', id: tile, tile, properties: { name, class: kind }, geometry: { type: 'Point' as const, coordinates: [lng, 59.3] as [number, number] },
+  });
+
+  it('takes each once, however many tiles carry it, and an island apart from the suburb of its name', () => {
+    const { districts, labels } = normalizeMapLibreFeatures([
+      place('14/9000/4800', 'Södermalm', 'suburb', 18.1), place('14/9001/4800', 'Södermalm', 'suburb', 18.1),
+      place('14/9002/4800', 'Södermalm', 'island', 18.11),
+    ], { lng: 18.1, lat: 59.3 });
+    expect(districts?.map(({ text, detail }) => [text, detail])).toEqual([['Södermalm', 'suburb'], ['Södermalm', 'island']]);
+    // Not something to hang a tag over or drive a bus along.
+    expect(labels).toEqual([]);
+  });
+});
+
 describe('mapped heights', () => {
   const peak = (id: number, tile: string, properties: Record<string, unknown>, lng = 18.1) => ({
     layer: 'mountain_peak', id, tile, properties, geometry: { type: 'Point' as const, coordinates: [lng, 59.3] as [number, number] },

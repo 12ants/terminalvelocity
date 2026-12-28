@@ -235,6 +235,8 @@ const FULL_HAUNT_WAIT = 1;
 /** A zombie near enough to be heard, metres, and the seconds between one groan and the next. */
 const GROAN_RANGE = 18;
 const GROAN_EVERY: readonly [number, number] = [4, 9];
+/** What the others are heard by as they start for the walker. */
+const RUSH_SOUND = { stalker: 'shriek', wolf: 'growl', hazmat: 'breath' } as const;
 /** Seconds ammunition lies before it is gone, and how many lie at once. */
 const PICKUP_SECONDS = 60;
 const MAX_PICKUPS = 16;
@@ -427,7 +429,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     return Math.hypot(settled.x - x, settled.z - z) < SPAWN_CLEARANCE_SLOP;
   };
 
-  /** Stalkers and wolves heard already on this rush of theirs, by id. */
+  /** Stalkers, wolves and hazmat men heard already on this rush of theirs, by id. */
   const rushing = new Set<number>();
   let nextGroanAt = 0;
   /** The voices of the night, each as it starts for the walker, and a groan now and then. */
@@ -439,7 +441,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       if (enemy.kind === 'zombie') {
         groaner ||= alive && Math.hypot(enemy.x - position.x, enemy.z - position.z) < GROAN_RANGE;
       } else if (alive && enemy.mood === 'rush') {
-        if (!rushing.has(enemy.id)) heard.add(enemy.kind === 'wolf' ? 'growl' : 'shriek');
+        if (!rushing.has(enemy.id)) heard.add(RUSH_SOUND[enemy.kind]);
         rushing.add(enemy.id);
       } else rushing.delete(enemy.id);
     }

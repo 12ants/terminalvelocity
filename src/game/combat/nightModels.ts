@@ -9,16 +9,19 @@ import * as THREE from 'three';
 import { createAnimalPose } from '@/game/wildlife/animalPose';
 import { writeAnimal } from '@/game/wildlife/wildlifeLayer';
 import { ENEMY, ENEMY_SPECS, type Enemy } from './enemies';
-import { isNightKind, type NightKind } from './haunts';
-import { buildNightShapes, EYE_CORNERS, poseNight } from './nightShapes';
+import { isNightKind, NIGHT_MOST, type NightKind } from './haunts';
+import { HAZMAT_ROOM, loadHazmatShape, poseHazmat } from './hazmatShape';
+import { buildNightShapes, EYE_CORNERS, poseNight, type NightShape } from './nightShapes';
 
 /** The live cap and room for those still falling. */
 const MOST = ENEMY.maxAlive * 2;
+/** Likewise of the hazmat men, who have the most corners by far. */
+const MOST_HAZMAT = NIGHT_MOST.hazmat * 2;
 const SHADE_SIDES = 8;
 const SHADE_STRENGTH = 0.45;
 const SHADE_LIFT = 0.05;
 /** Half length and half width of the shade, metres. */
-const SHADE_SIZE: Readonly<Record<NightKind, readonly [number, number]>> = { zombie: [0.42, 0.4], stalker: [0.5, 0.42], wolf: [0.72, 0.28] };
+const SHADE_SIZE: Readonly<Record<NightKind, readonly [number, number]>> = { zombie: [0.42, 0.4], stalker: [0.5, 0.42], wolf: [0.72, 0.28], hazmat: [0.44, 0.42] };
 const HIT_FLASH_SECONDS = 0.12;
 /** Seconds a blow is seen for, its middle the fullest. */
 const STRIKE_SECONDS = 0.4;
@@ -37,11 +40,14 @@ export interface NightModels {
 }
 
 export function createNightModels(): NightModels {
-  const kinds = buildNightShapes();
-  const shapes = Object.values(kinds).flat();
+  const built = buildNightShapes();
+  // A hazmat man is one of the dead until his model is here, or for good if it never comes:
+  // better than one who cannot be seen.
+  const kinds: Record<NightKind, NightShape[]> = { ...built, hazmat: built.zombie };
+  const shapes = Object.values(built).flat();
   const poses = new Map(shapes.map((shape) => [shape, createAnimalPose(shape.body)]));
-  const corners = MOST * Math.max(...shapes.map(({ body }) => body.positions.length / 3));
-  const entries = MOST * Math.max(...shapes.map(({ body }) => body.index.length));
+  const corners = MOST * Math.max(...shapes.map(({ body }) => body.positions.length / 3)) + MOST_HAZMAT * HAZMAT_ROOM.corners;
+  const entries = MOST * Math.max(...shapes.map(({ body }) => body.index.length)) + MOST_HAZMAT * HAZMAT_ROOM.entries;
   const dynamic = (size: number, count: number) => new THREE.BufferAttribute(new Float32Array(count * size), size).setUsage(THREE.DynamicDrawUsage);
 
   const geometry = new THREE.BufferGeometry();
@@ -55,7 +61,8 @@ export function createNightModels(): NightModels {
   geometry.setIndex(index);
   geometry.setDrawRange(0, 0);
   // A little self-lit, as the bearmen are: an unlit wood at night would hide them entirely.
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, emissive: 0x0b0d10 });
+  // Both sides, since hazmat.glb winds a good many of its faces inwards: culled, he has holes in him.
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, emissive: 0x0b0d10, side: THREE.DoubleSide });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'combat:night';
 
@@ -98,6 +105,15 @@ export function createNightModels(): NightModels {
 
   /** Who was drawn last, and which of them white: colours and corners change only with it. */
   let drawn = '';
+  let hazmatAsked = false;
+  const askForHazmat = () => {
+    hazmatAsked = true;
+    loadHazmatShape().then((shape) => {
+      poses.set(shape, createAnimalPose(shape.body));
+      kinds.hazmat = [shape];
+      drawn = '';
+    }, (error: unknown) => console.warn('The hazmat model did not load', error));
+  };
 
   return {
     group,
@@ -111,6 +127,7 @@ export function createNightModels(): NightModels {
         if (!isNightKind(kind) || slots >= MOST) continue;
         // Kept near one of them: ten kilometres from the origin a float is a millimetre wide.
         if (slots === 0) group.position.set(Math.round(enemy.x), Math.round(enemy.y), Math.round(enemy.z));
+        if (kind === 'hazmat' && !hazmatAsked) askForHazmat();
         signature += `${enemy.id}${now - enemy.hitAt < HIT_FLASH_SECONDS ? '!' : ','}`;
         slots += 1;
       }
@@ -133,7 +150,9 @@ export function createNightModels(): NightModels {
         const strike = enemy.nextAttackAt > enemy.spawnedAt && sinceBlow >= 0 && sinceBlow < STRIKE_SECONDS
           ? Math.sin((sinceBlow / STRIKE_SECONDS) * Math.PI) : 0;
         const speed = enemy.diedAt !== null || enemy.moveState === 'idle' ? 0 : enemy.moveState === 'sprint' ? spec.sprintSpeed : spec.speed;
-        poseNight(kind, shape.body, { speed, walked: enemy.walked, clock: enemy.diedAt ?? now, id: enemy.id, strike }, pose);
+        const moment = { speed, walked: enemy.walked, clock: enemy.diedAt ?? now, id: enemy.id, strike, coming: enemy.mood === 'rush' };
+        if (kind === 'hazmat') poseHazmat(shape.body, moment, pose);
+        else poseNight(kind, shape.body, moment, pose);
         // On its back, or a wolf on its side, and then gone.
         const fall = dying * dying * Math.PI * 0.48;
         const shrink = dying > 0.6 ? Math.max(0.01, 1 - (dying - 0.6) / 0.4) : 1;

@@ -234,13 +234,16 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   world: { ...DEFAULT_WORLD_GENERATION },
 };
 
+/** How the grass is shaped, as against whether there is any. */
+const GRASS_LOOK = ['grassSize', 'grassArea', 'grassOrigin', 'grassHeight', 'grassDensity', 'grassWidth', 'grassWind', 'grassWindSpeed', 'grassContrast'] as const;
+
 /** Shared by the normalizer and the sliders, so none can offer what would be clamped away. Far
  * either side of what looks right, as leonel asked (2026-12-27): "let the sliders go very high
  * and low". */
 export const SLIDER_BOUNDS = {
   grassSize: { min: 0.2, max: 8, step: 0.05 },
-  grassArea: { min: 0.2, max: 30, step: 0.05 },
-  grassHeight: { min: 0.1, max: 10, step: 0.05 },
+  grassArea: { min: 0.1, max: 3, step: 0.05 },
+  grassHeight: { min: 0.1, max: 5, step: 0.05 },
   grassDensity: { min: 0.05, max: 5, step: 0.05 },
   grassWidth: { min: 0.2, max: 6, step: 0.05 },
   // A thousandth at the least: leonel asked for "super low wind" (2026-12-27).
@@ -375,8 +378,11 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  *   and is read as on, today's default.
  * - Before 15: Performance drew bloom and aberration as every tier did (until 2026-12-27), so
  *   both are read as off in a stored Performance, the tier's since.
+ * - Before 16: the grass sliders were shares of a small circle of short blades (until
+ *   2026-12-28). Of today's field the same shares would be something else altogether, so all
+ *   are read as the defaults. Whether there is any grass stays.
  */
-export const RENDER_OPTIONS_REVISION = 15;
+export const RENDER_OPTIONS_REVISION = 16;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -423,6 +429,7 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
     if (revision < 14) options.grass = DEFAULT_RENDER_OPTIONS.grass;
     // On for every tier until then, so a stored Performance says nothing of what was wanted.
     if (revision < 15 && options.quality === 'performance') options.postEffects = tierPostEffects(options, 'performance');
+    if (revision < 16) options = { ...options, ...Object.fromEntries(GRASS_LOOK.map((key) => [key, DEFAULT_RENDER_OPTIONS[key]])) };
     return options;
   } catch {
     return { ...DEFAULT_RENDER_OPTIONS };
