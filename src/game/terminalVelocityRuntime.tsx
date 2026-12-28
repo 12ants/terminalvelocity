@@ -117,6 +117,7 @@ import {
   type EffectiveRenderQuality,
   type GroundGridSpec,
   budgetedPostPass,
+  type AutoQuality,
   type RenderOptions,
 } from '@/world/render/renderOptions';
 import { ELEVATION_CELL_SIZE, ELEVATION_INNER_TILE_ZOOM, FINE_ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
@@ -141,7 +142,7 @@ import { createRain, type Rain } from '@/world/render/rain';
 import { dayCharacter, rainbow, weatherAt, weatheredFog, weatheredSky, WEATHERS, type Weather, type WeatherChoice } from '@/world/render/weather';
 import { castCrowns } from '@/world/terrain/treeCrowns';
 import { installDrawOrder } from '@/world/render/drawOrder';
-import { createRenderBudget } from '@/world/render/renderBudget';
+import { createRenderBudget, type BudgetAim } from '@/world/render/renderBudget';
 import {
   captureRendererIdentity,
   createPerformanceCapture,
@@ -661,6 +662,9 @@ export interface TerminalVelocityRuntime {
 }
 
 export type { InspectionHit };
+
+const BUDGET_AIM: Readonly<Record<AutoQuality, BudgetAim>> = { off: 'none', slow: 'floor', on: 'smooth' };
+const AUTO_QUALITY_WORDS: Readonly<Record<AutoQuality, string>> = { off: 'off', slow: 'when slow', on: 'on' };
 
 interface RuntimeOptions {
   host: HTMLElement;
@@ -6216,7 +6220,7 @@ function WorldScene({
         drawn: { width: gl.domElement.width, height: gl.domElement.height },
         hour: timeOfDay,
         place: localToLngLat(WORLD_ORIGIN, position),
-        settings: `${renderOptions.quality}, automatic quality ${renderOptions.autoQuality ? 'on' : 'off'}, shadows ${renderOptions.shadows}, `
+        settings: `${renderOptions.quality}, automatic quality ${AUTO_QUALITY_WORDS[renderOptions.autoQuality]}, shadows ${renderOptions.shadows}, `
           + `roads ${generation.roads}, tunnels ${generation.tunnels ? 'on' : 'off'}, buildings ${Math.round(generation.buildings * 100)}%`,
       }, after?.done ? drawTimesReport(after.probe.times()) : []);
     };
@@ -6449,7 +6453,7 @@ function WorldScene({
     // nothing is drawn, the picture stays, and the next frame has their time too. By the
     // screen's clock, not this callback's, which comes late by whatever ran before it.
     const { renderOptions: { steadyFrames, autoQuality } } = controlRef.current;
-    const paced = steadyFrames && !autoQuality && drawWorldRef.current && !speedTestRef.current.isRunning();
+    const paced = steadyFrames && autoQuality !== 'on' && drawWorldRef.current && !speedTestRef.current.isRunning();
     const rawDelta = frameDelta + heldSecondsRef.current;
     frameHeldRef.current = !framePacerRef.current.due(Number(document.timeline?.currentTime ?? performance.now()), paced);
     if (frameHeldRef.current) {
@@ -9231,19 +9235,18 @@ function WorldScene({
     // of a third of a second as a twentieth, and its streaks in time never filled. Capped at
     // a second instead, so the one long gap after a hidden tab is still one slow frame.
     // Not behind the loading curtain, whose frames are long for the build and hardly drawn:
-    // counted, a phone began play at the lowest quality for a slowness it did not have. With
-    // automatic quality off nothing is lowered until the game is under some twenty frames a second.
+    // counted, a phone began play at the lowest quality for a slowness it did not have.
     const budget = renderBudgetRef.current;
     const budgetChanged = !behindCurtain && budget.sample(
       Math.max(0, Math.min(rawDelta, 1) - buildExtraMsRef.current / 1000),
-      control.renderOptions.autoQuality ? 'smooth' : 'floor',
+      BUDGET_AIM[control.renderOptions.autoQuality],
     );
     performanceCaptureRef.current.recordFrame(rawDelta * 1000, renderBudgetRef.current.getScale());
     if (budgetChanged) {
       const budgetScale = renderBudgetRef.current.getScale();
       world.setRenderBudgetScale(budgetScale);
       const quality = resolveEffectiveRenderQuality(control.renderOptions, budgetScale);
-      sys('render', () => `frame budget moved to ${budgetScale.toFixed(2)}, automatic quality ${control.renderOptions.autoQuality ? 'on' : 'off'}: `
+      sys('render', () => `frame budget moved to ${budgetScale.toFixed(2)}, automatic quality ${AUTO_QUALITY_WORDS[control.renderOptions.autoQuality]}: `
         + `pixel ratio cap ${quality.pixelRatioCap.toFixed(2)}`);
       const shadowMapScaleBefore = appliedQualityRef.current?.shadowMapScale ?? 1;
       if (control.renderOptions.resolution === 'dynamic') applyResolutionRef.current(quality);

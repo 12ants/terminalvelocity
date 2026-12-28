@@ -7,16 +7,16 @@
  * only ever narrows what that tier allows, never widens past it — scale 1 reproduces
  * the tier exactly.
  *
- * Down in a second or two, up after a quarter of a minute at the least, and a minute for a
- * level that was already too slow: every move rebuilds the near buildings and changes the
- * resolution, which is a hitch and a change of picture of its own. A drive through the city
- * moved between 40 and 85% all the way (speed test of 2026-12-26), so it rather stays a
+ * Down in a second or two, up after a quarter of a minute at the least, and half a minute,
+ * then longer each time, for a level that was already too slow: every move rebuilds the near
+ * buildings and changes the resolution, which is a hitch and a change of picture of its own. A
+ * drive through the city moved between 40 and 85% all the way (speed test of 2026-12-26), so it rather stays a
  * little lower than it could.
  *
- * With automatic quality off it is a floor instead ('floor'): the player's settings stand
- * until the game is under some twenty frames a second.
+ * With automatic quality at When slow it is a floor instead ('floor'): the player's settings
+ * stand until the game is under some twenty frames a second. 'none' never lowers anything.
  */
-export type BudgetAim = 'smooth' | 'floor';
+export type BudgetAim = 'smooth' | 'floor' | 'none';
 
 interface RenderBudget {
   /** Feed one frame's delta time in seconds, and what the scale is for: another aim than the
@@ -58,10 +58,18 @@ const MIN_TIMED_STREAK = 6;
 /** Time on end with headroom before a step up, in time alone: 180 frames was three seconds
  * at 60 a second. */
 const STEP_UP_AFTER_MS = 15_000;
+/** What a millisecond without headroom takes off that time. Taking all of it, one long frame
+ * started the wait over, and every drive has one oftener than each 15 s: the speed tests of
+ * 2026-12-27 are at 35% from end to end, the woods at 36 frames a second included. */
+const SLOW_WEIGHT = 3;
+/** The most a single frame counts for in that, so that a stall is a stall however long. */
+const LONGEST_COUNTED_MS = 250;
 /** The same before going back to a level that was too slow, doubled each time it is again
- * (up to MAX_PATIENCE times). Forgotten once the level has held for as long as it waited. */
-const RETRY_AFTER_MS = 60_000;
-const MAX_PATIENCE = 8;
+ * (up to MAX_PATIENCE times). A slide to the lowest in the first seconds of play counts
+ * every level it passed as too slow, so at a minute each it was three until full again.
+ * Forgotten once the level has held for as long as it waited. */
+const RETRY_AFTER_MS = 30_000;
+const MAX_PATIENCE = 16;
 /** Few and far apart, so that one move is enough to help. The last is what
  * resolveEffectiveRenderQuality takes at the least; 0.7 is without the bloom, and 0.5 with
  * the smaller shadow maps. */
@@ -76,7 +84,7 @@ export function createRenderBudget(): RenderBudget {
   /** Frames on end each past the slow threshold, in frames and in their milliseconds. */
   let slowRun = 0;
   let slowRunMs = 0;
-  /** Milliseconds on end with the average under the fast threshold. */
+  /** Milliseconds with the average under the fast threshold, less those over it (SLOW_WEIGHT). */
   let fastMs = 0;
   /** The lowest level that was too slow, or -1, and how many times longer than usual the next
    * try at it waits. */
@@ -112,6 +120,7 @@ export function createRenderBudget(): RenderBudget {
         aim = nextAim;
         return reset();
       }
+      if (aim === 'none') return false;
       const floor = aim === 'floor';
       const downMs = floor ? FLOOR_DOWN_FRAME_MS : STEP_DOWN_FRAME_MS;
       const upMs = floor ? FLOOR_UP_FRAME_MS : STEP_UP_FRAME_MS;
@@ -131,7 +140,8 @@ export function createRenderBudget(): RenderBudget {
       }
 
       slowStreak = average > downMs ? slowStreak + 1 : 0;
-      fastMs = average < upMs ? fastMs + ms : 0;
+      const counted = Math.min(ms, LONGEST_COUNTED_MS);
+      fastMs = average < upMs ? fastMs + counted : Math.max(0, fastMs - SLOW_WEIGHT * counted);
       if (ms > downMs) {
         slowRun += 1;
         slowRunMs += ms;

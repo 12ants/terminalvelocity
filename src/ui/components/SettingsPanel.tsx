@@ -7,7 +7,7 @@ import type { CameraMode } from '@/game/terminalVelocityRuntime';
 import type { UserSettings } from '@/game/userSettings';
 import { QUICK_MENU_ENTRIES, withQuickMenuEntry } from '@/game/quickMenu';
 import {
-  applyQualityPreset, DEFAULT_RENDER_OPTIONS, matchesQualityPreset, SLIDER_BOUNDS, type RenderOptions, type RenderQuality, type SliderOption,
+  applyQualityPreset, DEFAULT_RENDER_OPTIONS, matchesQualityPreset, SLIDER_BOUNDS, type AutoQuality, type RenderOptions, type RenderQuality, type SliderOption,
 } from '@/world/render/renderOptions';
 import { GRASS_REACH } from '@/world/terrain/grassPatches';
 import type { GrassOrigin } from '@/world/terrain/grassTufts';
@@ -47,6 +47,9 @@ const REGIONS: ReadonlyArray<{ key: HudRegion; label: string; info: SettingId }>
   { key: 'controls', label: 'Controls', info: 'hudControls' },
 ];
 
+const AUTO_QUALITIES: Choice<AutoQuality>[] = [
+  { value: 'off', label: 'Off' }, { value: 'slow', label: 'When slow' }, { value: 'on', label: 'On' },
+];
 const QUALITIES: ReadonlyArray<{ value: RenderQuality; label: string }> = [
   { value: 'performance', label: 'Performance' },
   { value: 'balanced', label: 'Balanced' },
@@ -242,9 +245,9 @@ export function SettingsPanel(props: SettingsPanelProps) {
     graphics: () => (
       <>
         <Section icon="gauge" title="Quality">
-          <SwitchRow info="autoQuality" label="Automatic quality" checked={renderOptions.autoQuality}
-            hint="lowers the detail below while the game runs slowly, and raises it again"
-            onToggle={() => props.onRenderOptions({ ...renderOptions, autoQuality: !renderOptions.autoQuality })} />
+          <ChoiceRow info="autoQuality" label="Automatic quality" hint="lowers the detail below for a better frame rate, and raises it again"
+            choices={AUTO_QUALITIES} value={renderOptions.autoQuality}
+            onPick={(autoQuality) => props.onRenderOptions({ ...renderOptions, autoQuality })} />
           <SwitchRow info="steadyFrames" label="Steady frame rate" checked={renderOptions.steadyFrames}
             hint="an even 30 or 20 a second when the device cannot keep up with the screen"
             onToggle={() => props.onRenderOptions({ ...renderOptions, steadyFrames: !renderOptions.steadyFrames })} />

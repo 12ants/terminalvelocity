@@ -105,7 +105,7 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
       ) : null}
       <SliderRow info="resolution" label="Resolution" bounds={RESOLUTION_BOUNDS}
         value={renderOptions.resolution === 'dynamic' ? 1 : renderOptions.resolution}
-        format={(value) => (renderOptions.resolution === 'dynamic' && renderOptions.autoQuality ? 'Auto' : `${Math.round(value * 100)}%`)}
+        format={(value) => (renderOptions.resolution === 'dynamic' && renderOptions.autoQuality === 'on' ? 'Auto' : `${Math.round(value * 100)}%`)}
         onChange={(value) => set({ resolution: value === 1 ? DEFAULT_RENDER_OPTIONS.resolution : value })} />
       <ChoiceRow info="antialias" label="Antialiasing" hint="FXAA: a cheap blur on edges; MSAA: sampled edges, sharper and costlier" choices={ANTIALIAS} value={renderOptions.antialias} onPick={(antialias) => set({ antialias })} />
       <ChoiceRow info="celShaded" label="Cell shading" hint="toon-style lighting with hard edges" choices={CEL_SHADED} value={renderOptions.celShaded ? 'on' : 'off'} onPick={(celShaded) => set({ celShaded: celShaded === 'on' })} />
