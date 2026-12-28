@@ -70,7 +70,7 @@ Part of the [progress folder](README.md).
 - **Post effects** (`colorGrade.ts`, `postEffects.ts`, `RenderOptions.postEffects`, 2026-12-12):
   a Color grade (Neutral, Filmic, Teal, Nordic, Noir, Bleach), Bloom, Film grain and
   Chromatic aberration, under Settings → Look. The three effects are on by default since 2026-12-25, but for bloom and aberration on
-  Performance (2026-12-27), and
+  Performance (2026-12-27); aberration stays on however slowly the game runs (2026-12-28), and
   changing one rebuilds nothing. With all off no pass runs. With any on, the scene goes into
   one multisampled half-float target and one full-screen composite tone maps it through
   three's own chunks, so the PS2 look's quantise and 448 lines still apply. Bloom is a

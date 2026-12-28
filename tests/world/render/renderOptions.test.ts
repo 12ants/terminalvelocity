@@ -655,10 +655,12 @@ describe('terrain settings', () => {
     expect(budgetedPostPass({ postEffects: bloom, antialias: 'msaa4' }, 0.85)).toEqual({ postEffects: bloom, antialias: 'msaa4' });
     expect(budgetedPostPass({ postEffects: bloom, antialias: 'msaa4' }, 0.7))
       .toEqual({ postEffects: { ...bloom, bloom: false }, antialias: 'fxaa' });
-    // The aberration goes first, at the first step down.
+    // The aberration never goes: a phone sits at the lowest scale for good, and its slider did nothing.
     const both = { ...bloom, chromaticAberration: true };
-    expect(budgetedPostPass({ postEffects: both, antialias: 'fxaa' }, 1)).toEqual({ postEffects: both, antialias: 'fxaa' });
-    expect(budgetedPostPass({ postEffects: both, antialias: 'fxaa' }, 0.85)).toEqual({ postEffects: bloom, antialias: 'fxaa' });
+    for (const scale of [1, 0.7, 0.5, 0.35]) {
+      expect(budgetedPostPass({ postEffects: both, antialias: 'fxaa' }, scale).postEffects.chromaticAberration, `${scale}`).toBe(true);
+    }
+    expect(budgetedPostPass({ postEffects: both, antialias: 'off' }, 0.35).postEffects).toEqual({ ...both, bloom: false });
     // Bloom alone keeps the pass on, and a frame without the pass is other programs.
     expect(budgetedPostPass({ postEffects: bloom, antialias: 'off' }, 0.35)).toEqual({ postEffects: bloom, antialias: 'off' });
   });

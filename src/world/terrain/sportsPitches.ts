@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 
 import { pointInFootprint, ringBounds } from '@/world/geo';
+import { pullGroundSurface } from '@/world/render/depthBias';
 import { minAreaOrientedRect, polygonArea, type OrientedRect } from '@/world/orientedRect';
 import type { LocalPoint, WorldArea, WorldObject } from '@/world/types';
 
@@ -41,6 +42,16 @@ const MIN_PITCH_AREA = 80;
 const MIN_RECT_FILL = 0.78;
 const LINE_HALF_WIDTH = 0.08;
 const LINE_LIFT = 0.04;
+const LINE_COLOR = 0xf4f2ea;
+/** Which way a line's own side lies from its middle (x, z, in metres to its edge) and which
+ * side the vertex is on, -1 or 1: what the shader widens a distant line by. */
+const LINE_SIDE_ATTRIBUTE = 'lineSide';
+/** Half the height, in pixels, of the smallest picture lines are widened for. Lower than any
+ * real one: a ribbon wider than it need be costs a few clear pixels, a narrower one breaks up. */
+const LINE_HALF_SCREEN = 120;
+/** How far a line may be widened, in its own widths, so that one seen edge on past the pitch
+ * is not spread over the whole of it. */
+const LINE_MAX_WIDENING = 60;
 
 function sportFromPoi(poi: WorldObject): SportKind | null {
   const tag = [poi.kind, poi.properties.subclass, poi.properties.class, poi.properties.sport]
@@ -166,6 +177,7 @@ export function planSportsPitches(
 function pushSegment(
   positions: number[],
   normals: number[],
+  sides: number[],
   indices: number[],
   ax: number, az: number,
   bx: number, bz: number,
@@ -185,11 +197,14 @@ function pushSegment(
     [bx + nx, bz + nz],
     [bx - nx, bz - nz],
   ];
-  for (const [x, z] of pts) {
+  pts.forEach(([x, z], corner) => {
     positions.push(x, heightAt(x, z) + LINE_LIFT, z);
     normals.push(0, 1, 0);
-  }
-  indices.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
+    sides.push(nx, nz, corner % 2 === 0 ? 1 : -1);
+  });
+  // Counter-clockwise seen from above: the paint is single-sided, and wound the other way
+  // it faces the ground and every line on the pitch is culled.
+  indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
 }
 
 /** Builds one merged BufferGeometry containing crisp court and pitch line markings. */
@@ -200,6 +215,7 @@ export function buildPitchMarkingsGeometry(
   if (!pitches.length) return null;
   const positions: number[] = [];
   const normals: number[] = [];
+  const sides: number[] = [];
   const indices: number[] = [];
 
   for (const pitch of pitches) {
@@ -210,7 +226,7 @@ export function buildPitchMarkingsGeometry(
     const line = (u0: number, v0: number, u1: number, v1: number, halfWidth = LINE_HALF_WIDTH) => {
       const a = toWorld(u0, v0);
       const b = toWorld(u1, v1);
-      pushSegment(positions, normals, indices, a.x, a.z, b.x, b.z, heightAt, halfWidth);
+      pushSegment(positions, normals, sides, indices, a.x, a.z, b.x, b.z, heightAt, halfWidth);
     };
     const box = (u0: number, v0: number, u1: number, v1: number) => {
       line(u0, v0, u1, v0);
@@ -312,6 +328,7 @@ export function buildPitchMarkingsGeometry(
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute(LINE_SIDE_ATTRIBUTE, new THREE.Float32BufferAttribute(sides, 3));
   const vertexCount = positions.length / 3;
   geometry.setIndex(
     vertexCount > 65_535
@@ -320,6 +337,52 @@ export function buildPitchMarkingsGeometry(
   );
   geometry.computeBoundingSphere();
   return geometry;
+}
+
+/**
+ * The lines' paint. A line is 16 cm wide, less than a pixel from a few dozen metres off, and
+ * drawn as it is it came out as a row of dots. So the vertex shader widens it along the ground
+ * to at least a couple of pixels, and the fragment shader draws of that the line's own width,
+ * or a pixel where it is thinner, softened at the edges and fainter the thinner it is.
+ *
+ * It blends, so it is drawn with the roads and not before them: its render order has to be
+ * under theirs, or a road over a pitch would have the lines on it.
+ */
+export function createPitchLineMaterial(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ color: LINE_COLOR, roughness: 0.9, transparent: true, depthWrite: false });
+  material.onBeforeCompile = (shader) => {
+    pullGroundSurface(shader);
+    shader.vertexShader = `attribute vec3 ${LINE_SIDE_ATTRIBUTE};
+varying float vLineAcross;
+vec2 lineOnScreen( vec3 at ) {
+  vec4 clip = projectionMatrix * modelViewMatrix * vec4( at, 1.0 );
+  return vec2( clip.x * projectionMatrix[1][1] / projectionMatrix[0][0], clip.y ) / max( clip.w, 0.1 ) * ${LINE_HALF_SCREEN.toFixed(1)};
+}
+${shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+  // Along the ground's own slope, or a widened line would go into the bank beside it.
+  vec3 lineAcross = vec3( ${LINE_SIDE_ATTRIBUTE}.x, 0.0, ${LINE_SIDE_ATTRIBUTE}.y );
+  lineAcross.y = -dot( normal.xz, lineAcross.xz ) / max( normal.y, 0.2 );
+  vec3 lineAlong = vec3( -lineAcross.z, 0.0, lineAcross.x );
+  lineAlong.y = -dot( normal.xz, lineAlong.xz ) / max( normal.y, 0.2 );
+  vec3 lineMiddle = position - lineAcross * ${LINE_SIDE_ATTRIBUTE}.z;
+  vec2 screenMiddle = lineOnScreen( lineMiddle );
+  vec2 screenAcross = lineOnScreen( lineMiddle + lineAcross ) - screenMiddle;
+  vec2 screenAlong = lineOnScreen( lineMiddle + lineAlong ) - screenMiddle;
+  // Half the line's width in pixels, square to the way it runs on the screen.
+  float halfPixels = abs( screenAcross.x * screenAlong.y - screenAcross.y * screenAlong.x ) / max( length( screenAlong ), 1e-5 );
+  float widening = clamp( ( max( halfPixels, 0.5 ) + 1.0 ) / max( halfPixels, 1e-4 ), 1.0, ${LINE_MAX_WIDENING.toFixed(1)} );
+  vLineAcross = ${LINE_SIDE_ATTRIBUTE}.z * widening;
+  transformed = lineMiddle + lineAcross * vLineAcross;`)}`;
+    shader.fragmentShader = `varying float vLineAcross;
+${shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+  // One is the line's edge; a pixel is this much of that.
+  float linePixel = max( length( vec2( dFdx( vLineAcross ), dFdy( vLineAcross ) ) ), 1e-5 );
+  float lineShare = min( 1.0, 2.0 / linePixel );
+  // The root of its share, not the share: the paint is what a pitch is known by from afar.
+  diffuseColor.a *= clamp( ( max( 1.0, linePixel * 0.5 ) - abs( vLineAcross ) ) / linePixel + 0.5, 0.0, 1.0 ) * sqrt( lineShare );`)}`;
+  };
+  material.customProgramCacheKey = () => 'pitchLines';
+  return material;
 }
 
 /** Instanced goal frames, tennis nets, and basketball hoops for pitches within range. */

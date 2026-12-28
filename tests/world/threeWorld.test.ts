@@ -4,6 +4,7 @@ import { railCorridorWidth } from '@/world/rails/railStyle';
 import { RAIL_THROAT_DEPTH } from '@/world/roads/tunnelPlan';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildBuildingGeometry, buildRoadGeometry, buildRoofGeometry, buildShallowsGeometry, buildShorelineGeometry, createThreeWorld as createWorld, DEFAULT_WORLD_FEATURES, MAX_BUILDING_DRAW_DISTANCE, MAX_TERRAIN_DRAW_DISTANCE, roadRenderOrder, roadSurfaceElevation } from '@/world/threeWorld';
+import { roadMeshRenderOrder } from '@/world/roads/roadStyle';
 import { buildTerrainIndex, computeTerrainClearance, DEFAULT_TERRAIN_SETTINGS, terrainHeightAt, terrainRampProfile, WATER_SURFACE_EPSILON } from '@/world/terrain/terrain';
 import { buildWaterIndex, WATER_SHELF_WIDTH, waterSampleAtXZ } from '@/world/terrain/waterIndex';
 import { buildParkGeometry } from '@/world/terrain/terrainGeometry';
@@ -5222,10 +5223,39 @@ describe('OSM2World world richness', () => {
     }];
     world.replace(data);
 
-    expect(scene.getObjectByName('world:pitch-markings:lines')).toBeInstanceOf(THREE.Mesh);
+    const lines = scene.getObjectByName('world:pitch-markings:lines') as THREE.Mesh;
+    expect(lines).toBeInstanceOf(THREE.Mesh);
+    // Blended like the roads, so it is the order that keeps a road over a pitch clear of them.
+    expect((lines.material as THREE.Material).transparent).toBe(true);
+    expect(lines.renderOrder).toBeLessThan(roadMeshRenderOrder('path', false));
     const pitchProps = scene.getObjectByName('world:pitch-props');
     expect(pitchProps).toBeDefined();
     expect(scene.getObjectByName('world:pitch-props:goals')).toBeInstanceOf(THREE.InstancedMesh);
+  });
+
+  it('fences a park near the player with breakable sections, and nothing with street furniture off', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.buildings = [];
+    data.roads = [{ id: 'way-in', kind: 'path', width: 2, points: [{ x: 0, z: -60 }, { x: 0, z: 60 }] }];
+    data.parks = [{
+      id: 'park', kind: 'grass', cover: 'park',
+      rings: [[{ x: -30, z: -20 }, { x: 30, z: -20 }, { x: 30, z: 20 }, { x: -30, z: 20 }, { x: -30, z: -20 }]],
+    }];
+    world.replace(data);
+
+    const mesh = scene.getObjectByName('world:park-fences:sections') as THREE.InstancedMesh;
+    expect(mesh).toBeInstanceOf(THREE.InstancedMesh);
+    const matrix = new THREE.Matrix4();
+    for (let index = 0; index < mesh.count; index += 1) {
+      mesh.getMatrixAt(index, matrix);
+      expect(Math.abs(matrix.elements[12])).toBeGreaterThan(1.5);
+    }
+    expect(world.getProps().filter((prop) => prop.kind === 'park-fence')).toHaveLength(mesh.count);
+
+    world.setRenderOptions({ ...TEST_RENDER_OPTIONS, streetFurniture: false });
+    expect(scene.getObjectByName('world:park-fences:sections')).toBeUndefined();
   });
 
   it('renders instanced rooftop details when secondaryDetails is on and omits them when off', () => {

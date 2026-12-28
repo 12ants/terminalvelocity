@@ -146,6 +146,7 @@ import {
   mappedObjectProps,
   parkedCarColliders,
   parkedCarProps,
+  parkFenceProps,
   placedIds,
   playgroundEquipmentProps,
   railingProps,
@@ -161,6 +162,9 @@ import {
   placeParkedCars,
   placePlaygroundEquipment,
 } from '@/world/props/osmProps';
+import {
+  createParkFenceInstances, createParkFenceMaterial, isFencedPark, planParkFenceJob, standingFences, type FenceSection,
+} from '@/world/props/parkFences';
 import { createRevealFade } from '@/world/render/revealFade';
 import { pointInRing, ringBounds, ringCentroid } from './geo';
 import { createWaterBasin, WATER_BED_DEPTH } from '@/world/terrain/waterBasin';
@@ -169,7 +173,7 @@ import { bentSheet, fallingRivers, fallingRiversJob, withShortEdges } from '@/wo
 import { lowerWaters, waterSurfaceHeightsJob } from '@/world/terrain/waterLevels';
 import { waterOpeningFor } from '@/world/terrain/waterOpening';
 import { buildWaterwaysGeometryJob } from '@/world/terrain/waterways';
-import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
+import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, createPitchLineMaterial, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
 import { elevationSamplerFor } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
 import { buildElevatedGroundJob, groundFineBounds, groundFineReach } from '@/world/terrain/groundMesh';
@@ -247,7 +251,7 @@ import { islandSidewalkPieceJob, refugesOf, type CrossingIsland } from '@/world/
 import { carriedOnDecks, createDeckSheetCache, facesOf, footwayDeckWays, paintSlopes, planDeckSheetsJob, slabTop, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/terrainGeometry';
 import { WALLS_RENDER_ORDER } from '@/world/render/drawOrder';
-import { applyGroundSurfacePull, LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
+import { LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
 import { buildGroundBlendJob, createGroundBlendUniforms, hasOwnEdge, showGroundBlend, type BlendArea, type GroundBlend } from '@/world/terrain/groundBlend';
 import { landuseLevelsJob } from '@/world/terrain/landuseLevels';
 import { polygonArea } from '@/world/orientedRect';
@@ -1265,6 +1269,9 @@ const MAX_BUS_STOPS = 24;
 /** Post boxes in one snapshot. Higher than the shelter cap because residential streets
  * outnumber bus routes, and a box is a fifth of a shelter's geometry. */
 const MAX_MAILBOXES = 32;
+/** Sections, 2.4 m each: more than a kilometre of fence round the player. Each is a body the
+ * props share a cap of (propLayer.ts). */
+const MAX_PARK_FENCES = 500;
 
 /**
  * Slices one full rebuild of `data` is expected to take, for the progress readout.
@@ -1549,6 +1556,9 @@ interface StreetContext {
   grassGround: GrassGround | null;
   /** Mapped sports pitches planned in the surfaces build, for street-layer equipment. */
   pitches: readonly PlannedPitch[];
+  /** The fences round the parks (parkFences.ts), each planned when a street layer first comes
+   * near it: a snapshot has hundreds of parks, and a player passes a few. */
+  parkFences: Map<WorldArea, FenceSection[][]>;
   /** The lights on the cutting walls (tunnelGeometry.ts's cuttingLights), whose pools the
    * street layer bakes with the lamps'. */
   cuttingLights: readonly CuttingLight[];
@@ -2113,13 +2123,14 @@ export function createThreeWorld(
   /** The same for the street layer's railings and piers. */
   const railingMaterials = createRailingMaterials();
   const pierMaterial = createBridgePierMaterial();
+  const parkFenceMaterial = createParkFenceMaterial();
   const treeMaterials = createTreeMaterials();
   // Both sides of the edge the near trees end at. Before prepareCell's own patch, which
   // leaves a material that is in the fade already alone.
   for (const material of [treeMaterials.crown, treeMaterials.trunk]) withLodFade(material, propLodFade, 'near', true);
   withLodFade(treeMaterials.farFading, propLodFade, 'far', true);
   for (const material of [treeMaterials.roots, treeMaterials.woodShade, treeMaterials.undergrowth]) withLodGrowth(material, propLodFade);
-  const streetMaterials = [footShadeMaterial, ...Object.values(treeMaterials), ...Object.values(lampMaterials.materials), ...Object.values(railingMaterials), pierMaterial];
+  const streetMaterials = [footShadeMaterial, ...Object.values(treeMaterials), ...Object.values(lampMaterials.materials), ...Object.values(railingMaterials), pierMaterial, parkFenceMaterial];
   for (const material of streetMaterials) sharedMaterials.add(material);
   const lampCells = createPropCellLayer<LampPlacement, StreetLightBatch>({
     parent: propCellGroup,
@@ -5569,11 +5580,11 @@ export function createThreeWorld(
           markingsGeo = draped;
         }
         if (markingsGeo && markingsGeo.getAttribute('position').count > 0) {
-          const material = applyGroundSurfacePull(new THREE.MeshStandardMaterial({ color: 0xf4f2ea, roughness: 0.9 }));
-          const mesh = new THREE.Mesh(markingsGeo, material);
+          const mesh = new THREE.Mesh(markingsGeo, createPitchLineMaterial());
           mesh.name = 'world:pitch-markings:lines';
           mesh.castShadow = false;
           mesh.receiveShadow = true;
+          // Over the ground and the water's sheets, under every road (roadStyle.ts).
           mesh.renderOrder = 39;
           group('pitch-markings').add(mesh);
         } else {
@@ -5609,6 +5620,7 @@ export function createThreeWorld(
       crossingSignals,
       grassGround,
       pitches,
+      parkFences: new Map(),
       cuttingLights: wallLights,
     };
   }
@@ -6225,6 +6237,48 @@ export function createThreeWorld(
         });
         target.add(street.noSigns.group);
         street.props.push(...noSignProps(street.noSigns.group, grounded, atX, atZ));
+      }
+    }
+    if (options.streetFurniture && options.parks) {
+      // Last of the furniture, which it gives way to, and before the scattered trees, which
+      // give way to it.
+      const runs: FenceSection[][] = [];
+      for (const park of data.parks) {
+        if (!isFencedPark(park)) continue;
+        const { minX, maxX, minZ, maxZ } = ringBounds(park.rings[0]);
+        if (Math.hypot(Math.max(minX - atX, 0, atX - maxX), Math.max(minZ - atZ, 0, atZ - maxZ)) > propBuildRadius) continue;
+        let fence = context.parkFences.get(park);
+        if (!fence) {
+          yield;
+          fence = yield* planParkFenceJob(park, data.parks, data.roads);
+          context.parkFences.set(park, fence);
+        }
+        runs.push(...fence);
+      }
+      if (runs.length) {
+        yield;
+        const fences = keepNearest(standingFences(runs, {
+          anchor: streetAnchor,
+          radius: propBuildRadius,
+          drawnRoads: streetRoads(),
+          isClear: (x, z) => occupancy.isClear(x, z, 0.05)
+            && (pavementIndex?.topAt(x, z) ?? null) === null
+            && !isInsideAnyBuilding(x, z, data.buildings)
+            && !isInAnyWater(x, z, data.water),
+          groundAt: streetGroundAt,
+        }), streetAnchor, MAX_PARK_FENCES);
+        if (fences.length) {
+          yield;
+          for (const fence of fences) {
+            for (const share of [-0.5, 0, 0.5]) {
+              occupancy.occupy(fence.x + Math.sin(fence.yaw) * fence.length * share, fence.z + Math.cos(fence.yaw) * fence.length * share, 0.05, 'object');
+            }
+          }
+          const fenceInstances = createParkFenceInstances(fences, parkFenceMaterial);
+          applyPropFade(fenceInstances, furnitureLodFade);
+          target.add(fenceInstances);
+          street.props.push(...parkFenceProps(fenceInstances, fences, atX, atZ));
+        }
       }
     }
     if (mappedTreesPlaced.length || scatteredTrees.length) {
