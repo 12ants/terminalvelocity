@@ -2598,16 +2598,18 @@ describe('App', () => {
     expect(screen.queryByLabelText(/frames per second/)).not.toBeInTheDocument();
   });
 
-  it('has automatic quality off, and switching it on is saved and handed to the runtime', () => {
+  it('lowers only a slow game by itself, and another automatic quality is saved and handed to the runtime', () => {
     render(<App />);
     showWorld();
     revealHud();
     openSettings('Graphics');
-    const auto = screen.getByRole('switch', { name: 'Automatic quality' });
-    expect(auto).not.toBeChecked();
-    fireEvent.click(auto);
-    expect(auto).toBeChecked();
-    expect(JSON.parse(localStorage.getItem('terminalvelocity:render-options')!).autoQuality).toBe(true);
+    const auto = within(screen.getByRole('group', { name: 'Automatic quality' }));
+    expect(auto.getByRole('button', { name: 'When slow' })).toHaveAttribute('aria-pressed', 'true');
+    for (const [name, value] of [['On', 'on'], ['Off', 'off']]) {
+      fireEvent.click(auto.getByRole('button', { name }));
+      expect(auto.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
+      expect(JSON.parse(localStorage.getItem('terminalvelocity:render-options')!).autoQuality).toBe(value);
+    }
   });
 
   it('drives time of day from the main screen and can cycle it on its own', () => {

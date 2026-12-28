@@ -23,6 +23,10 @@ import { clampedOr, DEFAULT_POST_EFFECTS, normalizePostEffects, postEffectsActiv
 
 /** Which world surfaces to render and at what quality; persisted to localStorage between sessions. */
 export type RenderQuality = 'performance' | 'balanced' | 'high';
+/** When the render budget (renderBudget.ts) may lower what the options ask for: never, once the
+ * game is under some twenty frames a second, or whenever it is not smooth. */
+export type AutoQuality = 'off' | 'slow' | 'on';
+const AUTO_QUALITIES: readonly AutoQuality[] = ['off', 'slow', 'on'];
 /** The street lamps' light, baked into a map the ground, roads and walls read (lampLightMap.ts):
  * none, or baked at 4m or 2m a texel. */
 export type LampLightBake = 'off' | 'low' | 'high';
@@ -62,10 +66,9 @@ export interface RenderOptions extends GrassLook {
   /** The preset last chosen: it set the options in QualityPreset and still decides what no
    * option names (the facade and tree budgets, the pixel ratio). */
   quality: RenderQuality;
-  /** Lets the render budget (renderBudget.ts) lower what these options ask for while frames
-   * run slow, and raise it back. Off draws what they ask for until the game nears ten frames a second. Not a
-   * tier's: pressing one leaves it alone. */
-  autoQuality: boolean;
+  /** Lets the render budget lower what these options ask for while frames run slow, and raise
+   * it back. Not a tier's: pressing one leaves it alone. */
+  autoQuality: AutoQuality;
   /** Shows each frame for as many refreshes as the last while they cannot all keep up with
    * the screen (framePacer.ts). Not a tier's either, and idle under automatic quality, which
    * goes by how long frames take. */
@@ -220,7 +223,7 @@ const DEFAULT_GROUND: TerrainSettings = { ...DEFAULT_TERRAIN_SETTINGS, enabled: 
  * 2026-12-09: every surface is cut onto the grid's triangles, and on the nested 16/32 m grid
  * that cutting was much of a load, for hills a car hardly tells apart). */
 export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
-  quality: 'balanced', autoQuality: false, steadyFrames: true, ground: true, parks: true, water: true,
+  quality: 'balanced', autoQuality: 'slow', steadyFrames: true, ground: true, parks: true, water: true,
   roads: true, buildings: true, facades: true, landmarks: true, streetLights: true,
   ...QUALITY_PRESETS.balanced,
   grass: true, grassSize: 1, grassArea: 1, grassOrigin: 'player', grassHeight: 1, grassDensity: 1, grassWidth: 1, grassWind: 1, grassWindSpeed: 1, grassContrast: 1,
@@ -270,7 +273,7 @@ export function onlyLiveOptionsChanged(next: RenderOptions, previous: RenderOpti
 export const RENDER_OPTIONS_STORAGE_KEY = 'terminalvelocity:render-options';
 const QUALITIES: readonly RenderQuality[] = ['performance', 'balanced', 'high'];
 const SURFACES = ['ground', 'parks', 'water', 'roads', 'buildings', 'facades', 'streetFurniture'] as const;
-const FLAGS = ['autoQuality', 'steadyFrames', 'physicsWireframe', 'grass', 'groundPatterns', 'retro', 'streetLights', 'landmarks', 'debugShowHiddenRoads', 'celShaded'] as const;
+const FLAGS = ['steadyFrames', 'physicsWireframe', 'grass', 'groundPatterns', 'retro', 'streetLights', 'landmarks', 'debugShowHiddenRoads', 'celShaded'] as const;
 /** Flags a tier sets. Before the tiers were presets they were on in a stored payload while
  * the tier ignored them (Performance drew neither), so a payload from then reads them as
  * the tier's and the player's together. */
@@ -309,6 +312,9 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
   for (const flag of FLAGS) {
     if (typeof input[flag] === 'boolean') options[flag] = input[flag];
   }
+  // A switch until 2026-12-28, whose off lowered the picture of a slow game all the same.
+  if (typeof input.autoQuality === 'boolean') options.autoQuality = input.autoQuality ? 'on' : 'slow';
+  else if ((AUTO_QUALITIES as readonly unknown[]).includes(input.autoQuality)) options.autoQuality = input.autoQuality as AutoQuality;
   for (const key of Object.keys(SLIDER_BOUNDS) as SliderOption[]) {
     options[key] = clampedOr(input[key], SLIDER_BOUNDS[key], options[key]);
   }
@@ -360,7 +366,7 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  * - Before 10: every mapped way was laid (until 2026-12-23), so a stored 'all' is read as
  *   today's default, which leaves the walking paths out.
  * - Before 11: automatic quality was on by default (2026-12-23 to 2026-12-25), so one stored
- *   on is read as off, today's default.
+ *   on is read as today's default, which lowers only a slow game.
  * - Before 12: bloom, film grain and chromatic aberration were off by default (until
  *   2026-12-25), so all three are read as on, today's default. The grade stays as stored.
  * - Before 13: Balanced modelled the artworks Detailed (until 2026-12-27), so a Balanced

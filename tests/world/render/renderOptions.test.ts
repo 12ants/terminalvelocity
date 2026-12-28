@@ -577,12 +577,16 @@ describe('terrain settings', () => {
     expect(loadRenderOptions(stored({ ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'high'), revision: 6 })).antialias).toBe('msaa4');
   });
 
-  it('has automatic quality off by default, and keeps it on once chosen', () => {
-    expect(DEFAULT_RENDER_OPTIONS.autoQuality).toBe(false);
-    expect(normalizeRenderOptions({ quality: 'high' }).autoQuality).toBe(false);
+  it('lowers only a slow game by default, and keeps another choice once made', () => {
+    expect(DEFAULT_RENDER_OPTIONS.autoQuality).toBe('slow');
+    expect(normalizeRenderOptions({ quality: 'high' }).autoQuality).toBe('slow');
+    expect(normalizeRenderOptions({ autoQuality: 'sometimes' }).autoQuality).toBe('slow');
+    expect(normalizeRenderOptions({ autoQuality: 'off' }).autoQuality).toBe('off');
+    // The switch it was: its off was what When slow is now.
+    expect(normalizeRenderOptions({ autoQuality: false }).autoQuality).toBe('slow');
     const on = normalizeRenderOptions({ ...DEFAULT_RENDER_OPTIONS, autoQuality: true });
-    expect(on.autoQuality).toBe(true);
-    expect(applyQualityPreset(on, 'high').autoQuality).toBe(true);
+    expect(on.autoQuality).toBe('on');
+    expect(applyQualityPreset(on, 'high').autoQuality).toBe('on');
     expect(matchesQualityPreset(on)).toBe(true);
   });
 
@@ -608,12 +612,12 @@ describe('terrain settings', () => {
     expect(load(12)).toMatchObject({ grade: 'noir', bloom: false, filmGrain: false, chromaticAberration: false });
   });
 
-  it('reads automatic quality stored on before revision 11, its default then, as off', () => {
+  it('reads automatic quality stored on before revision 11, its default then, as today\'s', () => {
     const load = (revision: number) => loadRenderOptions({
       getItem: () => JSON.stringify({ ...DEFAULT_RENDER_OPTIONS, autoQuality: true, revision }),
     });
-    expect(load(10).autoQuality).toBe(false);
-    expect(load(11).autoQuality).toBe(true);
+    expect(load(10).autoQuality).toBe('slow');
+    expect(load(11).autoQuality).toBe('on');
   });
 
   it('draws fewer PS2 lines and moves the shadows less often as the budget falls', () => {
