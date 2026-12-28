@@ -194,10 +194,12 @@ const GUN_CHANCE: Partial<Record<PlaceKind, Partial<Record<PlaceSpotKind, { item
   shop: { till: { item: 'pistol', chance: 0.15 } },
   diner: { kitchen: { item: 'shotgun', chance: 0.25 } },
 };
-/** Spots that can hold ammunition, and the chances of rounds, and else of shells. */
+/** Spots that can hold ammunition, and the chances of rounds, and else of shells, and else of
+ * something for the AK-47. */
 const AMMO_SPOTS: ReadonlySet<PlaceSpotKind> = new Set(['till', 'kitchen', 'shelves']);
 const ROUNDS_CHANCE = 0.3;
 const SHELLS_CHANCE = 0.2;
+const RIFLE_ROUNDS_CHANCE = 0.1;
 
 const GUN_LOOT = {
   pistol: {
@@ -229,6 +231,9 @@ export function spotLoot(id: string, kind: PlaceKind, spot: PlaceSpot): { stacks
   }
   if (ammo < ROUNDS_CHANCE + SHELLS_CHANCE) {
     return { stacks: [{ item: 'shotgun-shells', count: 4 + Math.floor(count * 5) }], line: 'A handful of shotgun shells.' };
+  }
+  if (ammo < ROUNDS_CHANCE + SHELLS_CHANCE + RIFLE_ROUNDS_CHANCE) {
+    return { stacks: [{ item: 'rifle-rounds', count: 15 + Math.floor(count * 16) }], line: 'A magazine, taped to the underside. For an AK-47.' };
   }
   return null;
 }

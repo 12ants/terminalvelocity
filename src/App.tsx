@@ -1269,11 +1269,13 @@ export default function App({ newGame = false }: {
       // be doing on an unlit street.
       if (key === 't' && hasPhoneRef.current) setPhoneOpen((open) => !open);
       if (key === 'f' && hasPhoneRef.current) setFlashlight((on) => !on);
-      // 1, 2, 3: crowbar, pistol, shotgun, or put away the one in hand. On foot or horseback
+      // 1 to 8: a weapon each, in WEAPON_ORDER, or put away the one in hand. On foot or horseback
       // only, which also keeps them off the driver's 1 and 2 (DriverDialogue), asked aboard the bus.
-      if ((key === '1' || key === '2' || key === '3') && (modeRef.current === 'foot' || modeRef.current === 'horse')) {
-        runtimeRef.current?.selectWeapon(WEAPON_ORDER[Number(key) - 1]);
-      }
+      const armed = modeRef.current === 'foot' || modeRef.current === 'horse';
+      const weapon = armed && /^[1-9]$/.test(key) ? WEAPON_ORDER[Number(key) - 1] : undefined;
+      if (weapon) runtimeRef.current?.selectWeapon(weapon);
+      // Q, or the right mouse button: the scope of a gun that has one. Q sinks the free camera.
+      if (key === 'q' && armed && cameraModeRef.current !== 'freecam') runtimeRef.current?.toggleScope();
       // L: switches the active vehicle's headlights off or on.
       if (key === 'l') runtimeRef.current?.toggleHeadlights();
       // U: auto drive / autopilot destination picker when in a controllable vehicle, or
@@ -1744,6 +1746,7 @@ export default function App({ newGame = false }: {
           // Not while a menu is up, where a click on the view closes it: R still fires. Nor with
           // the inspector out, where it is a question.
           if ((mode === 'foot' || mode === 'horse') && event.button === 0 && !panelOpen && !inspectorEnabled) runtimeRef.current?.setTrigger(true);
+          if ((mode === 'foot' || mode === 'horse') && event.button === 2 && !panelOpen) runtimeRef.current?.toggleScope();
           lookDragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
         }}
         onPointerUp={(event) => {
@@ -2376,6 +2379,8 @@ export default function App({ newGame = false }: {
           onTap={inspectorEnabled && !panelOpen ? (x, y) => runtimeRef.current?.holdInspection(x, y) : undefined}
           weapon={combat?.weapon ?? null}
           onCycleWeapon={() => runtimeRef.current?.cycleWeapon()}
+          scoped={combat?.scoped ?? false}
+          onScope={() => runtimeRef.current?.toggleScope()}
           headlightsOn={headlightsOn}
           onToggleHeadlights={() => runtimeRef.current?.toggleHeadlights()}
           autoDriveOn={autoDriveOn}

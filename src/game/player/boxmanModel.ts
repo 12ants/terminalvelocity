@@ -19,7 +19,7 @@ import { applyStandingPull } from '@/world/render/depthBias';
 import { disposeModel } from '@/world/render/disposeModel';
 import { createFootPlant } from './footPlant';
 import { createRiderRig } from './riderRig';
-import type { RiderPose } from './riderPose';
+import type { Point, RiderPose } from './riderPose';
 import { boxmanClipLoops, boxmanClipStands, boxmanFadeSeconds, type BoxmanClip } from './boxmanAnimation';
 
 export const BOXMAN_HEIGHT = 1.75;
@@ -40,6 +40,8 @@ export interface BoxmanModel {
   /** Bends the body to `pose`, in the group's frame, over the clip that is playing: how a
    * horse is ridden, which no clip covers. Holds until the next `update`. */
   ride(pose: RiderPose, weight: number): void;
+  /** Puts the hands on what is held (riderRig.ts's reach), over the clip, as `ride` does. */
+  reach(right: Point, left: Point | null, weight: number): void;
   dispose(): void;
 }
 
@@ -114,6 +116,9 @@ export function loadBoxmanModel(url: string = CHARACTERS[DEFAULT_CHARACTER].url)
         },
         ride(pose, weight) {
           rider?.apply(pose, weight);
+        },
+        reach(right, left, weight) {
+          rider?.reach(right, left, weight);
         },
         dispose() {
           mixer.stopAllAction();

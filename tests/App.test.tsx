@@ -2,7 +2,7 @@ import { act, fireEvent, render as renderPage, screen, waitFor, within } from '@
 import type { CombatReading } from '@/game/combat/combatSystem';
 import type { FuelReading } from '@/game/vehicles/fuel';
 import type { CombatSound } from '@/game/audio/combatSounds';
-import { newGameInventory, type Inventory } from '@/game/inventory/inventory';
+import { INVENTORY_SLOTS, newGameInventory, type Inventory } from '@/game/inventory/inventory';
 import { INVENTORY_SAVE_STORAGE_KEY, loadInventory, saveInventory } from '@/game/inventory/inventorySave';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App';
@@ -141,6 +141,7 @@ const runtime = {
   addLookDelta: vi.fn(),
   selectWeapon: vi.fn(),
   cycleWeapon: vi.fn(),
+  toggleScope: vi.fn(),
   setTrigger: vi.fn(),
   setEnemies: vi.fn(),
   toggleHeadlights: vi.fn(),
@@ -1657,16 +1658,16 @@ describe('App', () => {
   it('starts the runtime from the saved inventory, and saves what it reports', () => {
     vi.useFakeTimers();
     try {
-      const saved: Inventory = [{ item: 'crowbar', count: 1 }, { item: 'pistol', count: 1 }, ...Array(10).fill(null)];
+      const saved: Inventory = [{ item: 'crowbar', count: 1 }, { item: 'pistol', count: 1 }, ...Array(INVENTORY_SLOTS - 2).fill(null)];
       saveInventory(localStorage, saved);
       render(<App />);
       expect(captured.initialInventory).toEqual(saved);
-      const next: Inventory = [{ item: 'crowbar', count: 1 }, null, { item: 'water', count: 1 }, ...Array(9).fill(null)];
+      const next: Inventory = [{ item: 'crowbar', count: 1 }, null, { item: 'water', count: 1 }, ...Array(INVENTORY_SLOTS - 3).fill(null)];
       act(() => { captured.onInventory?.(next); });
       act(() => { vi.advanceTimersByTime(STAMINA_SAVE_INTERVAL_MS); });
       expect(loadInventory(localStorage)).toEqual(next);
       // One inside the interval is flushed when the page goes.
-      const last: Inventory = [null, null, { item: 'water', count: 1 }, ...Array(9).fill(null)];
+      const last: Inventory = [null, null, { item: 'water', count: 1 }, ...Array(INVENTORY_SLOTS - 3).fill(null)];
       act(() => { captured.onInventory?.(last); });
       act(() => { window.dispatchEvent(new Event('pagehide')); });
       expect(loadInventory(localStorage)).toEqual(last);
@@ -1678,7 +1679,7 @@ describe('App', () => {
   it('erases a carried inventory on NEW GAME, even with nothing else saved', () => {
     // Only the inventory: a player who started from the map, searched a station and came
     // back has no story or stamina for the start screen to see.
-    saveInventory(localStorage, [{ item: 'crowbar', count: 1 }, { item: 'pistol', count: 1 }, ...Array(10).fill(null)]);
+    saveInventory(localStorage, [{ item: 'crowbar', count: 1 }, { item: 'pistol', count: 1 }, ...Array(INVENTORY_SLOTS - 2).fill(null)]);
     showTitle();
     render(<App />);
     startNewGame();
@@ -1725,7 +1726,7 @@ describe('App', () => {
     expect(runtime.setTrigger).not.toHaveBeenCalledWith(true);
   });
 
-  it('draws weapons with 1, 2 and 3 on foot only, and switches enemies with K', () => {
+  it('draws a weapon with each of 1 to 8 on foot only, and switches enemies with K', () => {
     render(<App />);
     expect(runtime.setEnemies).toHaveBeenLastCalledWith(false);
     act(() => { captured.onMode?.('bus'); });
@@ -1734,17 +1735,32 @@ describe('App', () => {
     act(() => { captured.onMode?.('foot'); });
     fireEvent.keyDown(window, { key: '1' });
     fireEvent.keyDown(window, { key: '3' });
-    expect(runtime.selectWeapon.mock.calls).toEqual([['crowbar'], ['shotgun']]);
+    fireEvent.keyDown(window, { key: '5' });
+    fireEvent.keyDown(window, { key: '8' });
+    fireEvent.keyDown(window, { key: '9' });
+    expect(runtime.selectWeapon.mock.calls).toEqual([['crowbar'], ['shotgun'], ['sniper'], ['chainsaw']]);
     fireEvent.keyDown(window, { key: 'k' });
     expect(runtime.setEnemies).toHaveBeenLastCalledWith(true);
     fireEvent.keyDown(window, { key: 'k' });
     expect(runtime.setEnemies).toHaveBeenLastCalledWith(false);
   });
 
+  it('looks through the scope with Q or the right button, on foot only', () => {
+    render(<App />);
+    act(() => { captured.onMode?.('car'); });
+    fireEvent.keyDown(window, { key: 'q' });
+    expect(runtime.toggleScope).not.toHaveBeenCalled();
+    act(() => { captured.onMode?.('foot'); });
+    fireEvent.keyDown(window, { key: 'q' });
+    expect(runtime.toggleScope).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(screen.getByTestId('three-world'), { pointerId: 5, button: 2, clientX: 100, clientY: 100 });
+    expect(runtime.toggleScope).toHaveBeenCalledTimes(2);
+  });
+
   it('shows health and the weapon only while there is a fight', () => {
     render(<App />);
     const reading: CombatReading = {
-      weapon: null, hp: 100, maxHp: 100, enemiesOn: false, enemies: 0, kills: 0, destroyed: 0, ammo: null,
+      weapon: null, hp: 100, maxHp: 100, enemiesOn: false, enemies: 0, kills: 0, destroyed: 0, ammo: null, scoped: false,
     };
     act(() => { captured.onCombat?.(reading); });
     expect(screen.queryByRole('meter', { name: 'Health' })).toBeNull();
