@@ -51,12 +51,8 @@ The longest stretch without a yield, over all parks at seven places in town, wen
 ## Verification
 
 ```
-pnpm lint                           # 0 errors
-pnpm typecheck                      # clean
-pnpm test                           # 480 files; 5293 passed, 3 skipped, 1 failed: the new world
-                                    # test called a method that does not exist. Fixed, re-run
-                                    # alone: passed
-playwright test --grep @lean        # 13 passed
+pnpm check                          # 0 errors, 480 files, 5294 tests passed, 3 skipped
+playwright test --grep @lean        # 13 passed (before the last merge of main)
 ```
 
 Looked at in the running game at Vitabergsparken (18.0890, 59.3127) and Humlegården
