@@ -34,6 +34,7 @@ export function GameMenu({ actions, onPress }: {
             <span>{action.detail ?? short ?? label}</span>
             {shortcut ? <kbd aria-hidden="true">{shortcut}</kbd> : null}
             {action.waiting ? <span className="hud-badge" aria-hidden="true">{action.waiting}</span> : null}
+            {action.open ? <span className="hud-badge is-open" aria-hidden="true">{action.open}</span> : null}
           </button>
         );
       })}
