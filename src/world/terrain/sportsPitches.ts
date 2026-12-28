@@ -385,29 +385,44 @@ ${shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fr
   return material;
 }
 
-/** Instanced goal frames, tennis nets, and basketball hoops for pitches within range. */
-export function createPitchEquipmentGroup(
+/** What a goal is drawn from and collides as (propProfiles.ts), in metres. */
+export const GOAL_SHAPE = { height: 2.44, depth: 1.6, postRadius: 0.06 } as const;
+/** The same of a basket: how far in front of its pole the board and the ring stand, their
+ * middles' heights, and the board's size. */
+export const HOOP_SHAPE = {
+  poleHeight: 3.4, poleRadius: 0.09,
+  boardOut: 0.42, boardY: 3.25, boardDepth: 0.08, boardHeight: 1.05, boardWidth: 1.8,
+  ringOut: 0.72, ringY: 3.02, ringRadius: 0.24, ringTube: 0.028,
+} as const;
+
+/** A placement on the ground it stands on. */
+export type StandingEquipment = PitchEquipmentPlacement & { y: number };
+export interface PitchEquipment {
+  goals: StandingEquipment[];
+  nets: StandingEquipment[];
+  hoops: StandingEquipment[];
+}
+
+/** The equipment within `radius` of `anchor`, in the order its instances are drawn in. */
+export function pitchEquipmentWithin(
   pitches: readonly PlannedPitch[],
   anchor: LocalPoint,
   radius: number,
   groundAt: (x: number, z: number) => number,
-): THREE.Group | null {
-  const radiusSq = radius * radius;
-  const goals: PitchEquipmentPlacement[] = [];
-  const nets: PitchEquipmentPlacement[] = [];
-  const hoops: PitchEquipmentPlacement[] = [];
-
+): PitchEquipment {
+  const equipment: PitchEquipment = { goals: [], nets: [], hoops: [] };
   for (const pitch of pitches) {
     for (const item of pitch.equipment) {
-      const dx = item.x - anchor.x;
-      const dz = item.z - anchor.z;
-      if (dx * dx + dz * dz > radiusSq) continue;
-      if (item.kind === 'soccer-goal') goals.push(item);
-      else if (item.kind === 'tennis-net') nets.push(item);
-      else hoops.push(item);
+      if ((item.x - anchor.x) ** 2 + (item.z - anchor.z) ** 2 > radius * radius) continue;
+      const list = item.kind === 'soccer-goal' ? equipment.goals : item.kind === 'tennis-net' ? equipment.nets : equipment.hoops;
+      list.push({ ...item, y: groundAt(item.x, item.z) });
     }
   }
+  return equipment;
+}
 
+/** Instanced goal frames, tennis nets, and basketball hoops. */
+export function createPitchEquipmentGroup({ goals, nets, hoops }: PitchEquipment): THREE.Group | null {
   if (!goals.length && !nets.length && !hoops.length) return null;
   const group = new THREE.Group();
   group.name = 'world:pitch-props';
@@ -420,7 +435,7 @@ export function createPitchEquipmentGroup(
   if (goals.length) {
     // Two posts + one crossbar per goal in one white metal InstancedMesh (3 instances per goal)
     // and one translucent net box per goal.
-    const postGeo = new THREE.CylinderGeometry(0.06, 0.06, 1, 6);
+    const postGeo = new THREE.CylinderGeometry(GOAL_SHAPE.postRadius, GOAL_SHAPE.postRadius, 1, 6);
     const frameMat = new THREE.MeshStandardMaterial({ color: 0xf4f4f2, roughness: 0.45 });
     const frames = new THREE.InstancedMesh(postGeo, frameMat, goals.length * 3);
     frames.name = 'world:pitch-props:goals';
@@ -430,13 +445,12 @@ export function createPitchEquipmentGroup(
     const goalNets = new THREE.InstancedMesh(netGeo, netMat, goals.length);
     goalNets.name = 'world:pitch-props:goal-nets';
 
-    const goalHeight = 2.44;
-    const goalDepth = 1.6;
+    const { height: goalHeight, depth: goalDepth } = GOAL_SHAPE;
     const crossQuat = new THREE.Quaternion();
     const rotX90 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
 
     goals.forEach((goal, i) => {
-      const y = groundAt(goal.x, goal.z);
+      const y = goal.y;
       const halfW = goal.width * 0.5;
       const cos = Math.cos(goal.yaw);
       const sin = Math.sin(goal.yaw);
@@ -480,9 +494,8 @@ export function createPitchEquipmentGroup(
     mesh.name = 'world:pitch-props:tennis-nets';
     mesh.castShadow = true;
     nets.forEach((net, i) => {
-      const y = groundAt(net.x, net.z);
       quat.setFromAxisAngle(up, -net.yaw);
-      pos.set(net.x, y + 0.5, net.z);
+      pos.set(net.x, net.y + 0.5, net.z);
       scale.set(1, 1, net.width);
       matrix.compose(pos, quat, scale);
       mesh.setMatrixAt(i, matrix);
@@ -492,40 +505,40 @@ export function createPitchEquipmentGroup(
   }
 
   if (hoops.length) {
-    const poleGeo = new THREE.CylinderGeometry(0.08, 0.09, 3.4, 6);
+    const poleGeo = new THREE.CylinderGeometry(0.08, HOOP_SHAPE.poleRadius, HOOP_SHAPE.poleHeight, 6);
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x3b4248, roughness: 0.65 });
     const poles = new THREE.InstancedMesh(poleGeo, poleMat, hoops.length);
     poles.name = 'world:pitch-props:hoop-poles';
     poles.castShadow = true;
 
-    const boardGeo = new THREE.BoxGeometry(0.08, 1.05, 1.8);
+    const boardGeo = new THREE.BoxGeometry(HOOP_SHAPE.boardDepth, HOOP_SHAPE.boardHeight, HOOP_SHAPE.boardWidth);
     const boardMat = new THREE.MeshStandardMaterial({ color: 0xf2f0ea, roughness: 0.45 });
     const boards = new THREE.InstancedMesh(boardGeo, boardMat, hoops.length);
     boards.name = 'world:pitch-props:hoop-boards';
     boards.castShadow = true;
 
-    const rimGeo = new THREE.TorusGeometry(0.24, 0.028, 5, 10);
+    const rimGeo = new THREE.TorusGeometry(HOOP_SHAPE.ringRadius, HOOP_SHAPE.ringTube, 5, 10);
     rimGeo.rotateX(Math.PI / 2);
     const rimMat = new THREE.MeshStandardMaterial({ color: 0xd94b26, roughness: 0.5 });
     const rims = new THREE.InstancedMesh(rimGeo, rimMat, hoops.length);
     rims.name = 'world:pitch-props:hoop-rims';
 
     hoops.forEach((hoop, i) => {
-      const y = groundAt(hoop.x, hoop.z);
+      const y = hoop.y;
       const cos = Math.cos(hoop.yaw);
       const sin = Math.sin(hoop.yaw);
       quat.setFromAxisAngle(up, -hoop.yaw);
       scale.set(1, 1, 1);
 
-      pos.set(hoop.x, y + 1.7, hoop.z);
+      pos.set(hoop.x, y + HOOP_SHAPE.poleHeight / 2, hoop.z);
       matrix.compose(pos, quat, scale);
       poles.setMatrixAt(i, matrix);
 
-      pos.set(hoop.x + cos * 0.42, y + 3.25, hoop.z + sin * 0.42);
+      pos.set(hoop.x + cos * HOOP_SHAPE.boardOut, y + HOOP_SHAPE.boardY, hoop.z + sin * HOOP_SHAPE.boardOut);
       matrix.compose(pos, quat, scale);
       boards.setMatrixAt(i, matrix);
 
-      pos.set(hoop.x + cos * 0.72, y + 3.02, hoop.z + sin * 0.72);
+      pos.set(hoop.x + cos * HOOP_SHAPE.ringOut, y + HOOP_SHAPE.ringY, hoop.z + sin * HOOP_SHAPE.ringOut);
       matrix.compose(pos, quat, scale);
       rims.setMatrixAt(i, matrix);
     });
