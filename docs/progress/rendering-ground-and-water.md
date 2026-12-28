@@ -2,21 +2,22 @@
 
 Part of the [progress folder](README.md). 
 
-- **Grass blades round the player, in a wind that changes** (2026-12-27,
-  `terrain/grassPatches.ts`, `terrain/grassTufts.ts`, `render/wind.ts`; the first version was
-  2026-11-29's). On by default, a setting ("Grass"), never at the performance tier. The ground
-  within 1.4 m of a player on foot is planted in 1 m patches, 1.5 m ahead, as it comes within reach, a slice a frame,
-  and what is drawn is one instanced draw of the tufts in view: some 1,270 on open ground, four
-  triangles each, none at all on a bare street. They get shorter and thin out away from the player, and
-  their colour goes over into the ground's. How tall and how many go by the surface
-  (`SurfacePattern.tufts`: a mown lawn short, a meadow long, a wood sparse, a lawn's patches in
-  the yards), none on roads, paving, buildings or water. They part round the player's feet. A low
-  automatic quality draws them to 0.8 m. In a vehicle or on the horse there are none (`setOnFoot`).
-  Sliders set its size, height, density, blade width, wind and contrast, without a rebuild. Area
-  takes it from 0.3 to 42 m out with the blades as they are, thinner far out where the whole would
-  be over 40,960 tufts (`fullFor`), and it stands round the camera instead where "Grass around" says
-  so. Its wind has a strength and a speed of its own (`grassWind`, `grassWindSpeed`). One wind for the world, wandering and gusting as a
-  pure function of the clock; on High its gusts roll across a meadow's colour past the blades.
+- **A field of grass round the player, in a wind that changes** (2026-12-28, after Breath of the
+  Wild; `terrain/grassPatches.ts`, `terrain/grassTufts.ts`, `render/wind.ts`). On by default, a
+  setting ("Grass"), never at the performance tier. The ground within 16 m of a player on foot is
+  planted in 2 m patches as it comes within reach, a slice a frame, and what is drawn is one
+  instanced draw of the tufts in view: some 4,100 on open ground, eight triangles each, none at all
+  on a bare street. Blades are broad and knee-high in a meadow, a little lower in a park, mown on a
+  pitch, dark at the root and yellow green at the tip, and the gusts roll through them as pale
+  bands. They get shorter and thin out away from the player, and their colour goes over into the
+  ground's. How tall and how many go by the surface (`SurfacePattern.tufts`), none on roads,
+  paving, buildings or water. They part round the player's feet. A low automatic quality draws them
+  to 9.6 m. In a vehicle or on the horse there are none (`setOnFoot`). Sliders set its size, area
+  (1.6 to 48 m), height, density, blade width, wind, wind speed and contrast without a rebuild; at
+  most 20,480 tufts are drawn, thinner far out where the whole would be more (`fullFor`). It stands
+  round the camera instead where "Grass around" says so. One wind for the world, wandering and
+  gusting as a pure function of the clock; on High its gusts roll across a meadow's colour past the
+  blades.
 - **The ground and its landuse have patches, stripes, plots and flowers** (2026-11-28,
   `terrain/surfacePattern.ts`). A world-space tint in the shader the ground and every landuse
   polygon share, per kind and per OSM tag under the class (`WorldArea.cover`: a `grass` is a
