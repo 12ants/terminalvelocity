@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addEnemy, createEnemyDirector, damageEnemy, endNight, ENEMY_SPECS, stepEnemies, type EnemyKind, type EnemyTarget, type EnemyWorld,
 } from '@/game/combat/enemies';
-import { STALKER, WOLF } from '@/game/combat/nightMinds';
+import { HAZMAT, STALKER, WOLF } from '@/game/combat/nightMinds';
 
 const DT = 1 / 60;
 const flat: EnemyWorld = { groundAt: () => 0, move: (_y, _x, _z, toX, toZ) => ({ x: toX, z: toZ }) };
@@ -91,11 +91,34 @@ describe('a wolf', () => {
   });
 });
 
-it('day fells the dead and the stalkers, uncounted, and sends the wolves off', () => {
+describe('a hazmat man', () => {
+  it('walks his round until he sees the walker, then comes on and keeps hitting', () => {
+    const { enemy, target, run, damage } = stage('hazmat', HAZMAT.notice + 15, 0);
+    run(2);
+    expect(enemy.mood).toBe('roam');
+    target.z = enemy.z - HAZMAT.notice + 1;
+    target.x = enemy.x;
+    run(12);
+    expect(enemy.mood).toBe('rush');
+    expect(damage()).toBeGreaterThanOrEqual(ENEMY_SPECS.hazmat.contactDamage * 2);
+  });
+
+  it('comes when hurt from afar, and gives up one who gets well away', () => {
+    const { director, enemy, target, run, now } = stage('hazmat', 30, 0);
+    damageEnemy(director, enemy, 100, 0, 1, 0, now());
+    expect(enemy.mood).toBe('rush');
+    target.z = enemy.z - HAZMAT.loseRange - 5;
+    run(0.1);
+    expect(enemy.mood).toBe('roam');
+  });
+});
+
+it('day fells the dead and the stalkers, uncounted, and sends the wolves and hazmat men off', () => {
   const director = createEnemyDirector();
-  const [zombie, stalker, wolf, bearman] = (['zombie', 'stalker', 'wolf', 'bearman'] as const).map((kind) => addEnemy(director, 0, 0, 20, 0, 0, 0, kind));
+  const [zombie, stalker, wolf, bearman, hazmat] = (['zombie', 'stalker', 'wolf', 'bearman', 'hazmat'] as const).map((kind) => addEnemy(director, 0, 0, 20, 0, 0, 0, kind));
   endNight(director, 3);
   expect([zombie.diedAt, stalker.diedAt, wolf.diedAt, bearman.diedAt]).toEqual([3, 3, null, null]);
-  expect(wolf.mood).toBe('away');
+  expect(hazmat.diedAt).toBeNull();
+  expect([wolf.mood, hazmat.mood]).toEqual(['away', 'away']);
   expect(director.kills).toBe(0);
 });

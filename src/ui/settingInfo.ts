@@ -352,7 +352,7 @@ export const SETTING_INFO = {
   },
   enemies: {
     impact: 'low',
-    what: 'Bearmen with axes that come after you when you are on foot. At night, zombies by graveyards, works and railways, and stalkers and wolves in woods and parks.',
+    what: 'Bearmen with axes that come after you when you are on foot. At night, zombies by graveyards, works and railways, men in hazmat suits round the works, railways and hospitals, and stalkers and wolves in woods and parks.',
     cost: 'A few more things to move and draw while they are near. Not measured.',
   },
   devMode: {
