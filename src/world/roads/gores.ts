@@ -15,7 +15,7 @@ import { hypot2 } from '@/world/hypot';
 import type { LocalPoint } from '@/world/types';
 import { bufferPolylines, cleanPaths, differencePaths, fillSmallHoles, offsetPaths, polygonArea, polygonPaths, toPolygons, unionPaths, type ClipPaths, type Polygon, type SmallHole } from './polygonOps';
 import { CLOSE_RADIUS, ISLAND, pointInPolygons, type SurfaceWay } from './roadSurface';
-import type { TunnelWallLine } from './tunnelPlan';
+import type { TunnelPlan, TunnelWallLine } from './tunnelPlan';
 import { triangulateOnGroundJob, type SurfaceTriangles } from './roadSurfaceMesh';
 
 /** What is paved over on a deck: as on the ground, and a round one too. A small round island
@@ -100,7 +100,7 @@ export interface CuttingGore<T> {
   way: T;
   polygons: Polygon[];
   surface: SurfaceTriangles;
-  /** Whether (x, z) is in it, or in the lanes of the street it opens from: no place for a wall. */
+  /** Whether (x, z) is in it: no place for a wall. */
   covers(x: number, z: number): boolean;
 }
 
@@ -173,7 +173,7 @@ export function* cuttingGoresJob<T extends SunkWay>(
         way: first,
         polygons,
         surface,
-        covers: (x, z) => pointInPolygons(grown, x, z) || streets.some(({ points, halfWidth }) => closestAlong(points, x, z).distance < halfWidth),
+        covers: (x, z) => pointInPolygons(grown, x, z),
       });
     }
     yield;
@@ -181,12 +181,38 @@ export function* cuttingGoresJob<T extends SunkWay>(
   return found;
 }
 
-/** The walls of a cutting without what of them stands in a gap between two of its roads. */
-export function wallsOutsideGores(walls: readonly TunnelWallLine[], gores: ReadonlyArray<Pick<CuttingGore<unknown>, 'covers'>>): TunnelWallLine[] {
-  if (gores.length === 0) return walls.slice();
-  return walls.flatMap((wall) => {
+/**
+ * Whether (x, z) is in the lanes of a street that a road of `sunk` leaves on its way down. The
+ * road is level that far (levelLandingsJob), and its cutting begins at the street's edge.
+ */
+export function streetsLeft(sunk: readonly SunkWay[], ways: readonly SurfaceWay[]): (x: number, z: number) => boolean {
+  const streets = streetsBeside(ways, sunk.map(({ line }) => line[0])).map(({ points, halfWidth }) => {
+    const box = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    for (const { x, z } of points) {
+      box.minX = Math.min(box.minX, x - halfWidth);
+      box.maxX = Math.max(box.maxX, x + halfWidth);
+      box.minZ = Math.min(box.minZ, z - halfWidth);
+      box.maxZ = Math.max(box.maxZ, z + halfWidth);
+    }
+    return { points, halfWidth, box };
+  });
+  return (x, z) => streets.some(({ points, halfWidth, box }) => x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ
+    && closestAlong(points, x, z).distance < halfWidth);
+}
+
+/** How far a cutting's floor is let down where a street lies over it, metres: out of sight, and
+ * still there under the street's edge, which has nothing else under it. */
+const UNDER_STREET = 0.5;
+
+/**
+ * A cutting's walls without what of them stands where `covers` says there is road, and its
+ * floors let down there. The shoulder beside the road down lay as a slab across the lanes of
+ * the roundabout at Nackarondellen, which slope to it, with a stub of wall at its end.
+ */
+export function clearOfRoad<P extends Pick<TunnelPlan, 'walls' | 'floors'>>(plan: P, covers: (x: number, z: number) => boolean): void {
+  plan.walls = plan.walls.flatMap((wall) => {
     if (wall.kind !== 'cutting') return [wall];
-    const inside = wall.points.map(({ x, z }) => gores.some((gore) => gore.covers(x, z)));
+    const inside = wall.points.map(({ x, z }) => covers(x, z));
     if (!inside.includes(true)) return [wall];
     const kept: TunnelWallLine[] = [];
     for (let from = 0; from < inside.length; from += 1) {
@@ -200,6 +226,19 @@ export function wallsOutsideGores(walls: readonly TunnelWallLine[], gores: Reado
       from = to;
     }
     return kept;
+  });
+  plan.floors = plan.floors.map((floor) => {
+    if (floor.kind !== 'cutting') return floor;
+    const { points, halfWidth, roadHalfWidth, heights } = floor;
+    const drops = ([-1, 1] as const).map((side) => points.map((point, index) => {
+      const a = points[Math.max(0, index - 1)];
+      const b = points[Math.min(points.length - 1, index + 1)];
+      const length = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      const off = (side * (halfWidth + roadHalfWidth)) / 2;
+      // Across the road as the plan has it: +1 is to the right of the way it runs.
+      return covers(point.x - ((b.z - a.z) / length) * off, point.z + ((b.x - a.x) / length) * off) ? UNDER_STREET : 0;
+    }));
+    return drops.some((side) => side.some((drop) => drop > 0)) ? { ...floor, heights: heights.slice(), drops: [drops[0], drops[1]] } : floor;
   });
 }
 

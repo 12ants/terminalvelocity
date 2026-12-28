@@ -215,6 +215,9 @@ export interface TunnelFloor extends Omit<TunnelCeiling, 'edgeHeights'> {
    * a step apart the shoulder of the upper falls to the lower. Level, it lay over the lower
    * one's, and showed through the pavement between the two. */
   edgeHeights?: [number[], number[]];
+  /** How much lower than that its -1 and +1 strips lie at each point: under a street the road
+   * leaves (gores.ts's clearOfRoad). */
+  drops?: [number[], number[]];
 }
 
 export interface TunnelEnd {

@@ -23,7 +23,7 @@ import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
 import { setClipAnswers } from '@/world/roads/clipAnswers';
 import { bakeLanduseLevels, bakeTile, doorPavingKey, type SurfaceBake, type SurfaceBakeFile } from '@/world/roads/surfaceBake';
 import { besideRoundabout, findRoundaboutsJob, islandAreas, liesOnGround, type Roundabout } from '@/world/roads/roundabouts';
-import { cuttingGoresJob, wallsOutsideGores, type CuttingGore, type SunkWay } from '@/world/roads/gores';
+import { clearOfRoad, cuttingGoresJob, streetsLeft, type CuttingGore, type SunkWay } from '@/world/roads/gores';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { cuttingWalksJob } from '@/world/roads/cuttingWalks';
 import { approachPavementsJob } from '@/world/roads/approachPavements';
@@ -2527,10 +2527,11 @@ export function createThreeWorld(
     return index;
   }
 
-  /** The gaps between the roads that go down into cuttings side by side (gores.ts). */
+  /** The gaps between the roads that go down into cuttings side by side, and where the streets
+   * those leave have their lanes (gores.ts). */
   function* cuttingGoresFor(
     roads: readonly WorldRoad[], profiles: ReadonlyMap<string, RoadElevationProfile>, terrain: TerrainIndex,
-  ): Generator<void, Array<CuttingGore<SunkWay & { road: WorldRoad }>>, void> {
+  ): Generator<void, { gores: Array<CuttingGore<SunkWay & { road: WorldRoad }>>; inStreet: (x: number, z: number) => boolean }, void> {
     const streets: SurfaceWay[] = [];
     const sunk: Array<SunkWay & { road: WorldRoad }> = [];
     for (const road of roads) {
@@ -2556,8 +2557,10 @@ export function createThreeWorld(
       if (sunk.length === before) streets.push({ points: road.points, halfWidth: road.width / 2, layer: 'carriageway', pavement: 0 });
     }
     yield;
-    if (sunk.length < 2) return [];
-    return yield* cuttingGoresJob(sunk, streets, (x, z) => roadGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, terrain));
+    if (sunk.length === 0) return { gores: [], inStreet: () => false };
+    const inStreet = streetsLeft(sunk, streets);
+    yield;
+    return { gores: yield* cuttingGoresJob(sunk, streets, (x, z) => roadGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, terrain)), inStreet };
   }
 
   /** The snapshot's roundabouts (roundabouts.ts), found once for as long as its roads are. */
@@ -4240,9 +4243,11 @@ export function createThreeWorld(
         });
         if (plan.runs.length) {
           // What lies between two roads that part on their way down is road, not ground.
-          cuttingGores = yield* cuttingGoresFor(visibleRoads, builtProfiles, terrainIndex());
+          const parting = yield* cuttingGoresFor(visibleRoads, builtProfiles, terrainIndex());
+          cuttingGores = parting.gores;
+          clearOfRoad(plan, (x, z) => parting.inStreet(x, z) || cuttingGores.some((gore) => gore.covers(x, z)));
+          yield;
           if (cuttingGores.length) {
-            plan.walls = wallsOutsideGores(plan.walls, cuttingGores);
             plan.cuttings = unionPaths([...plan.cuttings, ...cuttingGores.flatMap(({ polygons }) => polygons.flatMap(({ outer, holes }) => polygonPaths(outer, holes)))]);
             yield;
           }
