@@ -4,6 +4,7 @@ import { railCorridorWidth } from '@/world/rails/railStyle';
 import { RAIL_THROAT_DEPTH } from '@/world/roads/tunnelPlan';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildBuildingGeometry, buildRoadGeometry, buildRoofGeometry, buildShallowsGeometry, buildShorelineGeometry, createThreeWorld as createWorld, DEFAULT_WORLD_FEATURES, MAX_BUILDING_DRAW_DISTANCE, MAX_TERRAIN_DRAW_DISTANCE, roadRenderOrder, roadSurfaceElevation } from '@/world/threeWorld';
+import { roadMeshRenderOrder } from '@/world/roads/roadStyle';
 import { buildTerrainIndex, computeTerrainClearance, DEFAULT_TERRAIN_SETTINGS, terrainHeightAt, terrainRampProfile, WATER_SURFACE_EPSILON } from '@/world/terrain/terrain';
 import { buildWaterIndex, WATER_SHELF_WIDTH, waterSampleAtXZ } from '@/world/terrain/waterIndex';
 import { buildParkGeometry } from '@/world/terrain/terrainGeometry';
@@ -5222,7 +5223,11 @@ describe('OSM2World world richness', () => {
     }];
     world.replace(data);
 
-    expect(scene.getObjectByName('world:pitch-markings:lines')).toBeInstanceOf(THREE.Mesh);
+    const lines = scene.getObjectByName('world:pitch-markings:lines') as THREE.Mesh;
+    expect(lines).toBeInstanceOf(THREE.Mesh);
+    // Blended like the roads, so it is the order that keeps a road over a pitch clear of them.
+    expect((lines.material as THREE.Material).transparent).toBe(true);
+    expect(lines.renderOrder).toBeLessThan(roadMeshRenderOrder('path', false));
     const pitchProps = scene.getObjectByName('world:pitch-props');
     expect(pitchProps).toBeDefined();
     expect(scene.getObjectByName('world:pitch-props:goals')).toBeInstanceOf(THREE.InstancedMesh);

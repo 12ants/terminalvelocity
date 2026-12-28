@@ -167,7 +167,7 @@ import { bentSheet, fallingRivers, fallingRiversJob, withShortEdges } from '@/wo
 import { lowerWaters, waterSurfaceHeightsJob } from '@/world/terrain/waterLevels';
 import { waterOpeningFor } from '@/world/terrain/waterOpening';
 import { buildWaterwaysGeometryJob } from '@/world/terrain/waterways';
-import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
+import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, createPitchLineMaterial, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
 import { elevationSamplerFor } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
 import { buildElevatedGroundJob, groundFineBounds, groundFineReach } from '@/world/terrain/groundMesh';
@@ -245,7 +245,7 @@ import { islandSidewalkPieceJob, refugesOf, type CrossingIsland } from '@/world/
 import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, paintSlopes, planDeckSheetsJob, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/terrainGeometry';
 import { WALLS_RENDER_ORDER } from '@/world/render/drawOrder';
-import { applyGroundSurfacePull, LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
+import { LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
 import { buildGroundBlendJob, createGroundBlendUniforms, hasOwnEdge, showGroundBlend, type BlendArea, type GroundBlend } from '@/world/terrain/groundBlend';
 import { landuseLevelsJob } from '@/world/terrain/landuseLevels';
 import { polygonArea } from '@/world/orientedRect';
@@ -5494,11 +5494,11 @@ export function createThreeWorld(
           markingsGeo = draped;
         }
         if (markingsGeo && markingsGeo.getAttribute('position').count > 0) {
-          const material = applyGroundSurfacePull(new THREE.MeshStandardMaterial({ color: 0xf4f2ea, roughness: 0.9 }));
-          const mesh = new THREE.Mesh(markingsGeo, material);
+          const mesh = new THREE.Mesh(markingsGeo, createPitchLineMaterial());
           mesh.name = 'world:pitch-markings:lines';
           mesh.castShadow = false;
           mesh.receiveShadow = true;
+          // Over the ground and the water's sheets, under every road (roadStyle.ts).
           mesh.renderOrder = 39;
           group('pitch-markings').add(mesh);
         } else {

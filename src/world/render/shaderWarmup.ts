@@ -50,6 +50,11 @@ const SHADER_WARMUP_WORLD: WorldData = {
     },
     { id: 'warmup-pier', kind: 'pier', width: 3, points: [{ x: -62, z: 40 }, { x: -85, z: 40 }] },
   ],
+  // For a pitch's lines, which have a shader of their own.
+  parks: [
+    ...PROCEDURAL_SAMPLE_WORLD.parks,
+    { id: 'warmup-pitch', kind: 'pitch', rings: [[{ x: -80, z: -100 }, { x: -20, z: -100 }, { x: -20, z: -65 }, { x: -80, z: -65 }]] },
+  ],
 };
 
 /** Milliseconds of the warm-up build per tick: well inside a frame, since the curtain

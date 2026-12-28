@@ -41,6 +41,17 @@ describe('sportsPitches', () => {
     const markings = buildPitchMarkingsGeometry(plans, () => 0);
     expect(markings).not.toBeNull();
     expect(markings!.index!.count).toBeGreaterThan(100);
+    // Single-sided paint: a line wound the other way faces the ground and is never drawn.
+    const position = markings!.getAttribute('position');
+    const index = markings!.index!;
+    let facingDown = 0;
+    for (let corner = 0; corner < index.count; corner += 3) {
+      const [a, b, c] = [0, 1, 2].map((step) => index.getX(corner + step));
+      const up = (position.getZ(b) - position.getZ(a)) * (position.getX(c) - position.getX(a))
+        - (position.getX(b) - position.getX(a)) * (position.getZ(c) - position.getZ(a));
+      if (up <= 0) facingDown += 1;
+    }
+    expect(facingDown).toBe(0);
     markings!.dispose();
 
     const group = createPitchEquipmentGroup(plans, { x: 0, z: 0 }, 300, () => 0);
