@@ -10,7 +10,7 @@ import { RAIN_RINGS_GLSL, WET_UNIFORMS } from './wetness';
 
 const GRASS_LIKE_KINDS = new Set([
   'park', 'garden', 'grass', 'grassland', 'meadow', 'recreation_ground', 'allotments',
-  'pitch', 'village_green', 'dog_park', 'playground', 'golf_course', 'cemetery',
+  'pitch', 'village_green', 'dog_park', 'golf_course', 'cemetery',
   'grave_yard', 'heath',
 ]);
 

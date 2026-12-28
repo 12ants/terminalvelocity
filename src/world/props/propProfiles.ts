@@ -23,6 +23,7 @@ import { colliderVolume } from '@/physics/rigidBody';
 import { box, collider, type Collider } from '@/physics/types';
 import { NO_SIGN_SHAPE } from './noSigns';
 import { FENCE_HEIGHT } from './parkFences';
+import { GOAL_SHAPE, HOOP_SHAPE } from '@/world/terrain/sportsPitches';
 import type { PropPieceSpec } from './propRegistry';
 import {
   SHELTER_BENCH_DEPTH,
@@ -46,7 +47,9 @@ export type PropKind =
   | 'mast'
   | 'no-sign'
   | 'railing'
-  | 'park-fence';
+  | 'park-fence'
+  | 'goal'
+  | 'hoop';
 
 interface PropProfile {
   colliders: Collider[];
@@ -107,6 +110,11 @@ const KINDS: Record<PropKind, KindProfile> = {
   railing: { density: 600, anchorPerKg: 0, minAnchor: 10_000, friction: 0.6, restitution: 0.05 },
   // Knee high, on two thin posts in a lawn: any car at all takes it along, and nobody on foot.
   'park-fence': { density: 260, anchorPerKg: 0, minAnchor: 2_500, friction: 0.6, restitution: 0.05 },
+  // A tubular frame with a net on it, counted as the thick panels it collides as: about 170 kg,
+  // and only pegged down, so a car at 15 km/h has it over.
+  goal: { density: 34, anchorPerKg: 0, minAnchor: 6_000, friction: 0.6, restitution: 0.1 },
+  // A steel pole in a concrete foot, as a lamp's is.
+  hoop: { density: 420, anchorPerKg: 0, minAnchor: 8_000, friction: 0.5, restitution: 0.12 },
 };
 
 /**
@@ -130,6 +138,8 @@ const HITBOX_MARGIN: Readonly<Record<PropKind, number>> = {
   fountain: 0,
   railing: 0,
   'park-fence': 0,
+  goal: 0,
+  hoop: 0.12,
 };
 
 /** The colliders a standing prop is hit by: its drawn boxes widened by HITBOX_MARGIN. The
@@ -258,6 +268,45 @@ export function noSignPieces(): PropPieceSpec[] {
  * than its rails, or a car would be through it between two physics steps. */
 export function parkFenceColliders(length: number): Collider[] {
   return [collider(box(0.05, FENCE_HEIGHT / 2, length / 2), new THREE.Vector3(0, FENCE_HEIGHT / 2, 0))];
+}
+
+/**
+ * A goal `width` wide, its mouth toward local +x: open there, so it can be walked and driven
+ * into, and shut at the net's sides, back and top. One box for the lot would have been a wall
+ * across the mouth. The nets are as thick as a shelter's glass, for the same reason.
+ */
+export function goalColliders(width: number): Collider[] {
+  const { height, depth, postRadius } = GOAL_SHAPE;
+  const panel = SHELTER_PANEL_HALF_THICKNESS;
+  // The sides run from the front of the posts to the back net, their inner faces at the posts'.
+  const side = (across: number) => collider(
+    box((depth + postRadius) / 2, height / 2, panel),
+    new THREE.Vector3((postRadius - depth) / 2, height / 2, across * (width / 2 - postRadius + panel)),
+  );
+  return [
+    side(-1),
+    side(1),
+    // Between the sides, so that no volume is counted twice.
+    collider(box(panel, height / 2, width / 2 - postRadius), new THREE.Vector3(panel - depth, height / 2, 0)),
+    collider(
+      box((depth + postRadius) / 2 - panel, postRadius, width / 2 - postRadius),
+      new THREE.Vector3((postRadius - depth) / 2 + panel, height, 0),
+    ),
+  ];
+}
+
+/** A basket: the pole, the board, and the ring as the flat box round it. */
+export function hoopColliders(): Collider[] {
+  const shape = HOOP_SHAPE;
+  const ring = shape.ringRadius + shape.ringTube;
+  return [
+    collider(box(shape.poleRadius, shape.poleHeight / 2, shape.poleRadius), new THREE.Vector3(0, shape.poleHeight / 2, 0)),
+    collider(
+      box(SHELTER_PANEL_HALF_THICKNESS, shape.boardHeight / 2, shape.boardWidth / 2),
+      new THREE.Vector3(shape.boardOut, shape.boardY, 0),
+    ),
+    collider(box(ring, 0.04, ring), new THREE.Vector3(shape.ringOut, shape.ringY, 0)),
+  ];
 }
 
 export function mailboxColliders(): Collider[] {

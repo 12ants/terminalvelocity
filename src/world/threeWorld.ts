@@ -147,6 +147,7 @@ import {
   parkedCarColliders,
   parkedCarProps,
   parkFenceProps,
+  pitchEquipmentProps,
   placedIds,
   playgroundEquipmentProps,
   railingProps,
@@ -163,7 +164,7 @@ import {
   placePlaygroundEquipment,
 } from '@/world/props/osmProps';
 import {
-  createParkFenceInstances, createParkFenceMaterial, isFencedPark, planParkFenceJob, standingFences, type FenceSection,
+  createParkFenceInstances, createParkFenceMaterial, isFenced, planParkFenceJob, standingFences, type FenceSection,
 } from '@/world/props/parkFences';
 import { createRevealFade } from '@/world/render/revealFade';
 import { pointInRing, ringBounds, ringCentroid } from './geo';
@@ -173,7 +174,7 @@ import { bentSheet, fallingRivers, fallingRiversJob, withShortEdges } from '@/wo
 import { lowerWaters, waterSurfaceHeightsJob } from '@/world/terrain/waterLevels';
 import { waterOpeningFor } from '@/world/terrain/waterOpening';
 import { buildWaterwaysGeometryJob } from '@/world/terrain/waterways';
-import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, createPitchLineMaterial, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
+import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, createPitchLineMaterial, pitchEquipmentWithin, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
 import { elevationSamplerFor } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
 import { buildElevatedGroundJob, groundFineBounds, groundFineReach } from '@/world/terrain/groundMesh';
@@ -6146,35 +6147,15 @@ export function createThreeWorld(
           target.add(carGroup);
           street.props.push(...parkedCarProps(carGroup, parkedCars, atX, atZ));
         }
-        const playgroundItems = placePlaygroundEquipment({
-          parks: data.parks,
-          objects: nearObjects,
-          roads: streetRoads(),
-          buildings: data.buildings,
-          water: data.water,
-          anchor: streetAnchor,
-          radius: effective.buildingDistance,
-          groundAt,
-          occupancy,
-        });
-        const playgroundGroup = createPlaygroundEquipmentInstances(playgroundItems);
-        if (playgroundGroup) {
-          applyPropFade(playgroundGroup, furnitureLodFade);
-          target.add(playgroundGroup);
-          street.props.push(...playgroundEquipmentProps(playgroundGroup, playgroundItems, atX, atZ));
-        }
       }
       if (context.pitches.length) {
         yield;
-        const pitchEquipment = createPitchEquipmentGroup(
-          context.pitches,
-          streetAnchor,
-          propBuildRadius,
-          groundAt,
-        );
+        const equipment = pitchEquipmentWithin(context.pitches, streetAnchor, propBuildRadius, groundAt);
+        const pitchEquipment = createPitchEquipmentGroup(equipment);
         if (pitchEquipment) {
           applyPropFade(pitchEquipment, furnitureLodFade);
           target.add(pitchEquipment);
+          street.props.push(...pitchEquipmentProps(pitchEquipment, equipment, atX, atZ));
         }
       }
       const pools = createSwimmingPoolGroup(
@@ -6244,7 +6225,7 @@ export function createThreeWorld(
       // give way to it.
       const runs: FenceSection[][] = [];
       for (const park of data.parks) {
-        if (!isFencedPark(park)) continue;
+        if (!isFenced(park)) continue;
         const { minX, maxX, minZ, maxZ } = ringBounds(park.rings[0]);
         if (Math.hypot(Math.max(minX - atX, 0, atX - maxX), Math.max(minZ - atZ, 0, atZ - maxZ)) > propBuildRadius) continue;
         let fence = context.parkFences.get(park);
@@ -6279,6 +6260,27 @@ export function createThreeWorld(
           target.add(fenceInstances);
           street.props.push(...parkFenceProps(fenceInstances, fences, atX, atZ));
         }
+      }
+    }
+    if (options.streetFurniture && effective.secondaryDetails && data.parks.length) {
+      yield;
+      // After the fences: what is inside one keeps clear of it.
+      const playgroundItems = placePlaygroundEquipment({
+        parks: data.parks,
+        objects: nearObjects,
+        roads: streetRoads(),
+        buildings: data.buildings,
+        water: data.water,
+        anchor: streetAnchor,
+        radius: propBuildRadius,
+        groundAt: streetGroundAt,
+        occupancy,
+      });
+      const playgroundGroup = createPlaygroundEquipmentInstances(playgroundItems);
+      if (playgroundGroup) {
+        applyPropFade(playgroundGroup, furnitureLodFade);
+        target.add(playgroundGroup);
+        street.props.push(...playgroundEquipmentProps(playgroundGroup, playgroundItems, atX, atZ));
       }
     }
     if (mappedTreesPlaced.length || scatteredTrees.length) {

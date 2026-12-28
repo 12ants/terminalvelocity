@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import {
-  createParkFenceInstances, FENCE_HEIGHT, isFencedPark, planParkFence, standingFences, type FenceSection,
+  createParkFenceInstances, FENCE_HEIGHT, isFenced, planParkFence, standingFences, type FenceSection,
 } from '@/world/props/parkFences';
 import { parkFenceProps } from '@/world/props/registerWorldProps';
-import { PAVEMENT_WIDTH } from '@/world/roads/pavements';
+import { pavementWidthFor } from '@/world/roads/pavements';
 import type { LocalPoint, WorldArea, WorldRoad } from '@/world/types';
 
 const rect = (minX: number, minZ: number, maxX: number, maxZ: number): LocalPoint[] => [
@@ -34,9 +34,9 @@ describe('planParkFence', () => {
   });
 
   it('fences parks alone, and none that is a scrap or a strip between two streets', () => {
-    expect(isFencedPark({ ...green, cover: 'meadow' })).toBe(false);
-    expect(isFencedPark({ ...green, kind: 'park', cover: undefined })).toBe(false);
-    expect(isFencedPark(park('scrap', rect(0, 0, 15, 15)))).toBe(false);
+    expect(isFenced({ ...green, cover: 'meadow' })).toBe(false);
+    expect(isFenced({ ...green, kind: 'park', cover: undefined })).toBe(false);
+    expect(isFenced(park('scrap', rect(0, 0, 15, 15)))).toBe(false);
     expect(planParkFence(park('strip', rect(0, 0, 200, 7)), [], [])).toEqual([]);
   });
 
@@ -58,7 +58,7 @@ describe('planParkFence', () => {
   it('stands behind the pavement of a street the park is drawn to the middle of', () => {
     const street = way('residential', [{ x: -50, z: 0 }, { x: 150, z: 0 }], 8);
     // Half the street, its pavement, the gap and the inset.
-    expect(Math.min(...middles(planParkFence(green, [], [street])).map(({ z }) => z))).toBeCloseTo(4 + PAVEMENT_WIDTH + 0.8, 0);
+    expect(Math.min(...middles(planParkFence(green, [], [street])).map(({ z }) => z))).toBeCloseTo(4 + pavementWidthFor(street) + 0.8, 1);
   });
 
   it('leaves the edge two parks share open, as a tile seam through one is', () => {
@@ -66,6 +66,29 @@ describe('planParkFence', () => {
     const at = middles(planParkFence(green, [green, next], []));
     expect(at.filter(({ x }) => x > 99)).toEqual([]);
     expect(at.filter(({ x }) => x < 1)).not.toEqual([]);
+  });
+});
+
+describe('playgrounds', () => {
+  const playground = (ring: LocalPoint[]): WorldArea => ({ id: 'play', kind: 'playground', rings: [ring] });
+
+  it('have a fence with a way in, however small', () => {
+    const runs = planParkFence(playground(rect(0, 0, 12, 10)), [], []);
+    expect(runs.flat().length).toBeGreaterThan(12);
+    // Twelve by ten is forty-four metres round, less one section for the way in.
+    const round = runs.flat().reduce((sum, { a, b }) => sum + Math.hypot(b.x - a.x, b.z - a.z), 0);
+    expect(round).toBeGreaterThan(39);
+    expect(round).toBeLessThan(42);
+  });
+
+  it('are fenced off from the park they lie in, and leave one fence where they share its edge', () => {
+    const green = park('green', rect(0, 0, 100, 60));
+    const inside = playground(rect(40, 20, 60, 40));
+    expect(planParkFence(inside, [green, inside], [])).toEqual(planParkFence(inside, [], []));
+    const atEdge = playground(rect(40, 0, 60, 20));
+    const along = (runs: FenceSection[][]) => middles(runs).filter(({ x, z }) => z < 1 && x > 42 && x < 58);
+    expect(along(planParkFence(green, [green, atEdge], []))).toEqual([]);
+    expect(along(planParkFence(atEdge, [green, atEdge], []))).not.toEqual([]);
   });
 });
 

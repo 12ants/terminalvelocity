@@ -19,6 +19,8 @@ import { streetLightPieces } from './streetLightMeshes';
 import {
   benchColliders,
   busStopColliders,
+  goalColliders,
+  hoopColliders,
   mailboxColliders,
   mastColliders,
   noSignColliders,
@@ -35,6 +37,7 @@ import { LAMP_SHAPES, type LampPlacement } from './streetLights';
 import type { MailboxPlacement } from './mailboxes';
 import type { NoSignPlacement } from './noSigns';
 import type { FencePlacement } from './parkFences';
+import type { PitchEquipment, StandingEquipment } from '@/world/terrain/sportsPitches';
 import type { BusStopPlacement } from '@/world/roads/busStops';
 import { treePartsOf } from '@/world/build/geometry/treeMeshes';
 import type { TreePlacement } from '@/world/terrain/vegetation';
@@ -148,6 +151,23 @@ export const busStopProps = uniformProps<BusStopPlacement>('bus-stop', busStopCo
 export const noSignProps = uniformProps<NoSignPlacement>('no-sign', noSignColliders, noSignPieces);
 
 export const parkFenceProps = uniformProps<FencePlacement>('park-fence', (fence) => parkFenceColliders(fence.length));
+
+/** The goals and baskets of a pitch (sportsPitches.ts), whose yaw is from +x toward +z, the other
+ * way round from a prop's. Tennis nets are drawn only. */
+export function pitchEquipmentProps(group: THREE.Object3D, { goals, hoops }: PitchEquipment, anchorX: number, anchorZ: number): WorldProp[] {
+  const meshes = instancedChildren(group);
+  const propsOf = (kind: 'goal' | 'hoop', items: readonly StandingEquipment[], colliders: (item: StandingEquipment) => Collider[]) => {
+    const idOf = placedIds(kind);
+    return collectUniform(
+      meshes.filter((mesh) => mesh.name.startsWith(`world:pitch-props:${kind}`)),
+      items,
+      (item) => withinRadius(item, anchorX, anchorZ)
+        ? { id: idOf(item), kind, x: item.x, y: item.y, z: item.z, yaw: -item.yaw, colliders: colliders(item) }
+        : null,
+    );
+  };
+  return [...propsOf('goal', goals, (goal) => goalColliders(goal.width)), ...propsOf('hoop', hoops, hoopColliders)];
+}
 
 export function treeProps(
   group: THREE.Object3D,

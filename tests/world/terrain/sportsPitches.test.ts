@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildPitchMarkingsGeometry,
   createPitchEquipmentGroup,
+  pitchEquipmentWithin,
   planSportsPitches,
 } from '@/world/terrain/sportsPitches';
 import type { LocalPoint, WorldArea, WorldObject } from '@/world/types';
@@ -54,7 +55,7 @@ describe('sportsPitches', () => {
     expect(facingDown).toBe(0);
     markings!.dispose();
 
-    const group = createPitchEquipmentGroup(plans, { x: 0, z: 0 }, 300, () => 0);
+    const group = createPitchEquipmentGroup(pitchEquipmentWithin(plans, { x: 0, z: 0 }, 300, () => 0));
     expect(group).not.toBeNull();
     expect(group!.getObjectByName('world:pitch-props:goals')).toBeDefined();
     expect(group!.getObjectByName('world:pitch-props:tennis-nets')).toBeDefined();

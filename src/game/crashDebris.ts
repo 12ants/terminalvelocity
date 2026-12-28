@@ -53,6 +53,8 @@ const DEBRIS_COLOURS: Partial<Record<PropKind, readonly number[]>> = {
   // A railing's kind does not say which look it has: concrete and galvanised steel both.
   railing: [0xa7a59f, 0x9aa0a4, 0x8f8c84],
   'park-fence': [0x2f4538, 0x26382e],
+  goal: [0xf4f4f2, 0xdce2e6],
+  hoop: [0x3b4248, 0xf2f0ea, 0xd94b26],
   bench: [0x6b4a2f, 0x2c2f31],
 };
 const DEFAULT_COLOURS: readonly number[] = [0x8d8a84, 0x6f6c66];

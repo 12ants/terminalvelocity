@@ -67,6 +67,8 @@ export const PROP_HEALTH: Record<PropKind, number> = {
   'no-sign': 55,
   railing: 80,
   'park-fence': 30,
+  goal: 80,
+  hoop: 70,
 };
 
 /** Hit points of each spawnable vehicle before it is wrecked. */
