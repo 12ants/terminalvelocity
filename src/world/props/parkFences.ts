@@ -1,5 +1,5 @@
 /**
- * The low iron fence round a park.
+ * The low iron fence round a park, and round a playground.
  *
  * The map says where a park ends (OpenMapTiles' `grass` cut as `park`), but its outline is
  * drawn to whatever lies beside it: often down the middle of the street, or over the pavement
@@ -36,17 +36,23 @@ export const FENCE_HEIGHT = 0.6;
 const SECTION_LENGTH = 2.4;
 /** A side shorter than this is a corner's rounding, and joined to the next. */
 const LEAST_SIDE = 1;
-/** How far inside the park's edge it runs, metres. */
-const INSET = 0.5;
 /** Kept clear between a pavement's back edge and the fence. */
 const STREET_GAP = 0.3;
-/** A park smaller than this, square metres, is a flower bed or a strip between two kerbs. */
-const MIN_PARK_AREA = 400;
-/** What is left of one beside its streets, likewise. */
-const MIN_FENCED_AREA = 200;
-/** Nowhere wider than this, metres, it is the green between two carriageways, and a fence down
- * either side of it a cattle run. */
-const MIN_WIDTH = 8;
+interface FenceLimits {
+  /** Square metres, as mapped, that are worth a fence. */
+  area: number;
+  /** What is left of it beside its streets, likewise. */
+  fenced: number;
+  /** Nowhere wider than this, metres, it has none. */
+  width: number;
+  /** How far inside its edge the fence runs, metres. */
+  inset: number;
+}
+/** A smaller park is a flower bed or a strip between two kerbs, and a narrow one the green
+ * between two carriageways, where a fence down either side is a cattle run. */
+const PARK_LIMITS: FenceLimits = { area: 400, fenced: 200, width: 8, inset: 0.5 };
+/** Down to where a swing no longer fits inside (osmProps.ts), and with its sand inside it. */
+const PLAYGROUND_LIMITS: FenceLimits = { area: 60, fenced: 40, width: 6, inset: 0.1 };
 /** Sections looked at between two yields. */
 const SECTIONS_PER_YIELD = 40;
 /** Stretches of street measured against a park's outline between two yields. */
@@ -84,8 +90,11 @@ export interface FencePlacement {
 
 /** A park the way the map means it: a mown one with a name or a bench, not a national park,
  * whose border runs through the city and over the water. */
-export function isFencedPark(area: WorldArea): boolean {
-  return area.cover === 'park' && (area.rings[0]?.length ?? 0) >= 4 && polygonArea(area.rings[0]) >= MIN_PARK_AREA;
+const limitsOf = (area: WorldArea): FenceLimits | null => (area.kind === 'playground' ? PLAYGROUND_LIMITS : area.cover === 'park' ? PARK_LIMITS : null);
+
+export function isFenced(area: WorldArea): boolean {
+  const limits = limitsOf(area);
+  return limits !== null && (area.rings[0]?.length ?? 0) >= 4 && polygonArea(area.rings[0]) >= limits.area;
 }
 
 interface Way { road: WorldRoad; index: number; a: LocalPoint; b: LocalPoint }
@@ -111,7 +120,7 @@ function* wayGridJob(roads: readonly WorldRoad[]): Generator<void, SpatialGrid<W
 }
 
 const parkGrid = memoizedSpatialGrid<readonly WorldArea[], WorldArea>(
-  (areas) => areas.filter((area) => area.cover === 'park'),
+  (areas) => areas.filter((area) => limitsOf(area) !== null),
   (area) => boundsOfPoints(area.rings[0] ?? []),
   { cellMeters: 64 },
 );
@@ -200,15 +209,16 @@ function isWayIn(section: FenceSection, ways: SpatialGrid<Way>): boolean {
 export function* planParkFenceJob(
   park: WorldArea, parks: readonly WorldArea[], ways: readonly WorldRoad[],
 ): Generator<void, FenceSection[][], void> {
-  if (!isFencedPark(park)) return [];
+  const limits = limitsOf(park);
+  if (!limits || !isFenced(park)) return [];
   const box = ringBounds(park.rings[0]);
   const wayGrid = yield* wayGridJob(ways);
   const streets = yield* streetsJob(park, wayGrid);
   yield;
   const open = differencePaths(polygonPaths(park.rings[0]), streets);
   const runs: FenceSection[][] = [];
-  for (const { outer } of toPolygons(cleanPaths(offsetPaths(open, -INSET)))) {
-    if (polygonArea(outer) < MIN_FENCED_AREA || offsetPaths(polygonPaths(outer), -MIN_WIDTH / 2).length === 0) continue;
+  for (const { outer } of toPolygons(cleanPaths(offsetPaths(open, -limits.inset)))) {
+    if (polygonArea(outer) < limits.fenced || offsetPaths(polygonPaths(outer), -limits.width / 2).length === 0) continue;
     yield;
     const corners = cornersOf(outer);
     if (corners.length < 3) continue;
@@ -220,8 +230,16 @@ export function* planParkFenceJob(
     const outward = twiceArea >= 0 ? 1 : -1;
     const others: WorldArea[] = [];
     parkGrid(parks).forEachNear(grown(box, NEIGHBOUR_PROBE), (other) => {
-      if (other !== park && !others.includes(other)) others.push(other);
+      // Only of its own kind: a playground in a park is fenced off from it.
+      if (other !== park && other.kind === park.kind && !others.includes(other)) others.push(other);
     });
+    // And along a playground at the park's edge the playground's own fence is enough.
+    const playgrounds: WorldArea[] = [];
+    if (park.kind !== 'playground') {
+      parkGrid(parks).forEachNear(grown(box, NEIGHBOUR_PROBE), (other) => {
+        if (other.kind === 'playground' && isFenced(other) && !playgrounds.includes(other)) playgrounds.push(other);
+      });
+    }
     const standing: Array<FenceSection | null> = [];
     for (let index = 0; index < corners.length; index += 1) {
       const from = corners[index];
@@ -231,17 +249,21 @@ export function* planParkFenceJob(
       const at = (step: number): LocalPoint => ({ x: from.x + ((to.x - from.x) * step) / count, z: from.z + ((to.z - from.z) * step) / count });
       for (let step = 0; step < count; step += 1) {
         const section = { a: at(step), b: at(step + 1) };
+        const middle = { x: (section.a.x + section.b.x) / 2, z: (section.a.z + section.b.z) / 2 };
         const beyond = {
-          x: (section.a.x + section.b.x) / 2 + ((to.z - from.z) / length) * NEIGHBOUR_PROBE * outward,
-          z: (section.a.z + section.b.z) / 2 - ((to.x - from.x) / length) * NEIGHBOUR_PROBE * outward,
+          x: middle.x + ((to.z - from.z) / length) * NEIGHBOUR_PROBE * outward,
+          z: middle.z - ((to.x - from.x) / length) * NEIGHBOUR_PROBE * outward,
         };
         const opening = standing.length % ENTRANCE_EVERY === ENTRANCE_EVERY - 1
           || others.some((other) => pointInFootprint(beyond, other.rings))
+          || playgrounds.some((other) => pointInFootprint(middle, other.rings))
           || isWayIn(section, wayGrid);
         standing.push(opening ? null : section);
         if (standing.length % SECTIONS_PER_YIELD === 0) yield;
       }
     }
+    // Too short a way round to have come to an opening.
+    if (!standing.includes(null)) standing[standing.length >> 1] = null;
     runs.push(...runsOf(standing));
   }
   return runs;

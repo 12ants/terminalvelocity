@@ -97,6 +97,8 @@ const FOREST_FLOOR = pattern(0.11, 0.22, 0.14, 0.12, { tufts: tufts(0.2, 0.3) })
 /** Reeds and sedge. */
 const WET = pattern(0.07, 0.1, 0.32, 0.1, { tufts: tufts(0.45, 0.85), sway: 0.7 });
 const SAND = pattern(0.04, 0, 0.15, 0.03);
+/** Raked by feet: paler and darker a few metres across, and nothing grows in it. */
+const PLAY_SAND = pattern(0.05, 0, 0.08, 0.09);
 /** Nacka's granite, with grass in its cracks. */
 const ROCK = pattern(0.08, 0.1, 0.15, 0.09, { tufts: tufts(0.12, 0.15) });
 const WORN = pattern(0.07, 0.22, 0.04, 0.04, { lawn: 0.16, tufts: tufts(0.12, 0.12) });
@@ -118,7 +120,7 @@ const SURFACE_PATTERNS: Readonly<Record<string, SurfacePattern>> = {
   golf_course: pattern(0.03, 0.06, 0, 0.02, { stripes: { amplitude: 0.03, period: 8, runs: 'across' }, tufts: tufts(0.08, 0.9) }),
   pitch: PITCH,
   stadium: { ...PITCH, stripes: { amplitude: 0.03, period: 5.5, runs: 'across' } },
-  playground: WORN, dog_park: WORN, track: pattern(0.02, 0, 0, 0.02),
+  playground: PLAY_SAND, dog_park: WORN, track: pattern(0.02, 0, 0, 0.02),
   cemetery: MOWN, grave_yard: MOWN,
   wood: FOREST_FLOOR, forest: FOREST_FLOOR,
   wetland: WET, marsh: WET, bog: WET, swamp: WET, reedbed: WET, wet_meadow: WET,
