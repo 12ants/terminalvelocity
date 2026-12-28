@@ -61,7 +61,12 @@ before is handed the heavy weapons once. AK rounds turn up in a tenth of the amm
 Played in headless Chromium by day at Rosendal and at 23:00: all five fire, ammo falls, the scope
 opens and closes, explosions fell trees. The phone layout was looked at 844 by 390.
 
-VERIFY
+After merging `origin/main`:
+
+```
+pnpm check                    # lint 0 errors (484 warnings), tsc clean, Vitest 487 files, 5,358 passed, 3 skipped
+playwright test --grep @lean  # 13 passed (two shards)
+```
 
 ## Follow-ups
 
