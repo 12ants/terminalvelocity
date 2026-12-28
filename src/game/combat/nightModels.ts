@@ -62,7 +62,9 @@ export function createNightModels(): NightModels {
   geometry.setDrawRange(0, 0);
   // A little self-lit, as the bearmen are: an unlit wood at night would hide them entirely.
   // Both sides, since hazmat.glb winds a good many of its faces inwards: culled, he has holes in him.
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, emissive: 0x0b0d10, side: THREE.DoubleSide });
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.9, metalness: 0, emissive: 0x0b0d10, side: THREE.DoubleSide, flatShading: true,
+  });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'combat:night';
 

@@ -86,27 +86,27 @@ const tufts = (height: number, density: number): SurfaceTufts => ({ height, dens
 /** The blades of a lawn, wherever a surface's lawn patches are (SurfacePattern.lawn). */
 export const LAWN_TUFTS: SurfaceTufts = tufts(0.15, 1);
 
-/** Mown grass: kept subtle so parks sit cleanly within the surrounding ground. */
-const MOWN = pattern(0.07, 0.14, 0.03, 0.05, { flecks: 0.002, tufts: tufts(0.16, 0.9) });
+/** Mown grass: clear sunlit and shaded patches so parks read as living turf. */
+const MOWN = pattern(0.11, 0.18, 0.06, 0.08, { flecks: 0.004, tufts: tufts(0.16, 0.9) });
 /** Grass the map says nothing more about: a verge, a bank, a strip between blocks. */
-const ROUGH = pattern(0.09, 0.25, 0.05, 0.07, { flecks: 0.004, tufts: tufts(0.18, 1), sway: 0.5 });
-const LONG_GRASS = pattern(0.1, 0.3, 0.05, 0.08, { flecks: 0.015, tufts: tufts(0.36, 1), sway: 1 });
-const BUSHES = pattern(0.1, 0.16, 0.06, 0.14, { tufts: tufts(0.22, 0.55), sway: 0.3 });
+const ROUGH = pattern(0.13, 0.28, 0.08, 0.1, { flecks: 0.006, tufts: tufts(0.18, 1), sway: 0.5 });
+const LONG_GRASS = pattern(0.14, 0.34, 0.08, 0.12, { flecks: 0.018, tufts: tufts(0.36, 1), sway: 1 });
+const BUSHES = pattern(0.13, 0.18, 0.1, 0.17, { tufts: tufts(0.22, 0.55), sway: 0.3 });
 /** Grass in the clearings, not under the canopy: a forest floor is needles and moss. */
-const FOREST_FLOOR = pattern(0.11, 0.22, 0.14, 0.12, { tufts: tufts(0.2, 0.3) });
+const FOREST_FLOOR = pattern(0.15, 0.24, 0.2, 0.16, { tufts: tufts(0.2, 0.3) });
 /** Reeds and sedge. */
-const WET = pattern(0.07, 0.1, 0.32, 0.1, { tufts: tufts(0.45, 0.85), sway: 0.7 });
-const SAND = pattern(0.04, 0, 0.15, 0.03);
+const WET = pattern(0.1, 0.12, 0.36, 0.13, { tufts: tufts(0.45, 0.85), sway: 0.7 });
+const SAND = pattern(0.06, 0, 0.18, 0.05);
 /** Raked by feet: paler and darker a few metres across, and nothing grows in it. */
-const PLAY_SAND = pattern(0.05, 0, 0.08, 0.09);
+const PLAY_SAND = pattern(0.08, 0, 0.12, 0.12);
 /** Nacka's granite, with grass in its cracks. */
-const ROCK = pattern(0.08, 0.1, 0.15, 0.09, { tufts: tufts(0.12, 0.15) });
-const WORN = pattern(0.07, 0.22, 0.04, 0.04, { lawn: 0.16, tufts: tufts(0.12, 0.12) });
-/** A yard, a school's grounds, a car park's margins: subtly blends grass and stone. */
-const BUILT = pattern(0.07, 0.16, 0.04, 0.04, { lawn: 0.42 });
+const ROCK = pattern(0.12, 0.12, 0.2, 0.13, { tufts: tufts(0.12, 0.15) });
+const WORN = pattern(0.1, 0.24, 0.07, 0.08, { lawn: 0.18, tufts: tufts(0.12, 0.12) });
+/** A yard, a school's grounds, a car park's margins: blends stone variation and courtyard grass. */
+const BUILT = pattern(0.1, 0.18, 0.08, 0.09, { lawn: 0.38 });
 /** Weeds. */
-const WASTE = pattern(0.08, 0.22, 0.07, 0.07, { lawn: 0.14, tufts: tufts(0.26, 0.3), sway: 0.3 });
-const PITCH = pattern(0.03, 0.1, 0, 0.02, { stripes: { amplitude: 0.045, period: 5.5, runs: 'across' }, tufts: tufts(0.07, 0.85) });
+const WASTE = pattern(0.12, 0.25, 0.1, 0.11, { lawn: 0.16, tufts: tufts(0.26, 0.3), sway: 0.3 });
+const PITCH = pattern(0.04, 0.1, 0, 0.03, { stripes: { amplitude: 0.06, period: 5.5, runs: 'across' }, tufts: tufts(0.07, 0.85) });
 
 /** By OSM tag where the map gives one (WorldArea.cover), else by class. */
 const SURFACE_PATTERNS: Readonly<Record<string, SurfacePattern>> = {

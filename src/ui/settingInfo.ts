@@ -285,6 +285,11 @@ export const SETTING_INFO = {
     what: 'Red and blue fringes toward the edges of the picture, like a cheap lens.',
     cost: 'About 5%, close to nothing. Performance goes without it. It stays on when the game runs slowly.',
   },
+  outlines: {
+    impact: 'low',
+    what: 'Soft dark ink lines along building edges, tree crowns and character silhouettes.',
+    cost: 'Four extra reads in the composite pass; no extra render target.',
+  },
   buildings: {
     impact: 'medium',
     what: 'How many of the city’s buildings are there. The smallest disappear first.',
