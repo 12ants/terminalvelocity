@@ -4,7 +4,7 @@ import { CombatHud } from '@/ui/components/CombatHud';
 import type { CombatReading } from '@/game/combat/combatSystem';
 
 const reading: CombatReading = {
-  weapon: 'pistol', hp: 100, maxHp: 100, enemiesOn: false, enemies: 0, kills: 0, destroyed: 0, ammo: 12,
+  weapon: 'pistol', hp: 100, maxHp: 100, enemiesOn: false, enemies: 0, kills: 0, destroyed: 0, ammo: 12, scoped: false,
 };
 
 describe('CombatHud', () => {
@@ -16,6 +16,13 @@ describe('CombatHud', () => {
   it('says so when the gun in hand is empty', () => {
     render(<CombatHud reading={{ ...reading, ammo: 0 }} />);
     expect(screen.getByText('PISTOL OUT OF AMMO')).toBeInTheDocument();
+  });
+
+  it('puts the scope over the view while one is being looked through', () => {
+    const { rerender } = render(<CombatHud reading={reading} />);
+    expect(screen.queryByTestId('scope')).toBeNull();
+    rerender(<CombatHud reading={{ ...reading, weapon: 'sniper', scoped: true }} />);
+    expect(screen.getByTestId('scope')).toBeInTheDocument();
   });
 
   it('names the crowbar alone, which needs nothing', () => {

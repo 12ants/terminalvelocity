@@ -138,6 +138,26 @@ describe('the rig', () => {
     expect(thigh.quaternion.angleTo(before)).toBeLessThan(1e-6);
   });
 
+  it('puts the hands on what is held and leaves the rest of the body to its clip', () => {
+    const group = skeleton();
+    group.position.set(40, 2, 9);
+    group.rotation.y = -0.7;
+    const at = (name: string) => group.worldToLocal(new THREE.Vector3().setFromMatrixPosition(group.getObjectByName(name)!.matrixWorld));
+    const rig = createRiderRig(group)!;
+    const shoulder = at('arm_upperR');
+    const length = shoulder.distanceTo(at('arm_lowerR'));
+    const grip = shoulder.clone().add(new THREE.Vector3(-0.1, -0.1, length * 1.3));
+    const others = ['arm_upperL', 'leg_upperR', 'body_upper'].map((name) => group.getObjectByName(name)!.quaternion.clone());
+    rig.reach(grip, null, 1);
+    group.updateMatrixWorld(true);
+    // The elbow is an arm's length from the shoulder and a forearm's from the grip.
+    expect(at('arm_upperR').distanceTo(shoulder)).toBeLessThan(1e-3);
+    expect(Math.abs(at('arm_lowerR').distanceTo(grip) - length)).toBeLessThan(0.01);
+    ['arm_upperL', 'leg_upperR', 'body_upper'].forEach((name, i) => {
+      expect(group.getObjectByName(name)!.quaternion.angleTo(others[i]), name).toBeLessThan(1e-6);
+    });
+  });
+
   it('leaves alone a body that is not on this skeleton', () => {
     expect(createRiderRig(new THREE.Group())).toBeNull();
   });

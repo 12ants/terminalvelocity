@@ -8,11 +8,13 @@
  * places of one local frame; what is in a pocket is the same in Nacka and in Paris.
  */
 import { ITEMS, isItemId } from './items';
-import { INVENTORY_SLOTS, newGameInventory, type Inventory, type ItemStack } from './inventory';
+import { addAll, HEAVY_WEAPONS, INVENTORY_SLOTS, newGameInventory, type Inventory, type ItemStack } from './inventory';
 
 /** Registered with TERMINALVELOCITY_STORAGE_KEYS and TERMINALVELOCITY_PROGRESS_STORAGE_KEYS in resetGame.ts:
  * Reset and NEW GAME both clear it. */
 export const INVENTORY_SAVE_STORAGE_KEY = 'terminalvelocity.inventory.v1';
+
+const SLOTS_BEFORE_HEAVY_WEAPONS = 12;
 
 export function normalizeStack(raw: unknown): ItemStack | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -27,13 +29,18 @@ export function normalizeStack(raw: unknown): ItemStack | null {
 
 /**
  * Anything read back from storage, made safe. Not a list at all is the new-game inventory:
- * a player who never had a save starts with the crowbar. A list keeps its first twelve
- * slots, and any slot it cannot trust (an unknown item, a count no stack can hold) is
+ * a player who never had a save starts with what a new game does. A list keeps as many slots as
+ * there are, and any slot it cannot trust (an unknown item, a count no stack can hold) is
  * emptied rather than repaired.
+ *
+ * A list of exactly twelve is a save from before the heavy weapons, since every one written
+ * from then on is longer: it is handed them, or a player who had been playing would press
+ * their keys and be told there was no such thing. Once, as it is next saved at full length.
  */
 export function normalizeInventory(raw: unknown): Inventory {
   if (!Array.isArray(raw)) return newGameInventory();
-  return Array.from({ length: INVENTORY_SLOTS }, (_, index) => normalizeStack(raw[index]));
+  const slots = Array.from({ length: INVENTORY_SLOTS }, (_, index) => normalizeStack(raw[index]));
+  return raw.length === SLOTS_BEFORE_HEAVY_WEAPONS ? addAll(slots, HEAVY_WEAPONS) ?? slots : slots;
 }
 
 /** Never throws: a broken save starts the pockets over, it does not stop the game. */

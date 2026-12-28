@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { INVENTORY_SAVE_STORAGE_KEY, loadInventory, normalizeInventory, saveInventory } from '@/game/inventory/inventorySave';
-import { newGameInventory, type Inventory } from '@/game/inventory/inventory';
+import { countOf, HEAVY_WEAPONS, INVENTORY_SLOTS, newGameInventory, type Inventory } from '@/game/inventory/inventory';
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const store = new Map(Object.entries(initial));
@@ -19,6 +19,7 @@ const mixed: Inventory = [
   { item: 'water', count: 3 },
   null, null, null, null, null, null,
   { item: 'shotgun-shells', count: 24 },
+  ...Array(INVENTORY_SLOTS - 12).fill(null),
 ];
 
 describe('the inventory save', () => {
@@ -37,10 +38,10 @@ describe('the inventory save', () => {
     expect(normalizeInventory({ 0: { item: 'pistol', count: 1 } })).toEqual(newGameInventory());
   });
 
-  it('pads a short list and trims a long one to twelve slots', () => {
-    expect(normalizeInventory([{ item: 'cola', count: 2 }])).toEqual([{ item: 'cola', count: 2 }, ...Array(11).fill(null)]);
-    const long = normalizeInventory(Array.from({ length: 20 }, () => ({ item: 'cola', count: 1 })));
-    expect(long).toHaveLength(12);
+  it('pads a short list and trims a long one to the slots there are', () => {
+    expect(normalizeInventory([{ item: 'cola', count: 2 }])).toEqual([{ item: 'cola', count: 2 }, ...Array(INVENTORY_SLOTS - 1).fill(null)]);
+    const long = normalizeInventory(Array.from({ length: 40 }, () => ({ item: 'cola', count: 1 })));
+    expect(long).toHaveLength(INVENTORY_SLOTS);
   });
 
   it('empties each slot it cannot trust, and keeps the rest', () => {
@@ -56,6 +57,17 @@ describe('the inventory save', () => {
     ]);
     expect(loaded.slice(0, 7)).toEqual(Array(7).fill(null));
     expect(loaded[7]).toEqual({ item: 'chocolate', count: 5 });
+  });
+
+  it('hands a save of twelve slots, from before them, the heavy weapons, and once only', () => {
+    const before = mixed.slice(0, 12);
+    const widened = normalizeInventory(before);
+    expect(widened).toHaveLength(INVENTORY_SLOTS);
+    for (const { item, count } of HEAVY_WEAPONS) expect(countOf(widened, item), item).toBe(count);
+    expect(countOf(widened, 'pistol-rounds')).toBe(30);
+    // Dropped since, they stay dropped.
+    const dropped = widened.map((slot) => (slot?.item === 'rpg' ? null : slot));
+    expect(countOf(normalizeInventory(dropped), 'rpg')).toBe(0);
   });
 
   it('never holds the phone, which the story owns', () => {

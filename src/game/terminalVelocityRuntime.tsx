@@ -319,7 +319,7 @@ import { createHorseRoam, stepRoam, type HorseRoam } from '@/game/vehicles/horse
 import {
   carryPose, dismountingPose, mirrorPose, MOUNT_STAND, mountingPose, ridingPose, STANDING, type RiderPose,
 } from '@/game/player/riderPose';
-import { SWING_SECONDS } from '@/game/combat/combatModels';
+import { SWING_SECONDS, type WeaponGrips } from '@/game/combat/combatModels';
 import {
   createHorseState, canMount as canMountHorse, mount as mountHorse, dismount as dismountHorse,
   moveProgress as horseMoveProgress, release as releaseHorse, stepHorse, GAIT_SPEED_MPS, HORSE_MAX_WADE_DEPTH, type HorseState, type HorseGait,
@@ -412,10 +412,10 @@ import { createCrtVideo, CRT_CLIP_URL, type CrtVideo } from '@/game/crtTelevisio
 import { createCrtTelevision, type CrtTelevision } from '@/game/crtTelevision/crtTelevision';
 import { crtTelevisionSpots, pickCrtSpot } from '@/game/crtTelevision/crtTelevisionPlacement';
 import {
-  combatReadingChanged, createCombatSystem, type CombatReading, type CombatSystem,
+  combatReadingChanged, createCombatSystem, MOUNTED_SCOPE_HEIGHT, SCOPE_HEIGHT, type CombatReading, type CombatSystem,
 } from '@/game/combat/combatSystem';
-import type { WeaponKind } from '@/game/combat/weapons';
-import type { CombatSound } from '@/game/audio/combatSounds';
+import { aimDirection, scopeFov, type WeaponKind } from '@/game/combat/weapons';
+import { LOUD_SOUNDS, type CombatSound } from '@/game/audio/combatSounds';
 import {
   addAll, countOf, newGameInventory, removeSlot, spend, type Inventory, type ItemStack,
 } from '@/game/inventory/inventory';
@@ -647,8 +647,10 @@ export interface TerminalVelocityRuntime {
   getMultiplayerPeers(): Array<{ id: string; name: string; lng: number; lat: number }>;
   /** A number key: draws that weapon, or puts it away if it is the one in hand. */
   selectWeapon(kind: WeaponKind): void;
-  /** The touch button: holstered, crowbar, pistol, shotgun, holstered. */
+  /** The touch button: holstered, then each weapon carried, then holstered. */
   cycleWeapon(): void;
+  /** Up to the scope of the gun in hand, or down from it. Nothing for one without. */
+  toggleScope(): void;
   /** The left mouse button over the view, held: the trigger, alongside R's `attack`
    * input. Only does anything on foot with a weapon drawn. */
   setTrigger(held: boolean): void;
@@ -1012,6 +1014,8 @@ interface RiderState {
   weight: number;
   /** How far the gun is up, 0 to 1. */
   aiming: number;
+  /** How far the walker's hands are on what is held on foot, 0 to 1. */
+  armed: number;
   /** The ground where the walker stands over that under the horse, on a bank. */
   step: number;
 }
@@ -1066,6 +1070,14 @@ const CAMPER_STAND_SPEED = 0.5;
 function aimPitchFromLook(pitchDeg: number): number {
   return Math.min(0.45, Math.max(-0.6, -THREE.MathUtils.degToRad(pitchDeg)));
 }
+
+/** Metres in front of the eye the camera is put looking through a scope: clear of the head. */
+const SCOPE_FORWARD = 0.35;
+/** Share of a drag's turn that is left looking through a scope: about what the view is
+ * narrowed by, so a drag moves the picture as far across the screen as ever. */
+const SCOPE_LOOK_SHARE = 0.18;
+const _scopeForward = new THREE.Vector3();
+const _grips: WeaponGrips = { right: new THREE.Vector3(), left: new THREE.Vector3(), both: false };
 
 /** Whether the walker, standing in the street, can use a weapon: not curled into the
  * ball, swimming, climbing, walked by a script, or a detached camera's absent body. */
@@ -1349,7 +1361,7 @@ interface RuntimeControl {
   enemies: boolean;
   /** Weapon changes asked for and not yet applied: the combat system is built with the
    * scene, a microtask after the runtime, and a key pressed before then still counts. */
-  weaponRequests: Array<WeaponKind | 'cycle'>;
+  weaponRequests: Array<WeaponKind | 'cycle' | 'scope'>;
   /** Inventory slots asked to be used or dropped and not yet: applied once a frame, by the
    * scene, which is the inventory's one writer. */
   inventoryRequests: Array<{ action: 'use'; slot: number } | { action: 'drop'; slot: number } | { action: 'store' | 'take'; slot: number } | { action: 'make'; id: RecipeId }>;
@@ -2277,7 +2289,7 @@ function WorldScene({
   const busDoorInReachRef = useRef(false);
   /** The walk up to a vehicle's door that E started, and what it gets into on arrival. */
   const approachRef = useRef<{ walk: ApproachWalk; to: 'car' | 'horse' } | null>(null);
-  const riderRef = useRef<RiderState>({ squaring: null, weight: 0, aiming: 0, step: 0 });
+  const riderRef = useRef<RiderState>({ squaring: null, weight: 0, aiming: 0, armed: 0, step: 0 });
   /** The ground's fall under the horse, radians, and where it was last read. */
   const horseSlopeRef = useRef({ slope: 0, x: Number.NaN, y: 0, z: 0, heading: 0 });
   const horseTurningRef = useRef(0);
@@ -6765,7 +6777,8 @@ function WorldScene({
     // Not while the film holds: a drag across it kept until then, and swung the cabin view
     // aside as the camera came in.
     if (control.cameraMode !== 'freecam' && openingHoldRef.current !== 'holding') {
-      applyLookDelta(lookRef.current, lookDx, lookDy);
+      const share = combatRef.current?.weapon.scoped ? SCOPE_LOOK_SHARE : 1;
+      applyLookDelta(lookRef.current, lookDx * share, lookDy * share);
     }
 
     const bus = busRef.current;
@@ -8005,7 +8018,7 @@ function WorldScene({
         if (result.downed) sayRef.current('Knocked flat. They scatter, for now.');
         for (const sound of result.sounds) {
           callbacksRef.current.onCombatSound(sound);
-          if (sound === 'pistol' || sound === 'shotgun') {
+          if (LOUD_SOUNDS.has(sound)) {
             const { x, z } = playerBody(control.mode, bus).position;
             startleRef.current = { x, z, left: HORSE_STARTLE_SECONDS };
           }
@@ -8654,7 +8667,9 @@ function WorldScene({
     if (openingHoldRef.current !== 'holding'
       && (cameraSubject.kind !== 'person' || control.mode === 'foot' || camperCabinRef.current)) {
       const look = lookRef.current;
-      recentreLook(look, dt, control.mode === 'horse' && combatRef.current?.weapon.drawn ? LOOK.aimRecentreDelay : undefined);
+      const weapon = combatRef.current?.weapon;
+      // Never through a scope: the view sliding off what is being aimed at is a miss.
+      recentreLook(look, dt, weapon?.scoped ? Infinity : control.mode === 'horse' && weapon?.drawn ? LOOK.aimRecentreDelay : undefined);
       activeHeading = Math.atan2(Math.sin(activeHeading + look.yaw), Math.cos(activeHeading + look.yaw));
       lookPitchDeg = look.pitchDeg;
     }
@@ -8856,6 +8871,7 @@ function WorldScene({
     if (combat) {
       for (const request of control.weaponRequests) {
         if (request === 'cycle') combat.cycleWeapon();
+        else if (request === 'scope') combat.toggleScope();
         else if (!combat.selectWeapon(request)) sayRef.current(`No ${ITEMS[WEAPON_ITEM[request]].label.toLowerCase()}.`);
       }
       control.weaponRequests.length = 0;
@@ -8888,6 +8904,13 @@ function WorldScene({
         && !camperCabinRef.current
         && walkerCanFight(control.cameraMode, ballRef.current.active, personSwimRef.current.swimming, boxmanMotionRef.current.climbing, !!riderRef.current.squaring);
       combat.draw(simTicksRef.current * SIMULATION.fixedDt, showWeapon, state.camera);
+      // On foot the hands go to what was just drawn, and stay where they last were while they
+      // are let down again. A rider's are his pose's.
+      const { current: hands } = riderRef;
+      const gripped = combat.models.grips(_grips);
+      const armsFree = hands.weight <= 0 && person.visible;
+      hands.armed = armsFree ? THREE.MathUtils.lerp(hands.armed, gripped ? 1 : 0, 1 - Math.exp(-dt / RIDER_AIM_TAU)) : 0;
+      if (hands.armed > 0.01) boxmanRef.current?.reach(_grips.right, _grips.both ? _grips.left : null, hands.armed);
       const reading = combat.reading(control.enemies);
       if (combatReadingChanged(combatReadingRef.current, reading)) {
         combatReadingRef.current = reading;
@@ -9101,6 +9124,22 @@ function WorldScene({
       // Last, and onto the camera rather than the pose: the pose is what next frame
       // eases from, and a shake folded into it would stop being a function of the clock.
       applySpeedShake(state.camera, feel);
+    }
+    // Through a scope the camera is at the eye the shot leaves from and looks where it goes,
+    // so the cross is where it lands. The body it is in front of is out of the picture.
+    const scoped = combatRef.current?.weapon;
+    if (scoped?.scoped && !viewStill) {
+      const mounted = control.mode === 'horse';
+      const heading = mounted ? horseStateRef.current.heading : personHeadingRef.current;
+      const forward = aimDirection(heading + lookRef.current.yaw, aimPitchFromLook(lookRef.current.pitchDeg), _scopeForward);
+      state.camera.position.copy(mounted ? active.position : person.position);
+      state.camera.position.y += mounted ? MOUNTED_SCOPE_HEIGHT : SCOPE_HEIGHT;
+      state.camera.position.addScaledVector(forward, SCOPE_FORWARD);
+      state.camera.lookAt(_scopeForward.add(state.camera.position));
+      // Lowered, the view goes back behind the body at once rather than swinging out of its head.
+      followCameraRef.current.key = null;
+      boomOcclusionRef.current.limit = Infinity;
+      directedFov = scopeFov(scoped.drawn);
     }
     // The seat and freecam frame no speed; the kick eases back out rather than snapping,
     // so leaving chase at speed is not a jolt of the lens.
@@ -10199,6 +10238,9 @@ export function createTerminalVelocityRuntime({
     },
     cycleWeapon() {
       control.weaponRequests.push('cycle');
+    },
+    toggleScope() {
+      control.weaponRequests.push('scope');
     },
     setTrigger(held) {
       control.trigger = held;

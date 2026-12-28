@@ -8,7 +8,7 @@ import { loadStaminaSave, staminaSaveScope } from '@/game/player/staminaSave';
 import { BALL } from '@/game/gameplayConfig';
 import { loadPlaceSave, placeSaveScope } from '@/game/places/placeSave';
 import { INVENTORY_SAVE_STORAGE_KEY, loadInventory } from '@/game/inventory/inventorySave';
-import { newGameInventory } from '@/game/inventory/inventory';
+import { INVENTORY_SLOTS, newGameInventory } from '@/game/inventory/inventory';
 
 const scope = staminaSaveScope({ lng: 18.1, lat: 59.3 });
 
@@ -38,7 +38,7 @@ function game(overrides: Partial<SavedGame> = {}): SavedGame {
     rvStore: Array(24).fill(null),
     inventory: [
       { item: 'crowbar', count: 1 }, { item: 'pistol', count: 1 }, { item: 'pistol-rounds', count: 18 },
-      null, null, null, null, null, null, null, null, null,
+      ...Array(INVENTORY_SLOTS - 3).fill(null),
     ],
     ...overrides,
   };

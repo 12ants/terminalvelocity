@@ -4,7 +4,7 @@ import { PLAYER_FORMS } from '@/game/gameplayConfig';
 import type { GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import type { BlobControlScheme } from '@/game/player/playerInput';
 import { CAMERA_LABELS } from '@/game/camera/cameraModes';
-import { WEAPONS, type WeaponKind } from '@/game/combat/weapons';
+import { scopeFov, WEAPONS, type WeaponKind } from '@/game/combat/weapons';
 
 interface ControlLegendActions {
   /** E: get in, get out, talk, listen — whatever is in reach. */
@@ -107,6 +107,7 @@ export function ControlLegend({
   const getOut = <Key keys="E" label="GET OUT" onPress={actions.onInteract} />;
   const lights = <Key keys="L" label={`LIGHTS · ${headlightsOn ? 'ON' : 'OFF'}`} onPress={actions.onHeadlights} />;
   const autoDrive = <Key keys="U" label={autoDriveOn ? 'AUTO · ON' : 'AUTO'} onPress={actions.onAutoDrive} />;
+  const scope = scopeFov(weapon) !== null ? <Key keys="Q" label="SCOPE" /> : null;
   let body: ReactNode;
   if (cameraMode === 'freecam') {
     body = (
@@ -123,8 +124,9 @@ export function ControlLegend({
         <Key keys="E" label={footInteract} onPress={actions.onInteract} />
         <Key keys="N" label="SPAWN VEHICLE" onPress={actions.onSpawn} />
         {PLAYER_FORMS.blob ? <Key keys="G" label="BECOME BLOB" onPress={actions.onBlobForm} /> : null}
-        <Key keys="1 2 3" label={weapon ? `WEAPON · ${WEAPONS[weapon].label}` : 'WEAPONS'} />
+        <Key keys="1-8" label={weapon ? `WEAPON · ${WEAPONS[weapon].label}` : 'WEAPONS'} />
         {weapon ? <Key keys="R / CLICK" label="ATTACK" /> : null}
+        {scope}
         <Key keys="K" label={`ENEMIES · ${enemiesOn ? 'ON' : 'OFF'}`} onPress={actions.onEnemies} />
         <Key keys="I" label="INVENTORY" onPress={actions.onInventory} />
       </>
@@ -175,8 +177,9 @@ export function ControlLegend({
       <>
         <Key keys="W" label="CANTER" /><Key keys="W+SHIFT" label="GALLOP" /><Key keys="SPACE" label="JUMP" />
         <Key keys="AD" label="TURN" />{autoDrive}
-        <Key keys="1 2 3" label={weapon ? `WEAPON · ${WEAPONS[weapon].label}` : 'WEAPONS'} />
+        <Key keys="1-8" label={weapon ? `WEAPON · ${WEAPONS[weapon].label}` : 'WEAPONS'} />
         {weapon ? <><Key keys="DRAG" label="AIM" /><Key keys="R / CLICK" label="ATTACK" /></> : null}
+        {scope}
         <Key keys="E" label="DISMOUNT" onPress={actions.onInteract} />
       </>
     );

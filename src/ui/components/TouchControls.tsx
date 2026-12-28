@@ -3,7 +3,7 @@ import type { CameraMode, PlayerMode } from '@/game/terminalVelocityRuntime';
 import { PLAYER_FORMS } from '@/game/gameplayConfig';
 import type { BlobControlScheme, PlayerInputState } from '@/game/player/playerInput';
 import { GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
-import { WEAPONS, type WeaponKind } from '@/game/combat/weapons';
+import { scopeFov, WEAPONS, type WeaponKind } from '@/game/combat/weapons';
 import { isTap } from '@/ui/tap';
 import './touch-controls.css';
 
@@ -40,8 +40,11 @@ interface TouchControlsProps {
   onTap?: (x: number, y: number) => void;
   /** The weapon in hand on foot: FIRE is up while there is one. */
   weapon?: WeaponKind | null;
-  /** The weapon button: holstered, crowbar, pistol, shotgun, holstered. */
+  /** The weapon button: holstered, each weapon carried in turn, holstered. */
   onCycleWeapon?: () => void;
+  /** SCOPE, up only with a gun in hand that has one, and whether it is being looked through. */
+  scoped?: boolean;
+  onScope?: () => void;
   /** Whether the active vehicle's headlights are currently on. */
   headlightsOn?: boolean;
   /** Toggles the active vehicle's headlights while driving or flying. */
@@ -217,6 +220,8 @@ export function TouchControls({
   onTap,
   weapon = null,
   onCycleWeapon,
+  scoped = false,
+  onScope,
   headlightsOn = true,
   onToggleHeadlights,
   autoDriveOn = false,
@@ -332,6 +337,11 @@ export function TouchControls({
       {weapon ? WEAPONS[weapon].label : 'ARM'}
     </button>
   ) : null;
+  const scopeButton = armed && onScope && scopeFov(weapon) !== null ? (
+    <button type="button" className="touch-button" aria-label="Scope" aria-pressed={scoped} onClick={onScope}>
+      SCOPE
+    </button>
+  ) : null;
   const fire = armed && weapon
     ? <HoldButton label="Fire" className="touch-button touch-primary" onChange={hold('attack')}>FIRE</HoldButton>
     : null;
@@ -351,6 +361,7 @@ export function TouchControls({
         {lightsButton}
         {fire}
         {weaponButton}
+        {scopeButton}
         {use}
         {run}
         {jump}
