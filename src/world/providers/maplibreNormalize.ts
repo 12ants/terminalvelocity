@@ -13,7 +13,7 @@ import {
   withinLocalCorridor,
   withinLocalRadius,
 } from '@/world/geo';
-import { baseRoadKind, isRenderedWay, rampWidth } from '@/world/roads/roadStyle';
+import { baseRoadKind, getRoadFamily, isRenderedWay, rampWidth } from '@/world/roads/roadStyle';
 import type {
   LngLat,
   LocalPoint,
@@ -352,14 +352,30 @@ function annotateWorshipBuildings(buildings: WorldBuilding[], objects: WorldData
   }
 }
 
-/** A track with a point within this of a platform's box runs along it, metres. */
+/** A track within this of the middle of a platform, or of one of its sides, is the one its
+ * trains stop on, metres. */
 const PLATFORM_TRACK = 10;
-const MAIN_ROADS = new Set(['motorway', 'trunk', 'primary']);
+/** A platform with no track by it and longer than this is a train's all the same, and its
+ * track is not on the ground: the tunnelbana's are 145 m, and no bus stop's comes near. */
+const LONGEST_BUS_PLATFORM = 90;
+/** Metres of a street's centreline inside a platform that make it one under the street: more
+ * than the corner a bus bay's lane clips. */
+const STREET_THROUGH = 3;
+
+function distanceToWay(point: LocalPoint, from: LocalPoint, to: LocalPoint): number {
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  const lengthSq = dx * dx + dz * dz;
+  const t = lengthSq ? Math.max(0, Math.min(1, ((point.x - from.x) * dx + (point.z - from.z) * dz) / lengthSq)) : 0;
+  return Math.hypot(from.x + dx * t - point.x, from.z + dz * t - point.z);
+}
 
 /**
- * `plazas` without the platforms a main road runs through at street level and no track runs
- * by: they are under it. The station being built at Nacka is mapped with no layer, so the
- * tiles have nothing that says so, and its platform was 150 m of paving across the motorway.
+ * `plazas` without the platforms that no track above ground runs by and that are as long as a train, or
+ * that a street at street level runs through: they are under the ground. The tiles leave the
+ * layer off most of the tunnelbana's, so nothing else says so, and each was laid as a strip
+ * of paving down the middle of the street over its station: 145 m of Sveavägen, and 150 m
+ * across the motorway in Nacka, where the station is still being built.
  * One with a track is where the track is, on a bridge over the road or beside it.
  */
 function platformsAtStreetLevel(
@@ -367,25 +383,45 @@ function platformsAtStreetLevel(
   roads: WorldData['roads'],
   railways: readonly WorldRailway[],
 ): WorldPlaza[] {
-  const main = roads.filter((road) => road.structure === 'ground' && !road.layer && MAIN_ROADS.has(baseRoadKind(road.kind)));
+  // Not a service way: a bus station's lanes are drawn through the ends of its platforms.
+  const streets = roads.filter((road) => road.structure === 'ground' && !road.layer
+    && getRoadFamily(road.kind) !== 'path' && baseRoadKind(road.kind) !== 'service');
+  // A track in a tunnel says the same of its platform as no track at all.
+  const above = railways.filter((track) => track.structure !== 'tunnel');
   return plazas.filter((plaza) => {
     if (plaza.kind !== 'platform' || !plaza.rings[0]) return true;
-    const box = ringBounds(plaza.rings[0]);
-    const tracked = railways.some(({ points }) => points.some((point) => point.x > box.minX - PLATFORM_TRACK
-      && point.x < box.maxX + PLATFORM_TRACK && point.z > box.minZ - PLATFORM_TRACK && point.z < box.maxZ + PLATFORM_TRACK));
-    return tracked || !main.some(({ points }) => points.some((to, index) => {
-      if (index === 0) return false;
-      const from = points[index - 1];
-      if (Math.max(from.x, to.x) < box.minX || Math.min(from.x, to.x) > box.maxX
-        || Math.max(from.z, to.z) < box.minZ || Math.min(from.z, to.z) > box.maxZ) return false;
-      // Closer than a platform is wide, or one crossed square on is stepped over.
-      const steps = Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / 2);
-      for (let step = 0; step <= steps; step += 1) {
-        const t = steps ? step / steps : 0;
-        if (pointInRing({ x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t }, plaza.rings[0])) return true;
-      }
-      return false;
-    }));
+    const ring = plaza.rings[0];
+    const box = ringBounds(ring);
+    /** Whether any piece of the way passes the test, of those within `reach` of the platform. */
+    const anyPiece = (points: readonly LocalPoint[], reach: number, test: (from: LocalPoint, to: LocalPoint) => boolean) =>
+      points.some((to, index) => {
+        if (index === 0) return false;
+        const from = points[index - 1];
+        return Math.max(from.x, to.x) >= box.minX - reach && Math.min(from.x, to.x) <= box.maxX + reach
+          && Math.max(from.z, to.z) >= box.minZ - reach && Math.min(from.z, to.z) <= box.maxZ + reach && test(from, to);
+      });
+    const middles = [
+      { x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 },
+      ...ring.map((from, index) => {
+        const to = ring[(index + 1) % ring.length];
+        return { x: (from.x + to.x) / 2, z: (from.z + to.z) / 2 };
+      }),
+    ];
+    if (above.some(({ points }) => anyPiece(points, PLATFORM_TRACK, (from, to) =>
+      middles.some((middle) => distanceToWay(middle, from, to) <= PLATFORM_TRACK)))) return true;
+    if (Math.hypot(box.maxX - box.minX, box.maxZ - box.minZ) > LONGEST_BUS_PLATFORM) return false;
+    return !streets.some(({ points }) => {
+      let within = 0;
+      return anyPiece(points, 0, (from, to) => {
+        const length = Math.hypot(to.x - from.x, to.z - from.z);
+        const steps = Math.ceil(length);
+        for (let step = 0; step < steps; step += 1) {
+          const t = (step + 0.5) / steps;
+          if (pointInRing({ x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t }, ring)) within += length / steps;
+        }
+        return within >= STREET_THROUGH;
+      });
+    });
   });
 }
 

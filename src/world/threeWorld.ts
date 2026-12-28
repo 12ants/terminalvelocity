@@ -187,7 +187,7 @@ import {
   RAIL_CHAIN_REACH_METERS,
   snapshotBoundaryTest,
 } from '@/world/roads/structureReach';
-import { planTunnelsJob, type TunnelPlan, type TunnelPlanContext, type TunnelWayInput } from '@/world/roads/tunnelPlan';
+import { planTunnelsJob, runsThroughHill, type TunnelPlan, type TunnelPlanContext, type TunnelWayInput } from '@/world/roads/tunnelPlan';
 import { createTunnelFootprints, streetsAtCuttingsJob, tunnelColliders, type TunnelFootprints } from '@/world/roads/tunnelGround';
 import {
   buildTunnelGeometryJob,
@@ -4223,10 +4223,10 @@ export function createThreeWorld(
     let keepOut: GroundCuts | null = null;
     // Any dug road, not only a tunnel's: a street dug under a bridge its junctions held
     // short of the clearance is in a cutting too.
-    if (builtProfiles && [...builtProfiles.values()].some((profile) => profile.tunnel)) {
+    if (builtProfiles && [...builtProfiles.values()].some((profile) => profile.tunnel || runsThroughHill(profile))) {
       const ways: TunnelWayInput[] = [];
       for (const profile of builtProfiles.values()) {
-        if (!profile.tunnel) continue;
+        if (!profile.tunnel && !runsThroughHill(profile)) continue;
         // A rail tunnel's mouth and nothing of its inside, until there are trains.
         const mouthOnly = profile.tunnel === 'tube' && railIds.has(profile.roadId);
         ways.push({ id: profile.roadId, width: profile.width, profile, ...(mouthOnly ? { mouthOnly } : {}) });

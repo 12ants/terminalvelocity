@@ -237,7 +237,7 @@ describe('platform lines', () => {
     expect(roads.map((road) => road.platform ?? false)).toEqual([true, true]);
   });
 
-  it('leaves out a platform a main road runs over, unless a track runs by it', () => {
+  it('leaves out a platform a street runs over, unless a track runs by it', () => {
     const ring: [number, number][] = [[18.1, 59.3], [18.1006, 59.3], [18.1006, 59.3001], [18.1, 59.3001], [18.1, 59.3]];
     const across: [number, number][] = [[18.1003, 59.299], [18.1003, 59.301]];
     const road = (kind: string) => ({ ...way(2, across), properties: { class: kind } });
@@ -247,6 +247,16 @@ describe('platform lines', () => {
     expect(kept(road('motorway'))).toBe(0);
     expect(kept(road('service'))).toBe(1);
     expect(kept(road('motorway'), track)).toBe(1);
+    // Any street, and not one that only clips a corner of it by less than a car's width.
+    expect(kept(road('secondary'))).toBe(0);
+    expect(kept({ ...road('secondary'), geometry: { type: 'LineString', coordinates: [[18.10057, 59.3], [18.1007, 59.30002]] } })).toBe(1);
+    // As long as a train and no track by it: the station is under the ground, street or none.
+    const long: [number, number][] = [[18.1, 59.3], [18.1025, 59.3], [18.1025, 59.3001], [18.1, 59.3001], [18.1, 59.3]];
+    const station = (...more: Parameters<typeof normalizeMapLibreFeatures>[0]) => (
+      normalizeMapLibreFeatures([way(1, long), ...more], { lng: 18.1, lat: 59.3 }).plazas?.length ?? 0);
+    expect(station()).toBe(0);
+    expect(station({ ...track, geometry: { type: 'LineString', coordinates: [[18.099, 59.30005], [18.104, 59.30005]] } })).toBe(1);
+    expect(kept(road('secondary'), { ...track, properties: { ...track.properties, brunnel: 'tunnel' } })).toBe(0);
   });
 });
 
