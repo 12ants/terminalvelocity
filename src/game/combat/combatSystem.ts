@@ -36,11 +36,11 @@ import type { ItemStack } from '@/game/inventory/inventory';
 import type { ItemId } from '@/game/inventory/items';
 import { createCombatModels, type CombatModels } from './combatModels';
 import {
-  addEnemy, aliveCount, clearEnemies, createEnemyDirector, damageEnemy, ENEMY_SPECS, isAlive, pickSpawnKind,
-  endNight, pruneEnemies, spawnPointAround, stepEnemies, wantsSpawn, type Enemy, type EnemyDirector, type EnemyKind,
-  type EnemyWorld,
+  addEnemy, aliveCount, clearEnemies, createEnemyDirector, createEnemyStepEffects, damageEnemy, ENEMY_SPECS, isAlive,
+  pickSpawnKind, endDay, endNight, pruneEnemies, spawnPointAround, stepEnemies, wantsSpawn, type Enemy, type EnemyDirector,
+  type EnemyKind, type EnemyWorld,
 } from './enemies';
-import { isNightKind, NIGHT, pickNightKind, type Haunt } from './haunts';
+import { isNightKind, NIGHT, pickDayKind, pickNightKind, type DayHaunt, type Haunt } from './haunts';
 import {
   createDamageLedger, createPlayerHealth, hurtPlayer, PLAYER_HEALTH, PROP_HEALTH, stepPlayerHealth, VEHICLE_HEALTH,
   type DamageLedger, type PlayerHealth,
@@ -70,6 +70,8 @@ export interface CombatWorld {
   canSpawnAt(x: number, z: number): boolean;
   /** What kind of place this is after dark (haunts.ts), if any. */
   hauntAt?(x: number, z: number): Haunt | null;
+  /** What kind of urban place this is by day (haunts.ts), if any. */
+  dayHauntAt?(x: number, z: number): DayHaunt | null;
   vehicles(): readonly CombatVehicle[];
   /** Burns a vehicle out (gtaVehicles.ts's wreckGtaVehicle). */
   wreck(vehicle: CombatVehicle): void;
@@ -130,6 +132,10 @@ export interface CombatTickInput {
   enemiesOn: boolean;
   /** 0 by day to 1 at night (timeOfDay.ts's nightFactor). Absent is day. */
   night?: number;
+  /** Walker's current stamina, read by boredom aura and boss wails. */
+  stamina?: number;
+  /** Whether the walker is grounded, read by boss stomp shockwaves. */
+  grounded?: boolean;
   random: () => number;
 }
 
@@ -145,6 +151,13 @@ export interface CombatTickResult {
   picked: readonly ItemStack[];
   /** A pickup was stood on with no room for it, for the first tick of standing on it. */
   noRoom: boolean;
+  /** Stamina drained this tick by proximity auras or boss wails. */
+  staminaDrain: number;
+  /** Temporary movement speed multiplier (1 = normal, <1 = slowed by boredom/wail). */
+  boredomSlow: number;
+  /** Horizontal shove impulse (m/s) applied to the walker this tick (e.g. power walker). */
+  shoveX: number;
+  shoveZ: number;
 }
 
 /** What the HUD shows. */
@@ -442,6 +455,11 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
         collideBodies(probe, body, contacts);
         if (!contacts.some((manifold) => manifold.points.some((point) => point.penetration > 0))) continue;
         const velocity = body.linearVelocity;
+        if (spec.boss) {
+          // A 5-metre street boss stops a sedan rather than being bowled over by it.
+          velocity.multiplyScalar(-0.25);
+          break;
+        }
         hitEnemy(enemy, enemy.hp, velocity.x, velocity.z, Math.hypot(velocity.x, velocity.z) * RUN_OVER_THROW, now);
         centre.set(enemy.x, enemy.y + spec.hitCenterY, enemy.z);
         models.addPuff(centre, PUFF_ENEMY, now);
@@ -472,6 +490,9 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   /** Stalkers, wolves and hazmat men heard already on this rush of theirs, by id. */
   const rushing = new Set<number>();
   let nextGroanAt = 0;
+  let nextMumbleAt = 0;
+  let nextWailAt = 0;
+  const stepEffects = createEnemyStepEffects();
   /** The voices of the night, each as it starts for the walker, and a groan now and then. */
   const listen = ({ position }: CombatTickInput, now: number) => {
     let groaner = false;
@@ -980,10 +1001,16 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       if (!input.enemiesOn) {
         if (director.enemies.length > 0) clearEnemies(director, now);
       } else {
+        const isNight = (input.night ?? 0) >= NIGHT.comes;
         if (input.onFoot && wantsSpawn(director, now)) {
           const point = spawnPointAround(input.position.x, input.position.z, input.random);
-          const haunt = (input.night ?? 0) >= NIGHT.comes ? world.hauntAt?.(point.x, point.z) ?? null : null;
-          const kind = haunt ? pickNightKind(director, haunt, input.random) : pickSpawnKind(director);
+          const haunt = isNight ? world.hauntAt?.(point.x, point.z) ?? null : null;
+          const dayHaunt = !isNight ? world.dayHauntAt?.(point.x, point.z) ?? null : null;
+          const kind = haunt
+            ? pickNightKind(director, haunt, input.random)
+            : dayHaunt
+              ? pickDayKind(director, dayHaunt, input.random, now)
+              : pickSpawnKind(director);
           // A place that has all it may hold is left at that, and asked again in a while.
           if (kind === null) director.nextSpawnAt = now + FULL_HAUNT_WAIT;
           // Open water and the inside of a building are no place for an enemy. Tried again
@@ -1000,10 +1027,29 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
         // physics tick runs it over instead of the character controller pushing it clear first.
         runOver(now);
         if ((input.night ?? 0) < NIGHT.goes) endNight(director, now);
+        else if (isNight) endDay(director);
         const damage = stepEnemies(director, {
-          x: input.position.x, y: input.position.y, z: input.position.z, radius: input.mounted ? MOUNTED_RADIUS : WALKER_RADIUS, facing: input.viewYaw ?? input.aimYaw,
-        }, now, dt, enemyWorld);
+          x: input.position.x, y: input.position.y, z: input.position.z,
+          radius: input.mounted ? MOUNTED_RADIUS : WALKER_RADIUS,
+          facing: input.viewYaw ?? input.aimYaw,
+          stamina: input.stamina,
+          grounded: input.grounded,
+        }, now, dt, enemyWorld, stepEffects);
         listen(input, now);
+        if (stepEffects.stomped && stepEffects.stompAt) {
+          heard.add('stomp');
+          centre.set(stepEffects.stompAt.x, world.groundAt(stepEffects.stompAt.x, stepEffects.stompAt.z) + 0.3, stepEffects.stompAt.z);
+          models.addPuff(centre, PUFF_PROP, now);
+        }
+        if (stepEffects.poleJab) heard.add('clack');
+        if (stepEffects.mumbling && now >= nextMumbleAt) {
+          heard.add('mumble');
+          nextMumbleAt = now + 1.8;
+        }
+        if (stepEffects.wailing && now >= nextWailAt) {
+          heard.add('wail');
+          nextWailAt = now + 1.1;
+        }
         if (input.onFoot && damage > 0) {
           if (hurtPlayer(health, damage, now)) {
             downed = true;
@@ -1044,7 +1090,17 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       }
       const { picked, noRoom } = pickups.length > 0 ? collect(input) : { picked: NOTHING_PICKED, noRoom: false };
       updateReticle(input);
-      return { downed, sounds: heard.size > 0 ? [...heard] : NO_SOUNDS, dry, picked, noRoom };
+      return {
+        downed,
+        sounds: heard.size > 0 ? [...heard] : NO_SOUNDS,
+        dry,
+        picked,
+        noRoom,
+        staminaDrain: input.enemiesOn && input.onFoot ? stepEffects.staminaDrain : 0,
+        boredomSlow: input.enemiesOn && input.onFoot ? stepEffects.boredomSlow : 1,
+        shoveX: input.enemiesOn && input.onFoot ? stepEffects.shoveX : 0,
+        shoveZ: input.enemiesOn && input.onFoot ? stepEffects.shoveZ : 0,
+      };
     },
 
     draw(now, armed, camera) {
