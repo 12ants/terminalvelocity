@@ -26,6 +26,7 @@ export function QuickMenu({ shown, actions }: { shown: readonly QuickMenuId[]; a
           >
             <Icon name={icon} size={19} />
             {action.waiting ? <span className="corner-dot" aria-hidden="true" /> : null}
+            {action.open ? <span className="hud-badge is-open" aria-hidden="true">{action.open}</span> : null}
           </button>
         );
       })}

@@ -21,11 +21,18 @@ describe('QuickMenu', () => {
   });
 
   it('says what is on and what is waiting', () => {
-    render(<QuickMenu shown={['radio', 'phone']} actions={actionsWith({
+    render(<QuickMenu shown={['objectives', 'radio', 'phone']} actions={actionsWith({
       radio: { onPress: vi.fn(), pressed: true }, phone: { onPress: vi.fn(), waiting: 2 },
+      objectives: { onPress: vi.fn(), open: 3 },
     })} />);
     expect(screen.getByRole('button', { name: 'Radio' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'Phone, 2 unread' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Objectives, 3 open' })).toHaveTextContent('3');
+  });
+
+  it('has no number on it when none are open', () => {
+    render(<QuickMenu shown={['objectives']} actions={actionsWith({ objectives: { onPress: vi.fn(), open: 0 } })} />);
+    expect(screen.getByRole('button', { name: 'Objectives' })).toHaveTextContent('');
   });
 
   it('answers a click once', () => {
