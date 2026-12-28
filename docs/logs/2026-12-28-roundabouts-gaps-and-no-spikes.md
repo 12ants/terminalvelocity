@@ -51,4 +51,14 @@ The rules are in [road-rules.md](../progress/road-rules.md). Sidewalks went from
 
 ## Verification
 
-VERIFY
+```
+pnpm typecheck          # clean
+eslint, changed files   # 0 errors
+vitest run              # 480 files: 5293 passed, 3 skipped, 2 failed on the old sidewalk widths
+vitest run roads, props, providers, after correcting those two and adding the new tests
+                        # 103 files, 1240 passed
+playwright --grep @lean # 13 passed, in two shards
+```
+
+The new test for the spikes fails on the code before it (a deck's lowest point at 0). Photographs
+before and after at Skanstullsbron, Sveavägen, Stadsgården, Gröndal, Nackarondellen and Slussen.
