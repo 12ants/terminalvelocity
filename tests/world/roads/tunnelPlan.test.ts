@@ -4,6 +4,7 @@ import {
   CUTTING_MIN_DEPTH,
   planTunnels,
   RAIL_THROAT_DEPTH,
+  runsThroughHill,
   STREET_COVER_MIN_DEPTH,
   TUNNEL_HEADROOM,
   TUNNEL_LIGHT_SPACING,
@@ -503,5 +504,33 @@ describe('planTunnels', () => {
       expect(top).toBeLessThan(-1.5);
       expect(top).toBeGreaterThan(-1.6);
     }
+  });
+});
+
+describe('runsThroughHill', () => {
+  /** A bridge 100 m long, 10 m up over ground that rises to `hill` in the middle of it. */
+  const bridge = (hill: number): RoadElevationProfile => ({
+    roadId: 'bridge', structure: 'bridge', layer: 1, width: WIDTH, unresolvedCrossings: [],
+    samples: Array.from({ length: 21 }, (_, step) => ({
+      distanceAlong: step * 5, point: { x: 0, z: step * 5 }, height: 10, grade: Math.max(0, hill - Math.abs(step * 5 - 50) / 2),
+    })),
+  });
+
+  it('opens a cutting over the part of a bridge that is under the ground, and only there', () => {
+    const profile = bridge(14);
+    expect(runsThroughHill(profile)).toBe(true);
+    const { runs, cuttings } = planTunnels([{ id: 'bridge', width: WIDTH, profile }], {
+      groundAt: (_x, z) => Math.max(0, 14 - Math.abs(z - 50) / 2), coveredAt: () => false,
+    });
+    expect(runs.map(({ kind }) => kind)).toEqual(['cutting']);
+    expect(runs[0].from).toBeCloseTo(42, 0);
+    expect(runs[0].to).toBeCloseTo(58, 0);
+    expect(cuttings.length).toBeGreaterThan(0);
+  });
+
+  it('leaves a bridge that is clear of the ground or settles a little into its bank alone', () => {
+    expect(runsThroughHill(bridge(5))).toBe(false);
+    expect(runsThroughHill(bridge(10.2))).toBe(false);
+    expect(runsThroughHill({ ...bridge(14), structure: 'ground' })).toBe(false);
   });
 });
