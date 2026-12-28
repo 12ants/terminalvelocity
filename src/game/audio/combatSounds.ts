@@ -34,7 +34,8 @@ export type CombatSound =
   | 'pickup'
   | 'groan'
   | 'shriek'
-  | 'growl';
+  | 'growl'
+  | 'breath';
 
 interface Sweep {
   from: number;
@@ -198,6 +199,13 @@ export const COMBAT_SOUNDS: Record<CombatSound, CombatSoundRecipe> = {
     layers: [
       { source: 'sawtooth', pitch: { from: 78, to: 110 }, filter: { type: 'lowpass', frequency: { from: 500, to: 900 } }, gain: 0.4, attack: 0.08, length: 0.5 },
       { source: 'noise', filter: { type: 'bandpass', frequency: { from: 700, to: 400 }, q: 1.5 }, gain: 0.15, attack: 0.08, length: 0.45 },
+    ],
+  },
+  // A hazmat man who has seen the walker: one breath drawn in through the mask, and let out.
+  breath: {
+    layers: [
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 900, to: 1700 }, q: 3 }, gain: 0.4, attack: 0.3, length: 0.5 },
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 620, to: 330 }, q: 2.5 }, gain: 0.5, attack: 0.12, delay: 0.55, length: 0.75 },
     ],
   },
   // Knocked flat: the grunt, longer and lower, and a fall.

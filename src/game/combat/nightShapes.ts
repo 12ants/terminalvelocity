@@ -6,7 +6,7 @@
  * Metres, y up, facing +z, their left at +x. A limb is lofted downward, so a ring's `top`
  * colour is its front. Pitch swings a hanging limb back, and a body's top forward.
  */
-import { createBuilder, leg, type AnimalShape, type Builder } from '@/game/wildlife/animalShapes';
+import { createBuilder, leg, type AnimalPart, type AnimalShape, type Builder } from '@/game/wildlife/animalShapes';
 import { poseGroundAnimal, type AnimalPose } from '@/game/wildlife/animalPose';
 import type { NightKind } from './haunts';
 
@@ -29,6 +29,15 @@ function eyes(b: Builder, aside: number, y: number, z: number, size: number, col
       { at: [side * aside, y, z + size * 0.4], w: size * 0.7, h: size * 0.6, top: colour },
     ], EYE_SIDES);
   }
+}
+
+/** Eyes alone, for a body made elsewhere: jointed as it is, and turning with its head. */
+export function makeEyes(parts: readonly AnimalPart[], { aside, y, z, size, colour }: { aside: number; y: number; z: number; size: number; colour: number }): AnimalShape {
+  const b = createBuilder();
+  for (const { name, parent, pivot } of parts) {
+    b.part(name, parent < 0 ? null : parts[parent].name, pivot, () => { if (name === 'head') eyes(b, aside, y, z, size, colour); });
+  }
+  return b.done();
 }
 
 function make(build: (b: Builder, which: Which, solid: (draw: () => void) => () => void) => void): NightShape {
@@ -269,8 +278,11 @@ const buildWolf = () => make((b, which, solid) => {
   legs('hind', -0.42, 0.62, 0.35, 0.064, 0.085);
 });
 
+/** The kinds made here. The hazmat man comes from a file (hazmatShape.ts). */
+export type BuiltKind = Exclude<NightKind, 'hazmat'>;
+
 /** Each kind's shapes: the zombies' differ in their clothes alone, picked by the enemy's id. */
-export const buildNightShapes = (): Record<NightKind, NightShape[]> => ({
+export const buildNightShapes = (): Record<BuiltKind, NightShape[]> => ({
   zombie: [
     buildZombie({ skin: 0x84917a, shirt: 0x5b6874, trousers: 0x2d3038, hair: 0x27221d, shoe: 0x17161a }),
     buildZombie({ skin: 0x9a9c86, shirt: 0x7d5a35, trousers: 0x3c4250, hair: 0x6a6258, shoe: 0x33261d }),
@@ -288,6 +300,8 @@ export interface NightPoseInput {
   clock: number;
   /** Tells two apart, so they do not move as one. */
   id: number;
+  /** After the walker, moving or at arm's length. */
+  coming: boolean;
   /** 0 to 1 and back over a blow. */
   strike: number;
 }
@@ -295,7 +309,7 @@ export interface NightPoseInput {
 /** Metres of ground a full stride covers, at a walk and at a run. */
 const STRIDE = { zombie: [1, 1.5], stalker: [1.9, 3.2], wolf: [0.95, 2.6] } as const;
 
-export function poseNight(kind: NightKind, shape: AnimalShape, input: NightPoseInput, out: AnimalPose): AnimalPose {
+export function poseNight(kind: BuiltKind, shape: AnimalShape, input: NightPoseInput, out: AnimalPose): AnimalPose {
   const { speed, walked, id, strike } = input;
   const clock = input.clock + id * 1.7;
   const [walk, run] = STRIDE[kind];
