@@ -1,6 +1,6 @@
 /**
  * What comes out at night, and where: the dead on burial ground and round the works, the
- * rails and the hospitals, stalkers among trees and in parks, wolves in the woods. Read off
+ * rails and the hospitals, hazmat men there too but for the graves, stalkers among trees and in parks, wolves in the woods. Read off
  * the map's own land use at the point an enemy would be put down, so walking out of a
  * churchyard is walking away from what lives in it.
  */
@@ -10,19 +10,19 @@ import type { LocalPoint, WorldArea } from '@/world/types';
 import { aliveCountByKind, type EnemyDirector, type EnemyKind } from './enemies';
 
 export type Haunt = 'graves' | 'derelict' | 'wood' | 'park';
-export type NightKind = 'zombie' | 'stalker' | 'wolf';
+export type NightKind = 'zombie' | 'stalker' | 'wolf' | 'hazmat';
 
 /** nightFactor (timeOfDay.ts) at which they start to come, and under which they go. Apart, so
  * the light at dusk cannot flick them on and off. */
 export const NIGHT = { comes: 0.5, goes: 0.25 } as const;
 
 /** How many of each are up at once. Few wolves: they are met now and then, not fought in packs. */
-export const NIGHT_MOST: Readonly<Record<NightKind, number>> = { zombie: 6, stalker: 2, wolf: 2 };
+export const NIGHT_MOST: Readonly<Record<NightKind, number>> = { zombie: 6, stalker: 2, wolf: 2, hazmat: 3 };
 
 /** Who comes in each, and in what share. */
 const WHO: Readonly<Record<Haunt, ReadonlyArray<readonly [NightKind, number]>>> = {
   graves: [['zombie', 0.8], ['stalker', 0.2]],
-  derelict: [['zombie', 0.75], ['stalker', 0.25]],
+  derelict: [['zombie', 0.45], ['hazmat', 0.4], ['stalker', 0.15]],
   wood: [['stalker', 0.5], ['wolf', 0.5]],
   park: [['stalker', 0.6], ['wolf', 0.4]],
 };

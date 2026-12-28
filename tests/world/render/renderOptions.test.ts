@@ -231,6 +231,13 @@ describe('render options', () => {
     expect(normalizeRenderOptions({ grassSize: Number.NaN }).grassSize).toBe(1);
   });
 
+  it('puts the grass sliders back once for whoever set them on the small grass, and leaves the switch', () => {
+    const stored = (value: unknown) => ({ getItem: () => JSON.stringify(value) });
+    const set = { ...DEFAULT_RENDER_OPTIONS, grass: false, grassArea: 2.5, grassHeight: 4, grassWind: 0.01, grassOrigin: 'camera', haze: 2 };
+    expect(loadRenderOptions(stored({ ...set, revision: 15 }))).toEqual({ ...DEFAULT_RENDER_OPTIONS, grass: false, haze: 2 });
+    expect(loadRenderOptions(stored({ ...set, revision: 16 }))).toMatchObject({ grass: false, grassArea: 2.5, grassHeight: 4, grassWind: 0.01, grassOrigin: 'camera' });
+  });
+
   it('turns the grass on once for whoever stored their options while there was none', () => {
     const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
     for (const revision of [undefined, 9, 13]) {
