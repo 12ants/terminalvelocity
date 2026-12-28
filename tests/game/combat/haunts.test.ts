@@ -44,5 +44,6 @@ describe('haunts', () => {
     }
     expect(seen.sort()).toEqual([...Array(NIGHT_MOST.stalker).fill('stalker'), ...Array(NIGHT_MOST.wolf).fill('wolf')]);
     expect(pickNightKind(director, 'graves', () => 0.99)).toBe('zombie');
+    expect(pickNightKind(director, 'derelict', () => 0.99)).toBe('hazmat');
   });
 });

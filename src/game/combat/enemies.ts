@@ -1,7 +1,7 @@
 /**
  * The enemies: heavy axe-wielding bearmen that turn up out of sight round
  * the walker and close in on it; and at night, in the places haunts.ts names, zombies,
- * stalkers and wolves instead, whose ways are nightMinds.ts's.
+ * stalkers, wolves and hazmat men instead, whose ways are nightMinds.ts's.
  *
  * Rudimentary on purpose. An enemy has no pathfinding: it heads straight for the walker
  * and slides along whatever is in the way, through the same character controller the
@@ -14,7 +14,7 @@
 
 import { afterHitting, afterHurt, thinkAtNight, type EnemyMood } from './nightMinds';
 
-export type EnemyKind = 'bearman' | 'zombie' | 'stalker' | 'wolf';
+export type EnemyKind = 'bearman' | 'zombie' | 'stalker' | 'wolf' | 'hazmat';
 
 export type EnemyMoveState = 'idle' | 'walk' | 'sprint';
 
@@ -70,7 +70,7 @@ export const ENEMY_SPECS: Record<EnemyKind, EnemySpec> = {
     knockbackScale: 0.4,
     separation: 1.35,
   },
-  // The speeds of the last three are their minds' (nightMinds.ts); these say which stride
+  // The speeds of the rest are their minds' (nightMinds.ts); these say which stride
   // is a walk and which a run.
   zombie: {
     radius: 0.42,
@@ -122,6 +122,24 @@ export const ENEMY_SPECS: Record<EnemyKind, EnemySpec> = {
     contactHeight: 1.5,
     knockbackScale: 1,
     separation: 1.5,
+  },
+  // Slower to come than a bearman and lighter in the blow, but the suit takes some getting through.
+  hazmat: {
+    radius: 0.42,
+    height: 1.82,
+    hitCenterY: 1,
+    hitRadius: 0.7,
+    maxHp: 120,
+    speed: 1.3,
+    sprintSpeed: 3.6,
+    sprintRange: 0,
+    turnRate: 3.4,
+    contactGap: 0.5,
+    contactDamage: 18,
+    attackInterval: 1.3,
+    contactHeight: 1.9,
+    knockbackScale: 0.6,
+    separation: 1.2,
   },
 };
 
@@ -291,7 +309,7 @@ export function addEnemy(
     // Alternating by id, so two enemies stopped by the same wall go round it both ways.
     detourSide: director.nextId % 2 === 0 ? 1 : -1,
     walked: 0,
-    mood: kind === 'wolf' ? 'roam' : kind === 'stalker' ? 'stalk' : 'hunt',
+    mood: kind === 'wolf' || kind === 'hazmat' ? 'roam' : kind === 'stalker' ? 'stalk' : 'hunt',
     moodUntil: now,
     watched: 0,
     roamHeading: heading,
@@ -447,12 +465,12 @@ export function pruneEnemies(director: EnemyDirector, now: number, cx: number, c
 }
 
 /** Day has come: the dead and the stalkers fall where they are, which is nobody's kill, and
- * the wolves make off. */
+ * the wolves and the hazmat men make off. */
 export function endNight(director: EnemyDirector, now: number): void {
   for (const enemy of director.enemies) {
     if (!isAlive(enemy)) continue;
     if (enemy.kind === 'zombie' || enemy.kind === 'stalker') enemy.diedAt = now;
-    else if (enemy.kind === 'wolf') {
+    else if (enemy.kind === 'wolf' || enemy.kind === 'hazmat') {
       enemy.mood = 'away';
       enemy.moodUntil = Infinity;
     }
