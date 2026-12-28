@@ -87,13 +87,13 @@ export const SETTING_INFO = {
   },
   autoQuality: {
     impact: 'high',
-    what: 'Watches the frame rate. While the game runs slowly it lowers the resolution, the shadows, the night lights and the detail far away, down to 35%, and raises them again when it can.',
-    cost: 'The best help a slow device has. Off, as it starts, everything is drawn as you chose it until the game nears 10 pictures a second; only then is it lowered.',
+    what: 'Watches the frame rate, and while it is too low draws a lower resolution, simpler shadows and night lights and less detail far away, down to 35%. On aims for a smooth game. When slow waits until it is under about 20 pictures a second. Off never lowers anything.',
+    cost: 'The best help a slow device has. With Off, everything is drawn as you chose it, however slow that is. It starts at When slow.',
   },
   steadyFrames: {
     impact: 'low',
     what: 'When the device cannot keep up with the screen, shows every picture for equally long, at 30 or 20 a second, instead of some for twice as long as others. It goes back up by itself.',
-    cost: 'It costs nothing. The frame rate reads lower but holds still. It does nothing while automatic quality is on.',
+    cost: 'It costs nothing. The frame rate reads lower but holds still. It does nothing while automatic quality is On.',
   },
   quality: {
     impact: 'high',

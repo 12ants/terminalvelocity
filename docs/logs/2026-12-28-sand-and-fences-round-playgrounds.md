@@ -1,7 +1,7 @@
 # Sand on the playgrounds, and a fence round them
 
 Date: 2026-12-28
-Branch: `claude/project-thread-o3hbqn` (open)
+Branch: `claude/project-thread-o3hbqn` (merged)
 Worktree: none (in place)
 
 ## Scope
@@ -37,5 +37,12 @@ metres across, no grass blades and no grass bumps. No new material or draw call.
 ## Verification
 
 ```
-CHECKS
+pnpm typecheck    clean
+pnpm lint         0 errors, 481 warnings (all older)
+pnpm test         482 files, 5314 passed, 3 skipped (5303, then the 11 of parkFences.test.ts
+                  again once a merge conflict in it was resolved)
+@lean Playwright  13 passed, in two shards
 ```
+
+Looked at in the built game beside Humlegården (18.0741, 59.3404) and in Tantolunden
+(18.0411, 59.3144): the sand ends at the fence.

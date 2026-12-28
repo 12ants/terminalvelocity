@@ -44,8 +44,8 @@ describe('createRenderBudget', () => {
     run(20, 3.2);
     const lowered = budget.getScale();
     expect(lowered).toBeLessThan(0.7);
-    // A minute, because this level has been too slow once.
-    run(60, 50);
+    // Half a minute, because this level has been too slow once.
+    run(60, 25);
     expect(budget.getScale()).toBe(lowered);
     run(60, 15);
     expect(budget.getScale()).toBeGreaterThan(lowered);
@@ -97,9 +97,9 @@ describe('createRenderBudget', () => {
         if (budget.sample(dt, aim)) steps += 1;
         seconds += dt;
       }
-      // Tried after one, two and four minutes. Some 140 steps in five minutes, once.
+      // Tried after half a minute, one, two and four. Some 140 steps in five minutes, once.
       expect(steps).toBeGreaterThan(2);
-      expect(steps).toBeLessThan(13);
+      expect(steps).toBeLessThan(15);
     }
   });
 
@@ -109,19 +109,57 @@ describe('createRenderBudget', () => {
       for (let i = 0; i < seconds * fps; i += 1) budget.sample(dtFor(fps));
     };
     run(30, 1.6);
-    run(60, 62);
+    run(60, 32);
     expect(budget.getScale()).toBe(1);
     run(30, 1.6); // too slow again: the next try waits twice as long
-    run(60, 62);
+    run(60, 32);
     expect(budget.getScale()).toBeCloseTo(0.7, 5);
-    run(60, 62 + 125); // up again, and held
+    run(60, 32 + 65); // up again, and held
     expect(budget.getScale()).toBe(1);
     run(30, 1.6);
-    run(60, 62);
+    run(60, 32);
     expect(budget.getScale()).toBe(1);
   });
 
-  it('goes back to full at once when automatic quality is switched off', () => {
+  it('comes back up through a drive with a long frame in it now and then', () => {
+    const budget = createRenderBudget();
+    for (let i = 0; i < 40; i += 1) budget.sample(dtFor(9), 'floor');
+    expect(budget.getScale()).toBe(0.35);
+    // The woods of 2026-12-27's speed test, in milliseconds: 36 frames a second, a quarter of them
+    // over 33, one in 20 over 50, five in 45 s over 100. It was still at 35% at the end of it.
+    const drive = (seconds: number) => {
+      for (let time = 0, i = 0; time < seconds; i += 1) {
+        const ms = i % 330 === 0 ? 135 : i % 20 === 0 ? 55 : i % 4 === 0 ? 38 : 22;
+        budget.sample(ms / 1000, 'floor');
+        time += ms / 1000;
+      }
+    };
+    drive(45);
+    expect(budget.getScale()).toBeGreaterThan(0.35);
+    drive(120);
+    expect(budget.getScale()).toBe(1);
+  });
+
+  it('stays down while a third of the time is slow', () => {
+    const budget = createRenderBudget();
+    for (let i = 0; i < 40; i += 1) budget.sample(dtFor(9), 'floor');
+    // Eight seconds with headroom, four without, though not slow enough to go lower.
+    for (let round = 0; round < 30; round += 1) {
+      for (let i = 0; i < 8 * 30; i += 1) budget.sample(dtFor(30), 'floor');
+      for (let i = 0; i < 4 * 24; i += 1) budget.sample(dtFor(24), 'floor');
+    }
+    expect(budget.getScale()).toBe(0.35);
+  });
+
+  it('never lowers anything with automatic quality off, and puts back what was lowered', () => {
+    const budget = createRenderBudget();
+    for (let i = 0; i < 40; i += 1) budget.sample(dtFor(9), 'floor');
+    expect(budget.sample(dtFor(9), 'none')).toBe(true);
+    for (let i = 0; i < 500; i += 1) expect(budget.sample(dtFor(3), 'none')).toBe(false);
+    expect(budget.getScale()).toBe(1);
+  });
+
+  it('goes back to full at once when another automatic quality is chosen', () => {
     const budget = createRenderBudget();
     for (let i = 0; i < 500; i += 1) budget.sample(dtFor(15));
     expect(budget.getScale()).toBeLessThan(0.5);

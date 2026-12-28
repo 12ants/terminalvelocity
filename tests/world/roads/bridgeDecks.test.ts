@@ -723,6 +723,23 @@ describe('deck sheets', () => {
       expect(walk.topAt(40, -6)).not.toBeNull();
     });
 
+    it('stays on its own part of a way that is cut where it climbs away from another', () => {
+      // A slip road level beside the bridge for 60 m, and then up and away from it: two sheets,
+      // the slip road cut between them. The one with its start had the pavement of all of it,
+      // with no road there to take a height from, and it hung in spikes down to 0.
+      const points = Array.from({ length: 41 }, (_, step) => ({ x: step * 5 - 60, z: 11 + Math.max(0, step * 5 - 60) ** 2 / 900 }));
+      const climb = (along: number) => 20 + Math.max(0, along - 60) * 0.07;
+      const sheets = plan([
+        deck('main', [{ x: -60, z: 0 }, { x: 140, z: 0 }], 20, 20, 12),
+        { ...deck('slip', points, 20, 20, 8), heightAt: climb, sidewalks: [points] },
+      ]);
+      expect(sheets.length).toBeGreaterThan(1);
+      for (const sheet of sheets) {
+        sheet.geometry.computeBoundingBox();
+        expect(sheet.geometry.boundingBox!.min.y).toBeGreaterThan(19);
+      }
+    });
+
     it('lays none on a deck with no sidewalk, nor beside a footway on a deck of its own', () => {
       const [plain] = plan([deck('road', [{ x: 0, z: 0 }, { x: 80, z: 0 }], 6)]);
       expect(plain.sidewalk).toBeNull();
@@ -780,10 +797,10 @@ describe('deck sheets', () => {
           crossings.push(a.z + ((40 - a.x) / (b.x - a.x)) * (b.z - a.z));
         }
       }
-      // Outside the footway's edge (z = -9) and the street's own sidewalk (z = 7), and nowhere between.
+      // Outside the footway's edge (z = -9) and the street's own sidewalk (z = 7.5), and nowhere between.
       expect(crossings.length).toBe(2);
       expect(Math.min(...crossings)).toBeCloseTo(-9 + 0.3, 1);
-      expect(Math.max(...crossings)).toBeCloseTo(7 - 0.3, 1);
+      expect(Math.max(...crossings)).toBeCloseTo(7.5 - 0.3, 1);
     });
 
     it('is the street\'s sidewalk there, a kerb over the deck from the carriageway\'s edge out', () => {
