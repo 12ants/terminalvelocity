@@ -18,11 +18,14 @@ import { OPENING_STATION, RADIO_STATIONS, stationAlong, stationLabel } from '@/g
 import { createCombatSounds, type CombatSounds } from '@/game/audio/combatSounds';
 import { createRainSound, type RainSound } from '@/game/audio/rainSound';
 import { loadInventory, saveInventory } from '@/game/inventory/inventorySave';
+import { loadRvStore, newRvStore, saveRvStore } from '@/game/inventory/rvStore';
+import type { CabinStation } from '@/game/vehicles/rvCabin';
 import type { QuickMenuId } from '@/game/quickMenu';
 import { RadioMenu, type RadioControls } from '@/ui/components/RadioPanel';
 import { QuickMenu } from '@/ui/components/QuickMenu';
 import type { QuickAction, QuickActions } from '@/ui/quickActions';
 import { InventoryPanel } from '@/ui/components/InventoryPanel';
+import { RvPanel } from '@/ui/components/RvPanel';
 import { newGameInventory, type Inventory } from '@/game/inventory/inventory';
 import { Icon } from '@/ui/components/Icon';
 import { readHintPrompt } from '@/ui/hintPrompt';
@@ -285,6 +288,7 @@ export default function App({ newGame = false }: {
   // otherwise close over stale values — refs always read fresh regardless of when
   // the closure was created.
   const phoneOpenRef = useRef(false);
+  const cabinStationRef = useRef<CabinStation | null>(null);
   const inspectorEnabledRef = useRef(false);
   /** Past the title and the opening film, where there is a game to have a menu over. */
   const inPlayRef = useRef(false);
@@ -568,6 +572,13 @@ export default function App({ newGame = false }: {
    */
   const [initialInventory] = useState(() => loadInventory(localStorage));
   const inventoryProgressRef = useRef<Inventory>(initialInventory);
+  /** What is in the RV's locker, loaded and written back with the inventory. */
+  const [initialRvStore] = useState(() => loadRvStore(localStorage));
+  const [rvStore, setRvStore] = useState(initialRvStore);
+  const rvStoreProgressRef = useRef<Inventory>(initialRvStore);
+  /** The part of the RV in use, mirrored from the runtime, which closes it as the player
+   * walks away. */
+  const [cabinStation, setCabinStation] = useState<CabinStation | null>(null);
   const inventorySaveThrottleRef = useRef<SaveThrottle | null>(null);
   /**
    * The stamina maximum and the collected items, saved across reloads (staminaSave.ts).
@@ -756,6 +767,11 @@ export default function App({ newGame = false }: {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('game');
   const devDialogRef = useRef<HTMLElement>(null);
   useDialogFocus(devDialogRef, closeOverlay, activeOverlay === 'dev');
+  // One panel at a time beside the game: the RV's opening puts the others away.
+  const openCabinStation = useCallback((station: CabinStation | null) => {
+    setCabinStation(station);
+    if (station) { closeOverlay(); setPhoneOpen(false); }
+  }, [closeOverlay]);
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -839,6 +855,13 @@ export default function App({ newGame = false }: {
         inventorySaveThrottleRef.current?.request();
       },
       initialInventory,
+      onRvStore: (next) => {
+        setRvStore(next);
+        rvStoreProgressRef.current = next;
+        inventorySaveThrottleRef.current?.request();
+      },
+      onCabinStation: openCabinStation,
+      initialRvStore,
       onCombatSound: (sound) => combatSoundsRef.current?.play(sound),
       onRainSound: (amount, sheltered) => rainSoundRef.current?.set(amount, sheltered),
       onPlaceMemory: (id, memory) => {
@@ -877,7 +900,7 @@ export default function App({ newGame = false }: {
       runtime.dispose();
       runtimeRef.current = null;
     };
-  }, [recordStoryFlags, updateSettings, initialStaminaSave, initialPlaces, initialInventory, announceOpeningHold, announceMultiplayer, receiveChat]);
+  }, [recordStoryFlags, updateSettings, initialStaminaSave, initialPlaces, initialInventory, initialRvStore, announceOpeningHold, announceMultiplayer, receiveChat, openCabinStation]);
 
   useEffect(() => {
     multiplayerSessionRef.current = multiplayerSession;
@@ -965,6 +988,7 @@ export default function App({ newGame = false }: {
     const throttle = createSaveThrottle(() => {
       if (resettingRef.current) return;
       saveInventory(localStorage, inventoryProgressRef.current);
+      saveRvStore(localStorage, rvStoreProgressRef.current);
     });
     inventorySaveThrottleRef.current = throttle;
     const flush = () => throttle.flush();
@@ -1033,6 +1057,7 @@ export default function App({ newGame = false }: {
     // The runtime's own first, and then what the throttled saves would write.
     runtimeRef.current?.resetProgress();
     inventoryProgressRef.current = newGameInventory();
+    rvStoreProgressRef.current = newRvStore();
     staminaProgressRef.current = { max: createStamina().max, collected: new Set() };
     placesProgressRef.current = {};
     return true;
@@ -1057,6 +1082,7 @@ export default function App({ newGame = false }: {
       places: { origin: placeScope.origin, places: AT_HOME ? { ...placesProgressRef.current } : loadPlaceSave(localStorage, placeScope) },
       // As the runtime last reported it, not as last written: the write is throttled.
       inventory: inventoryProgressRef.current,
+      rvStore: rvStoreProgressRef.current,
     };
     return game;
   }, [area, staminaScope, placeScope]);
@@ -1216,6 +1242,7 @@ export default function App({ newGame = false }: {
         // One press, one thing, the topmost first; with nothing to close it is the menu's key.
         if (event.defaultPrevented) return;
         if (phoneOpenRef.current) setPhoneOpen(false);
+        else if (cabinStationRef.current) runtimeRef.current?.leaveCabinStation();
         else if (inspectorEnabledRef.current) setInspectorEnabled(false);
         else if (inPlayRef.current) toggleOverlay('hud');
         return;
@@ -1697,8 +1724,12 @@ export default function App({ newGame = false }: {
   useEffect(() => { inspectorEnabledRef.current = inspectorEnabled; }, [inspectorEnabled]);
   useEffect(() => { inPlayRef.current = !onTitle && !openingHeld; }, [onTitle, openingHeld]);
 
+  const leaveCabinStation = useCallback(() => runtimeRef.current?.leaveCabinStation(), []);
+  // And opening one of those leaves the RV's panel.
+  useEffect(() => { if (activeOverlay !== null || phoneOpen) leaveCabinStation(); }, [activeOverlay, phoneOpen, leaveCabinStation]);
+  useEffect(() => { cabinStationRef.current = cabinStation; }, [cabinStation]);
   /** A menu, panel or the phone is up beside the game, to be closed by a press on the view. */
-  const panelOpen = phoneOpen || (activeOverlay !== null && !coversGame(activeOverlay));
+  const panelOpen = phoneOpen || cabinStation !== null || (activeOverlay !== null && !coversGame(activeOverlay));
   useOutsidePress(panelOpen || resetConfirmOpen, () => {
     if (resetConfirmOpen) {
       setResetConfirmOpen(false);
@@ -1706,6 +1737,7 @@ export default function App({ newGame = false }: {
     }
     closeOverlay();
     setPhoneOpen(false);
+    leaveCabinStation();
   });
 
   return (
@@ -2190,6 +2222,18 @@ export default function App({ newGame = false }: {
           onClose={closeOverlay}
         />
       )}
+
+      {cabinStation ? (
+        <RvPanel
+          station={cabinStation}
+          pockets={inventory ?? initialInventory}
+          store={rvStore}
+          onStore={(slot) => runtimeRef.current?.storeItem(slot)}
+          onTake={(slot) => runtimeRef.current?.takeStored(slot)}
+          onMake={(id) => runtimeRef.current?.makeRecipe(id)}
+          onClose={leaveCabinStation}
+        />
+      ) : null}
 
       {activeOverlay === 'vehicles' && (
         <VehicleSpawnMenu

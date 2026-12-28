@@ -35,6 +35,7 @@ function game(overrides: Partial<SavedGame> = {}): SavedGame {
     },
     stamina: { max: BALL.stamina.base + 25, collected: [4, 9], ...scope },
     places: { origin: scope.origin, places: { 'place:fuel:-21:-304': { door: 1, power: false, searched: ['fridge'], found: true } } },
+    rvStore: Array(24).fill(null),
     inventory: [
       { item: 'crowbar', count: 1 }, { item: 'pistol', count: 1 }, { item: 'pistol-rounds', count: 18 },
       ...Array(INVENTORY_SLOTS - 3).fill(null),

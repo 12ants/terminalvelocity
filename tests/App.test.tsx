@@ -150,6 +150,10 @@ const runtime = {
   getMultiplayerPeers: vi.fn(() => []),
   useItem: vi.fn(),
   dropItem: vi.fn(),
+  storeItem: vi.fn(),
+  takeStored: vi.fn(),
+  makeRecipe: vi.fn(),
+  leaveCabinStation: vi.fn(),
   toggleBlobForm: vi.fn(),
   setBlobPointer: vi.fn(),
   releaseBlobPointer: vi.fn(),
@@ -809,6 +813,7 @@ describe('App', () => {
       stamina: { max: 200, collected: [7], ...scope },
       places: { origin: scope.origin, places: {} },
       inventory: [{ item: 'crowbar', count: 1 }, ...Array(11).fill(null)],
+      rvStore: Array(24).fill(null),
     };
     writeSaveSlot(localStorage, scope, 0, saved);
     showTitle();

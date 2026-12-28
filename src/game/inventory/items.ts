@@ -5,7 +5,7 @@
  */
 import type { WeaponKind } from '@/game/combat/weapons';
 
-export type ItemKind = 'consumable' | 'weapon' | 'ammo' | 'fuel' | 'key';
+export type ItemKind = 'consumable' | 'weapon' | 'ammo' | 'fuel' | 'material' | 'key';
 
 export type ItemId =
   | 'energy-drink'
@@ -14,6 +14,12 @@ export type ItemId =
   | 'chocolate'
   | 'glucose'
   | 'meat'
+  | 'grilled-meat'
+  | 'stew'
+  | 'hot-chocolate'
+  | 'first-aid'
+  | 'scrap'
+  | 'cloth'
   | 'crowbar'
   | 'pistol'
   | 'shotgun'
@@ -75,6 +81,30 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   meat: {
     id: 'meat', kind: 'consumable', label: 'MEAT', stack: CONSUMABLE_STACK, staminaShare: 0.25, health: 50,
     description: 'Cut from something you killed. A lot of health back, and a little stamina.',
+  },
+  'grilled-meat': {
+    id: 'grilled-meat', kind: 'consumable', label: 'GRILLED MEAT', stack: CONSUMABLE_STACK, staminaShare: 0.5, health: 75,
+    description: 'Off the stove in the RV. Most of your health back, and half your stamina.',
+  },
+  stew: {
+    id: 'stew', kind: 'consumable', label: 'STEW', stack: CONSUMABLE_STACK, staminaShare: 1, health: 100,
+    description: 'A proper meal. All of your health and stamina back.',
+  },
+  'hot-chocolate': {
+    id: 'hot-chocolate', kind: 'consumable', label: 'HOT CHOCOLATE', stack: CONSUMABLE_STACK, staminaShare: 1, health: 30,
+    description: 'From a flask. All of your stamina back, and some health.',
+  },
+  'first-aid': {
+    id: 'first-aid', kind: 'consumable', label: 'FIRST AID', stack: CONSUMABLE_STACK, health: 100,
+    description: 'Boiled dressings. All of your health back.',
+  },
+  scrap: {
+    id: 'scrap', kind: 'material', label: 'SCRAP', stack: 20,
+    description: 'Metal worth keeping. For the workbench in an RV.',
+  },
+  cloth: {
+    id: 'cloth', kind: 'material', label: 'CLOTH', stack: 20,
+    description: 'Clean enough. For the workbench in an RV.',
   },
   crowbar: {
     id: 'crowbar', kind: 'weapon', label: 'CROWBAR', stack: 1, weapon: 'crowbar',

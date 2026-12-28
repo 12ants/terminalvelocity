@@ -16,7 +16,7 @@ export const INVENTORY_SAVE_STORAGE_KEY = 'terminalvelocity.inventory.v1';
 
 const SLOTS_BEFORE_HEAVY_WEAPONS = 12;
 
-function normalizeStack(raw: unknown): ItemStack | null {
+export function normalizeStack(raw: unknown): ItemStack | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const { item, count } = raw as Record<string, unknown>;
   if (!isItemId(item) || typeof count !== 'number' || !Number.isInteger(count)) return null;

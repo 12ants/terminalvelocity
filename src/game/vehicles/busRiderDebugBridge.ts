@@ -39,8 +39,8 @@ export interface TerminalVelocityBusRiderSnapshot {
     id: string; kind: string; position: number[]; entrances: number[][]; doors: number[]; gear: number;
     /** Metres per second, and how level it stands: 1 upright, 0 on its side. */
     speed?: number; upright?: number;
-    /** The Winnebago only: where to stand to step in, and how open its doors are, 0..1. */
-    camper?: { door: number[]; entryDoor: number; interiorDoors: number[] } | null;
+    /** The RV only: where to stand to step in, and how open its door and its hatch are, 0..1. */
+    camper?: { door: number[]; entryDoor: number; hatch: number; television: boolean } | null;
   }[];
   /** The horse, once there is one: where it and the seat on its back are, and the rider's hips,
    * for a spec that asks whether he is sat on it. Additive, so the schema version stays 1. */
@@ -59,7 +59,7 @@ export interface TerminalVelocityBusRiderSnapshot {
    * version stays 1. */
   crtTelevision?: { position: number[]; facing: number[]; upright: number; sedanId: string } | null;
   /** The player on foot inside a camper: where in its frame, and what E would do there. */
-  cabin?: { vehicleId: string; phase: string; local: number[]; heading: number; action: string | null } | null;
+  cabin?: { vehicleId: string; phase: string; local: number[]; heading: number; action: string | null; onRoof: boolean; station: string | null } | null;
   interaction?: { vehicleId: string; phase: string; clip: string; visible: boolean } | null;
   /** The on-foot body's ball and the stamina it climbs on (ballMotion.ts, stamina.ts), for
    * a spec that cannot see a ball on screen. Additive, so the schema version stays 1. */

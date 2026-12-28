@@ -1,0 +1,76 @@
+.rv-side {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 6px;
+  color: var(--game-ui-muted);
+  font: 700 9px/1 ui-monospace, monospace;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.rv-recipes {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rv-recipes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--game-ui-border);
+}
+
+.rv-recipes h3 {
+  margin: 0 0 2px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.rv-recipes p {
+  margin: 0;
+  color: var(--game-ui-muted);
+  font-size: 10px;
+}
+
+.rv-recipes .rv-needs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 4px;
+  color: var(--game-ui-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.rv-needs .is-short {
+  color: #ffb020;
+}
+
+.rv-recipes button {
+  min-width: 64px;
+  min-height: 40px;
+  border: 1px solid var(--game-ui-border);
+  border-radius: 0;
+  background: var(--game-ui-panel);
+  color: var(--game-ui-text);
+  font: 700 10px/1 ui-monospace, monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.rv-recipes button:hover:enabled,
+.rv-recipes button:focus-visible {
+  border-color: var(--game-ui-accent);
+  background: var(--game-ui-accent);
+  color: var(--game-ui-on-accent);
+}
+
+.rv-recipes button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
