@@ -330,6 +330,9 @@ const PLAYGROUND_SPACING = 4.6;
 const MAX_PLAYGROUND_ITEMS_PER_AREA = 5;
 const MAX_PLAYGROUND_ITEMS = 72;
 const PLAYGROUND_CLEAR_RADIUS = 1.9;
+/** Metres from a playground's edge to the middle of what stands in it: clear of the fence just
+ * inside the edge (parkFences.ts), which it gives way to, with its place shifted at random. */
+const PLAYGROUND_EDGE_MARGIN = 3.4;
 
 function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const merged = mergeGeometries(parts, false) ?? new THREE.BoxGeometry(1, 1, 1);
@@ -438,16 +441,17 @@ export function placePlaygroundEquipment(context: ParkedCarContext): PlaygroundE
     const acrossX = -alongZ;
     const acrossZ = alongX;
 
-    const halfW = Math.max(0, rect.halfWidth - 1.6);
-    const halfH = Math.max(0, rect.halfDepth - 1.6);
+    const halfW = Math.max(0, rect.halfWidth - PLAYGROUND_EDGE_MARGIN);
+    const halfH = Math.max(0, rect.halfDepth - PLAYGROUND_EDGE_MARGIN);
     let areaCount = 0;
 
     for (let u = -halfW; u <= halfW + 0.01 && areaCount < MAX_PLAYGROUND_ITEMS_PER_AREA; u += PLAYGROUND_SPACING) {
       for (let v = -halfH; v <= halfH + 0.01 && areaCount < MAX_PLAYGROUND_ITEMS_PER_AREA; v += PLAYGROUND_SPACING) {
         if (placements.length >= limit) break;
         const slotId = `${area.id}:${Math.round(u * 10)}:${Math.round(v * 10)}`;
-        const jitterU = (stableNumber(`${slotId}:ju`) - 0.5) * 1.1;
-        const jitterV = (stableNumber(`${slotId}:jv`) - 0.5) * 1.1;
+        // In a narrow one the middle is the only place clear of both sides.
+        const jitterU = halfW > 0 ? (stableNumber(`${slotId}:ju`) - 0.5) * 1.1 : 0;
+        const jitterV = halfH > 0 ? (stableNumber(`${slotId}:jv`) - 0.5) * 1.1 : 0;
         const x = rect.center.x + alongX * (u + jitterU) + acrossX * (v + jitterV);
         const z = rect.center.z + alongZ * (u + jitterU) + acrossZ * (v + jitterV);
         const dx = x - context.anchor.x;
