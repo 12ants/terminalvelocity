@@ -4,12 +4,13 @@ import { ChoiceRow, type Choice } from './ChoiceRow';
 import { SliderRow } from './SliderRow';
 
 const GRADES: Choice<ColorGradeName>[] = [
-  { value: 'neutral', label: 'Neutral' }, { value: 'filmic', label: 'Filmic' },
-  { value: 'tealOrange', label: 'Teal' }, { value: 'nordic', label: 'Nordic' },
-  { value: 'noir', label: 'Noir' }, { value: 'bleach', label: 'Bleach' },
+  { value: 'neutral', label: 'Neutral' }, { value: 'illustrated', label: 'Illustrated' },
+  { value: 'filmic', label: 'Filmic' }, { value: 'tealOrange', label: 'Teal' },
+  { value: 'nordic', label: 'Nordic' }, { value: 'noir', label: 'Noir' },
+  { value: 'bleach', label: 'Bleach' },
 ];
 
-type Effect = 'bloom' | 'filmGrain' | 'chromaticAberration';
+type Effect = 'bloom' | 'filmGrain' | 'chromaticAberration' | 'outlines';
 
 /**
  * The post pass's options (colorGrade.ts, postEffects.ts): what the frame looks like, not
@@ -36,6 +37,7 @@ export function LookOptions({ renderOptions, onUpdate }: {
       {dial('brightness', 'Brightness')}
       {dial('contrast', 'Contrast')}
       {dial('saturation', 'Color')}
+      {effect('outlines', 'Outlines')}
       {effect('bloom', 'Bloom')}
       {effect('filmGrain', 'Film grain')}
       {effect('chromaticAberration', 'Chromatic aberration')}

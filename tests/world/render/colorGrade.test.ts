@@ -10,19 +10,21 @@ import {
   samePostEffects,
 } from '@/world/render/colorGrade';
 
-const NOTHING_ON = { ...DEFAULT_POST_EFFECTS, bloom: false, filmGrain: false, chromaticAberration: false };
+const NOTHING_ON = { ...DEFAULT_POST_EFFECTS, bloom: false, filmGrain: false, chromaticAberration: false, outlines: false };
 
 describe('colour grades and post effects', () => {
   it('starts with the three effects on under a neutral grade', () => {
-    expect(DEFAULT_POST_EFFECTS).toMatchObject({ grade: 'neutral', bloom: true, filmGrain: true, chromaticAberration: true });
+    expect(DEFAULT_POST_EFFECTS).toMatchObject({ grade: 'neutral', bloom: true, filmGrain: true, chromaticAberration: true, outlines: false });
   });
 
   it('runs the pass for any one grade or effect, and for nothing else', () => {
     expect(postEffectsActive(NOTHING_ON)).toBe(false);
+    expect(postEffectsActive({ ...NOTHING_ON, grade: 'illustrated' })).toBe(true);
     expect(postEffectsActive({ ...NOTHING_ON, grade: 'noir' })).toBe(true);
     expect(postEffectsActive({ ...NOTHING_ON, bloom: true })).toBe(true);
     expect(postEffectsActive({ ...NOTHING_ON, filmGrain: true })).toBe(true);
     expect(postEffectsActive({ ...NOTHING_ON, chromaticAberration: true })).toBe(true);
+    expect(postEffectsActive({ ...NOTHING_ON, outlines: true })).toBe(true);
     expect(postEffectsActive({ ...NOTHING_ON, brightness: 1.2 })).toBe(true);
   });
 

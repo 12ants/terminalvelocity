@@ -38,10 +38,16 @@ export const AD_POSTERS: readonly AdPoster[] = [
   { name: 'Smilex', color: PINK },
   { name: 'Memorase', color: CYAN },
   { name: 'Infinitee', color: PINK },
+  { name: 'Sleepno', color: CYAN },
+  { name: 'Syncco', color: YELLOW },
+  { name: 'Scream-O', color: PINK },
+  { name: 'Walkmax', color: CYAN },
+  { name: 'Parkbot', color: PINK },
+  { name: 'Fikazine', color: YELLOW },
 ];
 
 export const AD_ATLAS_COLUMNS = 4;
-export const AD_ATLAS_ROWS = 2;
+export const AD_ATLAS_ROWS = 4;
 /** One cell's pixels: the posters are 3:4, as is the board's face. */
 export const AD_CELL_WIDTH = 384;
 export const AD_CELL_HEIGHT = 512;

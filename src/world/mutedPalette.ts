@@ -16,8 +16,8 @@ export interface Muting {
   putty: number;
 }
 /** The ground stays the lighter part of the picture and the trees the darker. */
-export const GROUND_MUTING: Muting = { grey: 0.26, putty: 0.18 };
-export const FOLIAGE_MUTING: Muting = { grey: 0.34, putty: 0.12 };
+export const GROUND_MUTING: Muting = { grey: 0.18, putty: 0.1 };
+export const FOLIAGE_MUTING: Muting = { grey: 0.22, putty: 0.08 };
 
 const _rgb: THREE.RGB = { r: 0, g: 0, b: 0 };
 

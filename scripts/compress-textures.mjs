@@ -24,8 +24,13 @@ const LEAST_SIDE = 512;
 const NEAREST = 9728;
 const ADS = 'src/assets/ads';
 /** In atlas order, as in adPosters.ts, and its layout. */
-const POSTERS = ['brainol', 'clonify', 'pethuman', 'meatpop', 'dreamfeed', 'smilex', 'memorase', 'infinitee'];
-const [COLUMNS, ROWS, WIDTH, HEIGHT, PADDING] = [4, 2, 384, 512, 8];
+const POSTERS = [
+  'brainol', 'clonify', 'pethuman', 'meatpop',
+  'dreamfeed', 'smilex', 'memorase', 'infinitee',
+  'sleepno', 'syncco', 'screamo', 'walkmax',
+  'parkbot', 'fikazine',
+];
+const [COLUMNS, ROWS, WIDTH, HEIGHT, PADDING] = [4, 4, 384, 512, 8];
 
 const argv = process.argv.slice(2);
 const at = argv.indexOf('--tools');
