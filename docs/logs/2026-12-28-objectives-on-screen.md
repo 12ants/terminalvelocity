@@ -28,8 +28,8 @@ The symbols of the quick buttons were dimmer than the menu button's, because `.c
 ```
 tsc --noEmit                 # clean
 eslint . --quiet             # clean
-vitest run                   # VT
-playwright --grep @lean      # LEAN
+vitest run                   # 485 files, 5333 passed, 3 skipped
+playwright --grep @lean      # 13 passed
 ```
 
 Looked at on a phone upright and on its side, and at 1280 x 720, with one objective open.
