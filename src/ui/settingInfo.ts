@@ -283,7 +283,7 @@ export const SETTING_INFO = {
   chromaticAberration: {
     impact: 'low',
     what: 'Red and blue fringes toward the edges of the picture, like a cheap lens.',
-    cost: 'About 5%, close to nothing. Performance goes without it, and automatic quality turns it off first when the game runs slowly.',
+    cost: 'About 5%, close to nothing. Performance goes without it. It stays on when the game runs slowly.',
   },
   buildings: {
     impact: 'medium',
