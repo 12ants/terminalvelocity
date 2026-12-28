@@ -52,7 +52,7 @@ export const QUICK_MENU = [
 
 export type QuickMenuId = (typeof QUICK_MENU)[number]['id'];
 
-export const DEFAULT_QUICK_MENU: readonly QuickMenuId[] = ['inventory', 'devtools'];
+export const DEFAULT_QUICK_MENU: readonly QuickMenuId[] = [];
 
 /** The entries with what is optional about them readable on every one. */
 export const QUICK_MENU_ENTRIES: readonly (QuickMenuEntry & { id: QuickMenuId })[] = QUICK_MENU;

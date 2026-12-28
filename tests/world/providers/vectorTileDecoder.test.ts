@@ -37,6 +37,6 @@ describe('decodeVectorTile', () => {
   });
 
   it('ignores layers outside the gameplay allowlist', () => {
-    expect(decodeVectorTile({ z: 14, x: 1, y: 2 }, pointTile('place'))).toEqual([]);
+    expect(decodeVectorTile({ z: 14, x: 1, y: 2 }, pointTile('aeroway'))).toEqual([]);
   });
 });

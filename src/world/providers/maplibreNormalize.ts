@@ -443,6 +443,7 @@ interface NormalizeAccumulator {
   parks: WorldData['parks'];
   labels: WorldData['labels'];
   names: WorldLabel[];
+  districts: WorldLabel[];
   objects: WorldData['objects'];
   heights: WorldHeightTag[];
   seen: Set<string>;
@@ -459,7 +460,7 @@ function createAccumulator(features: readonly MapLibreFeature[]): NormalizeAccum
   for (const feature of features) if (feature.tile) tiles.add(feature.tile);
   return {
     tiles,
-    roads: [], buildings: [], water: [], waterways: [], parks: [], labels: [], names: [], objects: [], railways: [], plazas: [], heights: [],
+    roads: [], buildings: [], water: [], waterways: [], parks: [], labels: [], names: [], districts: [], objects: [], railways: [], plazas: [], heights: [],
     seen: new Set(), seenPois: new Set(), footprints: new Set(), placedBuildings: new Map(),
     landusePieces: new Map(),
   };
@@ -531,6 +532,7 @@ function finishAccumulator(
     roads: acc.roads, buildings, water: acc.water, parks: acc.parks,
     labels, objects: acc.objects, railways: acc.railways,
     ...(acc.names.length ? { names: acc.names } : {}),
+    ...(acc.districts.length ? { districts: acc.districts } : {}),
     ...(acc.waterways.length ? { waterways: acc.waterways } : {}),
     ...(plazas.length ? { plazas } : {}),
     ...(acc.heights.length ? { heights: acc.heights } : {}),
@@ -758,6 +760,15 @@ function absorbFeature(acc: NormalizeAccumulator, feature: MapLibreFeature, inde
       if (kept.some((piece) => piece.cut.includes(true))) area.seams = kept.map((piece) => (piece.cut.includes(true) ? piece.cut : undefined));
       acc.water.push(area);
     });
+  } else if (feature.layer === 'place' && feature.geometry.type === 'Point') {
+    if (typeof props.name !== 'string') return;
+    const text = props.name;
+    const detail = String(props.class ?? '');
+    const point = lngLatToLocal(origin, { lng: feature.geometry.coordinates[0], lat: feature.geometry.coordinates[1] });
+    // Every tile within reach of a place carries a copy of it.
+    if (acc.districts.some((place) => place.text === text && place.detail === detail
+      && Math.hypot(place.point.x - point.x, place.point.z - point.z) < SEAM_COPY_RADIUS)) return;
+    acc.districts.push({ id, text, category: 'Place', detail, point });
   } else if (feature.layer === 'mountain_peak' && feature.geometry.type === 'Point') {
     // Without the tag there is no height, and Number(null) or Number('') would make one of 0.
     const ele = props.ele === undefined || props.ele === null || props.ele === '' ? Number.NaN : Number(props.ele);
