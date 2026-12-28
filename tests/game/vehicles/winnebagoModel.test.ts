@@ -200,7 +200,7 @@ describe('the Winnebago in the physics world', () => {
     const top = vehicle.gear!.forwardSpeed();
     expect(top).toBeGreaterThan(15);
     expect(top).toBeLessThan(22.2);
-    expect(GTA_VEHICLES.winnebago.mass).toBeGreaterThan(GTA_VEHICLES.sedan.mass);
+    expect(GTA_VEHICLES.winnebago.mass).toBeGreaterThan(GTA_VEHICLES.traffic.mass);
   });
 
   it('turns left on A, turning the steering wheel with the road wheels, and stays upright', () => {

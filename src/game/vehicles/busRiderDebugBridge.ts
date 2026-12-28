@@ -53,11 +53,6 @@ export interface TerminalVelocityBusRiderSnapshot {
   wildlife?: { kind: string; x: number; y: number; z: number; mood: string }[];
   /** The loose horses in the fields round about. Additive too. */
   herd?: { x: number; y: number; z: number; heading: number; speed: number; dead?: boolean }[];
-  /** The CRT TV beside the newest sedan (crtTelevision/), for a spec that cannot pick it
-   * out on screen: where it is, the way its screen faces on the ground plane, how level it
-   * stands (1 upright, 0 on its side) and the sedan it belongs to. Additive, so the schema
-   * version stays 1. */
-  crtTelevision?: { position: number[]; facing: number[]; upright: number; sedanId: string } | null;
   /** The player on foot inside a camper: where in its frame, and what E would do there. */
   cabin?: { vehicleId: string; phase: string; local: number[]; heading: number; action: string | null } | null;
   interaction?: { vehicleId: string; phase: string; clip: string; visible: boolean } | null;

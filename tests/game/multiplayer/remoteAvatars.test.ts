@@ -79,12 +79,12 @@ describe('RemoteAvatars', () => {
   it('shows the vehicle model once it has loaded', async () => {
     const model = loaded();
     const avatars = new RemoteAvatars(noBody, () => Promise.resolve(model));
-    const peers = new Map([['p1', peer('p1', 'vehicle', 'sedan')]]);
+    const peers = new Map([['p1', peer('p1', 'vehicle', 'traffic')]]);
     avatars.update(peers, 0, 0);
     await settle();
     avatars.update(peers, 0, 0);
     expect(avatars.group.children[0].children).toContain(model.scene);
-    expect(avatars.board.rides.get('p1')).toMatchObject({ kind: 'sedan', capacity: 4 });
+    expect(avatars.board.rides.get('p1')).toMatchObject({ kind: 'traffic', capacity: 4 });
     expect(() => avatars.dispose()).not.toThrow();
   });
 
@@ -112,7 +112,7 @@ describe('RemoteAvatars', () => {
     const model = loaded();
     const avatars = new RemoteAvatars(noBody, () => Promise.resolve(model));
     const walker = peer('p1');
-    walker.parkedKind = 'sedan';
+    walker.parkedKind = 'traffic';
     walker.parked.push({ t: 0, x: 40, y: 1, z: 2, h: 0.5, p: 0, l: 0 });
     const peers = new Map([['p1', walker]]);
     avatars.update(peers, 0, 0);
@@ -129,7 +129,7 @@ describe('RemoteAvatars', () => {
 
   it('seats a passenger in the driver’s vehicle as it is drawn, not where the passenger last said it was', async () => {
     const avatars = new RemoteAvatars(noBody, () => Promise.resolve(loaded()));
-    const driver = peer('drv', 'vehicle', 'sedan');
+    const driver = peer('drv', 'vehicle', 'traffic');
     const rider = peer('rdr');
     rider.buffer = new SnapshotBuffer();
     rider.buffer.push({ t: 0, x: 500, y: 0, z: 500, h: 0 });

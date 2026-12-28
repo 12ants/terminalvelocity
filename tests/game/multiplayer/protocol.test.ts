@@ -105,7 +105,7 @@ describe('parseState', () => {
     expect(parseState({ ...walker, m: 3 })).toBeNull();
     expect(parseState({ ...walker, k: 'Sedan!' })).toBeNull();
     expect(parseState({ ...walker, k: undefined })).toMatchObject({ k: null });
-    expect(parseState({ ...walker, m: 'vehicle', k: 'sedan' })).toMatchObject({ k: 'sedan' });
+    expect(parseState({ ...walker, m: 'vehicle', k: 'traffic' })).toMatchObject({ k: 'traffic' });
   });
 
   it('keeps pitch/roll only inside the sane band, drops them otherwise', () => {
@@ -123,7 +123,7 @@ describe('parseState', () => {
   });
 
   it('validates a parked vehicle and drops a malformed one', () => {
-    const parked = { k: 'sedan', v: 1, lng: 18.1, lat: 59.3, y: 3, h: 0.5, p: 0, l: 0 };
+    const parked = { k: 'traffic', v: 1, lng: 18.1, lat: 59.3, y: 3, h: 0.5, p: 0, l: 0 };
     expect(parseState({ ...walker, c: parked })?.c).toEqual(parked);
     expect(parseState({ ...walker, c: { ...parked, lng: 999 } })?.c).toBeUndefined();
     expect(parseState({ ...walker, c: { ...parked, k: 'Bad' } })?.c).toBeUndefined();
@@ -183,7 +183,7 @@ describe('encodeState / parseStatePayload round-trip', () => {
   it('carries pitch/roll, variant, parked vehicle, seat and hits when present', () => {
     const driving: PeerState = {
       ...walker, m: 'vehicle', k: 'airplane', p: 0.25, l: -0.1, v: 2,
-      c: { k: 'sedan', v: null, lng: 18.1, lat: 59.3, y: 2, h: 1, p: 0, l: 0 },
+      c: { k: 'traffic', v: null, lng: 18.1, lat: 59.3, y: 2, h: 1, p: 0, l: 0 },
       s: { o: 'driver', i: 1 },
       x: [{ t: 'v', a: 7.77, w: 'rifle', n: 2 }],
     };
@@ -191,7 +191,7 @@ describe('encodeState / parseStatePayload round-trip', () => {
     expect(payload.s.p).toBeCloseTo(0.25, 6);
     expect(payload.s.l).toBeCloseTo(-0.1, 6);
     expect(payload.s.v).toBe(2);
-    expect(payload.s.c?.k).toBe('sedan');
+    expect(payload.s.c?.k).toBe('traffic');
     expect(payload.s.s).toEqual({ o: 'driver', i: 1 });
     expect(payload.s.x?.[0].a).toBeCloseTo(7.8, 6);
     expect(parseStatePayload(payload)?.id).toBe('me');

@@ -383,7 +383,7 @@ import {
   applyLookDelta, createLookState, LOOK, recentreLook, steerWalker, type LookState,
 } from '@/game/player/lookControls';
 import { GTA_VEHICLE_LAYOUT, GTA_VEHICLES, MAX_GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
-import { instantiateGtaVehicleScene } from '@/game/vehicles/gtaVehicleModel';
+import { instantiateGtaVehicleScene, type FileVehicleKind } from '@/game/vehicles/gtaVehicleModel';
 import { setCamperCutaway } from '@/game/vehicles/winnebagoModel';
 import {
   beginStepIn, beginStepOut, cabinAction, cabinRotation, CABIN_DOOR_OUTSIDE, CABIN_DOOR_REACH, interiorDoorTargets,
@@ -407,8 +407,6 @@ import {
   TRAFFIC_CELL_SIZE, TRAFFIC_DESPAWN_RADIUS, TRAFFIC_MIN_PLAYER_DISTANCE, TRAFFIC_MODELS, TRAFFIC_SPAWN_INTERVAL_MS, TRAFFIC_START_DELAY_MS,
   TRAFFIC_SPAWN_RADIUS, TRAFFIC_TARGET, type TrafficSpot,
 } from '@/game/vehicles/trafficVehicles';
-import { createCrtTelevision, type CrtTelevision } from '@/game/crtTelevision/crtTelevision';
-import { crtTelevisionSpots, pickCrtSpot } from '@/game/crtTelevision/crtTelevisionPlacement';
 import {
   combatReadingChanged, createCombatSystem, type CombatReading, type CombatSystem,
 } from '@/game/combat/combatSystem';
@@ -512,7 +510,7 @@ export interface TerminalVelocityRuntime {
   resetProgress(): void;
   /** Parks one of gta11's vehicles and puts the player straight into its driver's door,
    * as if they had walked up and pressed E. False if it could not be parked or entered. */
-  boardNewVehicle(kind: GtaVehicleKind): Promise<boolean>;
+  boardNewVehicle(kind: GtaVehicleKind, modelIndex?: number): Promise<boolean>;
   /** On foot next to the car, gets in; in the car, gets out; aboard a bus at the head
    * of the aisle, starts talking to the driver (onDriverDialogue). A no-op otherwise
    * (including on foot out of range) — the runtime owns the proximity test, so
@@ -711,7 +709,7 @@ interface RuntimeOptions {
    * item. */
   onPickup: (pickup: StaminaPickup) => void;
   /** Which spawned vehicle the player is in, or null when in none. Fired on change. The HUD
-   * names the controls by it: a helicopter's Space is not a sedan's. */
+   * names the controls by it: a helicopter's Space is not a car's. */
   onVehicleKind: (kind: GtaVehicleKind | null) => void;
   /** Whether the active vehicle's headlights are on, for the HUD legend and touch button. */
   onHeadlights?: (on: boolean) => void;
@@ -1354,7 +1352,7 @@ interface SceneApi {
   applyLeaveOpeningRide(): boolean;
   applyStartOpeningRide(): boolean;
   applyResetProgress(): void;
-  applyBoardNewVehicle(kind: GtaVehicleKind): Promise<boolean>;
+  applyBoardNewVehicle(kind: GtaVehicleKind, modelIndex?: number): Promise<boolean>;
   applyToggleVehicle(): void;
   applyCloseDriverDialogue(): void;
   applyHearDriverErrand(): void;
@@ -2125,10 +2123,6 @@ function WorldScene({
   const finishVehicleExitRef = useRef<(forced?: boolean) => void>(() => {});
   const vehicleHistoriesRef = useRef(new Map<GtaVehicle, TransformHistory>());
   const vehicleCounterRef = useRef(0);
-  /** The CRT TV standing beside the newest sedan, and that sedan: it goes when the sedan
-   * does. */
-  const crtTelevisionRef = useRef<CrtTelevision | null>(null);
-  const crtSedanRef = useRef<GtaVehicle | null>(null);
   /** Each body's last two simulated poses, so it can be drawn between ticks. See
    * renderInterpolation. */
   const bodyHistoriesRef = useRef({
@@ -2137,7 +2131,6 @@ function WorldScene({
     person: createTransformHistory(),
     blob: createTransformHistory(),
     horse: createTransformHistory(),
-    crtTelevision: createTransformHistory(),
   });
   /** Set once loadHorseModel resolves and its group has been parented in — same
    * load-race guard as blobReadyRef. */
@@ -3073,12 +3066,6 @@ function WorldScene({
               shot: cinematicShotRef.current.kind, fromRider: fromRider.toArray(), forward: forward.toArray(),
             };
           })(),
-          crtTelevision: crtTelevisionRef.current && crtSedanRef.current ? {
-            position: crtTelevisionRef.current.body.position.toArray(),
-            facing: (({ x, z }) => [x, z])(new THREE.Vector3(0, 0, 1).applyQuaternion(crtTelevisionRef.current.body.quaternion)),
-            upright: new THREE.Vector3(0, 1, 0).applyQuaternion(crtTelevisionRef.current.body.quaternion).y,
-            sedanId: crtSedanRef.current.id,
-          } : null,
           vehicles: gtaVehiclesRef.current.map((vehicle) => ({
             id: vehicle.id, kind: vehicle.kind,
             position: vehicle.body.position.toArray(),
@@ -5067,42 +5054,6 @@ function WorldScene({
       return count;
     };
 
-    /** Takes the CRT TV out of the scene and the physics world, and stops its clip. */
-    const removeCrtTelevision = () => {
-      const television = crtTelevisionRef.current;
-      if (!television) return;
-      scene.remove(television.group);
-      physics.removeBody(television.body);
-      television.dispose();
-      crtTelevisionRef.current = null;
-      crtSedanRef.current = null;
-    };
-
-    /**
-     * Stands the CRT TV beside a sedan just parked: made for the first sedan, moved to each
-     * one after, so one clip plays at most. The passenger side first, behind the driver's
-     * door if the TV would stand in a post, a wall or another vehicle there
-     * (crtTelevisionPlacement.ts).
-     */
-    const placeCrtTelevision = (sedan: GtaVehicle) => {
-      let television = crtTelevisionRef.current;
-      if (!television) {
-        television = createCrtTelevision();
-        crtTelevisionRef.current = television;
-        scene.add(television.group);
-        physics.addBody(television.body);
-      }
-      const { position } = sedan.body;
-      const groundY = groundHeightAt(position.x, position.z, position.y + 1);
-      const groundAt = (x: number, z: number) => groundHeightAt(x, z, groundY + 1);
-      const bodies = physics.bodies();
-      const ignored = [television.body, sedan.body];
-      const spot = pickCrtSpot(crtTelevisionSpots(position.x, position.z, bodyHeading(sedan.body)), (candidate) =>
-        television.fitsAt(bodies, candidate.x, groundAt(candidate.x, candidate.z), candidate.z, candidate.yaw, ignored));
-      television.place(spot.x, groundAt(spot.x, spot.z), spot.z, spot.yaw);
-      crtSedanRef.current = sedan;
-    };
-
     /** Takes a vehicle out of the scene and the physics world, spawned or ambient. */
     const removeGtaVehicle = (vehicle: GtaVehicle) => {
       if (activeVehicleRef.current === vehicle && !finishVehicleExit(true)) return;
@@ -5119,7 +5070,6 @@ function WorldScene({
       for (const [key, entry] of boatsRef.current) {
         if (entry === vehicle) boatsRef.current.delete(key);
       }
-      if (crtSedanRef.current === vehicle) removeCrtTelevision();
     };
 
     /**
@@ -5430,7 +5380,7 @@ function WorldScene({
       const paint = libraryModel ? vehicleCounterRef.current % liveriesOf(libraryModel).length : 0;
       const load = libraryModel
         ? instantiateTrafficScene(libraryModel, paint).then((object) => prepareTrafficModel(object, libraryModel))
-        : instantiateGtaVehicleScene(kind);
+        : instantiateGtaVehicleScene(kind as FileVehicleKind);
       const sceneObject = await load.catch((error: unknown) => {
         console.error(`[terminalvelocity] ${libraryModel?.file ?? kind} model failed to load`, error);
         return null;
@@ -5470,8 +5420,6 @@ function WorldScene({
       scene.add(vehicle.group);
       physics.addBody(vehicle.body);
       if (vehicle.gear) physics.addVehicle(vehicle.gear);
-      // Before the cap, so the sedan it leaves is the one it belongs to now.
-      if (kind === 'sedan') placeCrtTelevision(vehicle);
       keepSpawnedVehicle(vehicle);
       pushLog('info', 'vehicles', `spawned ${(libraryModel?.label ?? GTA_VEHICLES[kind].label).toLowerCase()}`);
       return true;
@@ -5963,9 +5911,9 @@ function WorldScene({
      * spawn point is a few metres off and a walk there could be blocked by the very kerb
      * furniture the player was just placed beside.
      */
-    const applyBoardNewVehicle = async (kind: GtaVehicleKind): Promise<boolean> => {
+    const applyBoardNewVehicle = async (kind: GtaVehicleKind, modelIndex?: number): Promise<boolean> => {
       if (controlRef.current.mode !== 'foot') return false;
-      const model = kind === 'traffic' ? STREET_MODELS[Math.floor(Math.random() * STREET_MODELS.length)] : undefined;
+      const model = modelIndex !== undefined ? modelIndex : kind === 'traffic' ? STREET_MODELS[Math.floor(Math.random() * STREET_MODELS.length)] : undefined;
       if (!(await applySpawnVehicle(kind, model))) return false;
       if (controlRef.current.mode !== 'foot') return false;
       const vehicle = gtaVehiclesRef.current.at(-1);
@@ -6472,7 +6420,6 @@ function WorldScene({
     restoreSimulated(histories.horse, horseRef.current);
     herdRef.current?.restore();
     for (const vehicle of allGtaVehicles()) restoreSimulated(vehicleHistory(vehicle), vehicle.group);
-    restoreSimulated(histories.crtTelevision, crtTelevisionRef.current?.group ?? null);
 
     // The shader warm-up starts here rather than with the load that asked for it: only
     // once a frame has gone by is the renderer's shadow map in the state the render
@@ -6632,7 +6579,7 @@ function WorldScene({
       if (landmarkHold.busyAt < 0 || building || world.skylinePending() > 0) landmarkHold.busyAt = time;
       if (time - landmarkHold.busyAt >= LANDMARK_SETTLE_MS || time - landmarkHold.readyAt >= LANDMARK_WAIT_MAX_MS) {
         landmarkHoldRef.current = null;
-        // The landmarks and the sedans go first; the library's cars, each a file, after them.
+        // The landmarks go first; the library's cars, each a file, after them.
         lastTrafficSpawnRef.current = time + TRAFFIC_START_DELAY_MS;
         landmarkLayerRef.current?.setHeld(false);
         world.setParkedCarsHeld(false);
@@ -7958,7 +7905,6 @@ function WorldScene({
           }
         }
       }
-      crtTelevisionRef.current?.sync();
       if (control.mode === 'vehicle' && activeVehicleRef.current) velocityRef.current = gtaVehicleSpeed(activeVehicleRef.current);
 
       const carModel = carModelRef.current;
@@ -8126,7 +8072,6 @@ function WorldScene({
     recordTick(histories.blob, blob);
     recordTick(histories.horse, horse);
     for (const vehicle of allGtaVehicles()) recordTick(vehicleHistory(vehicle), vehicle.group);
-    recordTick(histories.crtTelevision, crtTelevisionRef.current?.group ?? null);
     } // end fixed-tick loop
     speedTest.end('ticks');
     // Drawn the leftover fraction of a tick past the previous one, so a display faster than
@@ -8140,7 +8085,6 @@ function WorldScene({
     presentInterpolated(histories.horse, horse, tickFraction);
     herdRef.current?.draw(Math.min(rawDelta, 0.1), state.clock.elapsedTime, tickFraction, state.camera.position, control.mode === 'foot' ? person.position : null);
     for (const vehicle of allGtaVehicles()) presentInterpolated(vehicleHistory(vehicle), vehicle.group, tickFraction);
-    presentInterpolated(histories.crtTelevision, crtTelevisionRef.current?.group ?? null, tickFraction);
 
     const presentedInteraction = vehicleInteractionRef.current;
     if (presentedInteraction) {
@@ -9948,8 +9892,8 @@ export function createTerminalVelocityRuntime({
       control.initialInventory = null;
       sceneApi?.applyResetProgress();
     },
-    boardNewVehicle(kind) {
-      return sceneApi?.applyBoardNewVehicle(kind) ?? Promise.resolve(false);
+    boardNewVehicle(kind, modelIndex) {
+      return sceneApi?.applyBoardNewVehicle(kind, modelIndex) ?? Promise.resolve(false);
     },
     toggleVehicle() {
       sceneApi?.applyToggleVehicle();

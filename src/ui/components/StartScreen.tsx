@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { CharacterPicker } from './CharacterPicker';
 import { SaveSlots } from './SaveSlots';
 import type { SavedGame } from '@/game/saveGame';
-import { CHARACTERS, DEFAULT_CHARACTER, isMainCharacter, type CharacterId } from '@/game/player/characterCatalog';
+import { CHARACTERS, type CharacterId } from '@/game/player/characterCatalog';
 import { normalizeRoom } from '@/game/multiplayer/protocol';
 import { cleanName } from '@/game/multiplayer/multiplayerConfig';
 
@@ -65,15 +65,10 @@ export function TitleScreen({
   const [view, setView] = useState<TitleView>(inviteRoom ? 'multiplayer' : 'main');
   const [draftName, setDraftName] = useState(playerName);
   const [draftRoom, setDraftRoom] = useState(inviteRoom ?? '');
-  const [others, setOthers] = useState(false);
   const roomCode = normalizeRoom(draftRoom);
   const loading = ready ? null : (
     <div className="start-loading-bar" role="progressbar" aria-label="Loading the city"><span /></div>
   );
-  const openCharacters = (next: 'character' | 'multiplayer-character') => {
-    setOthers(next === 'multiplayer-character' && !isMainCharacter(character));
-    setView(next);
-  };
   const hasSaves = autosave !== null || saveSlots.some(Boolean);
 
   if (view === 'load') {
@@ -91,12 +86,9 @@ export function TitleScreen({
     return (
       <nav className="start-screen is-title is-characters" aria-label="Choose your character">
         <p className="start-screen-heading">CHOOSE YOUR CHARACTER</p>
-        <CharacterPicker value={character} onChoose={onCharacter} others={others} />
+        <CharacterPicker value={character} onChoose={onCharacter} />
         <div className="character-actions">
           <BackButton onClick={() => setView(forRoom ? 'multiplayer' : 'main')} />
-          <button type="button" className="start-choice is-compact is-quiet" aria-expanded={others} aria-label="Other looks" onClick={() => setOthers(!others)}>
-            <span className="start-choice-label">{others ? 'FEWER' : 'OTHERS'}</span>
-          </button>
           <button
             type="button"
             className="start-choice is-compact is-primary"
@@ -130,7 +122,7 @@ export function TitleScreen({
           <input value={draftRoom} maxLength={32} placeholder="from a friend, or leave empty" autoCapitalize="none"
             spellCheck={false} onChange={(event) => setDraftRoom(event.target.value)} />
         </label>
-        <button type="button" className="start-choice" aria-label="Character" onClick={() => openCharacters('multiplayer-character')}>
+        <button type="button" className="start-choice" aria-label="Character" onClick={() => setView('multiplayer-character')}>
           <span className="start-choice-label">CHARACTER</span>
           <span className="start-choice-detail">{CHARACTERS[character].label}</span>
         </button>
@@ -177,10 +169,7 @@ export function TitleScreen({
         aria-label="New game"
         onClick={(event) => {
           event.currentTarget.blur();
-          // A new game is one of the main characters' unless another look is asked for: what
-          // an older save wore would open on the row that is folded away.
-          if (!isMainCharacter(character)) onCharacter(DEFAULT_CHARACTER);
-          openCharacters('character');
+          setView('character');
         }}
       >
         <span className="start-choice-label">NEW GAME</span>

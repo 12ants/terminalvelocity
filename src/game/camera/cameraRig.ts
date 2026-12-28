@@ -96,10 +96,6 @@ export const HORSE_RIG: CameraRig = {
  * from there.
  */
 export const GTA_VEHICLE_RIGS: Record<GtaVehicleKind, CameraRig> = {
-  sedan: {
-    ...VEHICLE_RIG,
-    targetUp: 0.4, chaseUp: 7.6, cinematicUp: 5,
-  },
   helicopter: {
     ...VEHICLE_RIG,
     targetUp: 0.6, chaseBack: 15, chaseUp: 5,
@@ -110,14 +106,14 @@ export const GTA_VEHICLE_RIGS: Record<GtaVehicleKind, CameraRig> = {
     targetUp: 0.8, chaseBack: 17, chaseUp: 4.5,
     cinematicBack: 22, cinematicSide: 9, cinematicUp: 5,
   },
-  // Twice the sedan's length and three metres tall, with its origin on the cabin floor:
+  // Twice a car's length and three metres tall, with its origin on the cabin floor:
   // further back, and aimed at the middle of the coachwork rather than at its skirts.
   winnebago: {
     ...VEHICLE_RIG,
     targetUp: 1.3, chaseBack: 20, chaseUp: 9,
     cinematicBack: 26, cinematicSide: 11, cinematicUp: 6,
   },
-  // The ambient parked cars are ordinary saloons; framed like the sedan.
+  // The ambient parked cars are ordinary saloons.
   traffic: {
     ...VEHICLE_RIG,
     targetUp: 0.4, chaseUp: 7.6, cinematicUp: 5,

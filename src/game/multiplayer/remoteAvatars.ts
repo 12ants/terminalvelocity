@@ -28,7 +28,7 @@ import { seatCapacity, seatPosition, standingClaims, type SeatClaimOf, type Seat
 
 /** The vehicles with a real model a peer can show. The rest (train, horse, the walking-pace
  * car) are boxes: their models come with the local player's physics. */
-const MODEL_KINDS = new Set(['bus', 'sedan', 'helicopter', 'airplane', 'winnebago', 'traffic', 'boat']);
+const MODEL_KINDS = new Set(['bus', 'helicopter', 'airplane', 'winnebago', 'traffic', 'boat']);
 
 /** A vehicle's scene in metres with its origin where the local player's body is, and where
  * its driver sits in that frame. */
@@ -113,7 +113,6 @@ const RIDE_BOXES: Record<string, [number, number, number]> = {
   bus: [2.55, 3.2, 12],
   horse: [0.7, 1.7, 2.2],
   train: [3, 3.8, 20],
-  sedan: [1.8, 1.4, 4.2],
   winnebago: [2.5, 3.2, 8],
   helicopter: [2.4, 2.8, 9],
   airplane: [10, 2.4, 8],

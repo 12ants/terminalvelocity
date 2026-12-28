@@ -184,6 +184,9 @@ describe('a jump far away', () => {
     const storage = memoryStorage();
     writeResume(storage, { place: paris, timeOfDay: 9.25, vehicle: 'traffic' });
     expect(readResume(storage)?.vehicle).toBe('traffic');
+    // Left by a page from before the sedan was removed.
+    storage.setItem(RESUME_STORAGE_KEY, JSON.stringify({ place: paris, timeOfDay: 9.25, vehicle: 'sedan' }));
+    expect(readResume(storage)).toEqual({ place: paris, timeOfDay: 9.25, vehicle: 'traffic' });
   });
 
   it('arrives on foot when the vehicle is not one there is', () => {

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { VehicleSpawnMenu } from '@/ui/components/VehicleSpawnMenu';
-import { libraryModelNames, TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
+import { TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
 
 function renderMenu() {
   const props = {
@@ -18,7 +18,7 @@ function renderMenu() {
 describe('VehicleSpawnMenu', () => {
   it('offers every model in the vehicle library, each by a name of its own', () => {
     const { onSpawnVehicle } = renderMenu();
-    const names = libraryModelNames();
+    const names = TRAFFIC_MODELS.map((model) => model.label);
     for (const name of names) expect(screen.getByRole('button', { name: `Spawn ${name}` })).toBeInTheDocument();
     const bus = names.indexOf('SL bus');
     fireEvent.click(screen.getByRole('button', { name: 'Spawn SL bus' }));
@@ -40,7 +40,7 @@ describe('VehicleSpawnMenu', () => {
 
   it('still spawns the hand-built vehicles by kind alone', () => {
     const { onSpawnVehicle } = renderMenu();
-    fireEvent.click(screen.getByRole('button', { name: 'Spawn Sedan' }));
-    expect(onSpawnVehicle).toHaveBeenCalledWith('sedan');
+    fireEvent.click(screen.getByRole('button', { name: 'Spawn Helicopter' }));
+    expect(onSpawnVehicle).toHaveBeenCalledWith('helicopter');
   });
 });

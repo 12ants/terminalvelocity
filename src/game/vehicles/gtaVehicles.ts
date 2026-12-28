@@ -8,7 +8,7 @@
  * group is drawn at the body's pose, so there is no centre-of-mass offset to carry around
  * the way the game's own car has one.
  *
- * The sedan uses its own transmission and spring steering on a raycast vehicle
+ * A car uses its own transmission and spring steering on a raycast vehicle
  * built from the GLB's wheel nodes. The aircraft fly by gtaFlight.ts; the airplane keeps
  * its three wheels as landing gear.
  */
@@ -54,7 +54,6 @@ interface GearSetup {
 
 /** Sketchbook's own wheel radius and rest length per vehicle, in metres. */
 const GEAR: Partial<Record<GtaVehicleKind, GearSetup>> = {
-  sedan: { radius: 0.25 * GTA_VEHICLE_SCALE, rest: 0.35 * GTA_VEHICLE_SCALE, travel: 0.22, grip: 1.6, mount: STRUT_MOUNT },
   airplane: { radius: 0.12 * GTA_VEHICLE_SCALE, rest: 0.25 * GTA_VEHICLE_SCALE, travel: 0.16, grip: 1.2, mount: STRUT_MOUNT },
   // The radius is the model's tyre. Mounted a rest length less the sag over the hub, so
   // that standing on its springs the hubs are exactly where the model has them and the
@@ -63,7 +62,7 @@ const GEAR: Partial<Record<GtaVehicleKind, GearSetup>> = {
   // The library models' wheels are synthesized from the model's bounding box (most carry
   // no wheel nodes of their own), so the gear is a generic saloon's, mounted as the
   // Winnebago's is: at rest the hub is where prepareTrafficScene put it, a tyre's radius
-  // over the model's floor. With the sedan's mount a tall model's hubs stood that much
+  // over the model's floor. With the airplane's mount a tall model's hubs stood that much
   // higher than the springs could reach, and a bus rested on its hull.
   traffic: { radius: TRAFFIC_WHEEL_RADIUS, rest: 0.35, travel: 0.28, grip: 1.6, mount: 0.35 - REST_SAG, roll: 0.8 },
 };
@@ -96,7 +95,7 @@ export interface GtaVehicle {
   /** Drawn at the body's pose every tick. */
   group: THREE.Group;
   body: RigidBody;
-  /** The sedan's wheels and the airplane's landing gear; null for the helicopter. */
+  /** A car's wheels and the airplane's landing gear; null for the helicopter. */
   gear: RaycastVehicle | null;
   metadata: GtaVehicleMetadata;
   /** One pivot per gear wheel, in gear order, holding the GLB's wheel node. */
@@ -278,7 +277,7 @@ function buildGtaVehicle(
   const wheelPivots: THREE.Group[] = [];
   let restHeight = boat ? 0 : -metadata.hullBottom;
   if (setup && metadata.wheels.length > 0) {
-    // The sedan is all-wheel drive like the game's own car (see carPhysics.ts); the airplane's
+    // A car is all-wheel drive like the game's own car (see carPhysics.ts); the airplane's
     // wheels are never driven, its thrust is the propeller's.
     const driven = definition.handling === 'car';
     gear = createRaycastVehicle({

@@ -31,7 +31,7 @@ describe('vehicle interaction', () => {
     const far = entrance.clone().add(new THREE.Vector3(DRIVER_ENTRANCE_REACH - 0.05, 0, 0));
     expect(nearestDriverEntrance([seat], pose, far)).not.toBeNull();
     expect(nearestDriverEntrance([seat], pose, entrance.clone().add(new THREE.Vector3(DRIVER_ENTRANCE_REACH + 0.05, 0, 0)))).toBeNull();
-    const state = createVehicleInteraction('sedan', seat, seat.entrances[0], far, new THREE.Quaternion(), duration)!;
+    const state = createVehicleInteraction('traffic', seat, seat.entrances[0], far, new THREE.Quaternion(), duration)!;
     let seconds = 0;
     let previous = state.localPosition.clone();
     while (state.phase === 'aligning' && seconds < 2) {
@@ -46,7 +46,7 @@ describe('vehicle interaction', () => {
   });
   it('plays door and seating phases to their clip durations before enabling driving', () => {
     const seat = fixture();
-    const state = createVehicleInteraction('sedan', seat, seat.entrances[0], seat.entrances[0].position, new THREE.Quaternion(), duration)!;
+    const state = createVehicleInteraction('traffic', seat, seat.entrances[0], seat.entrances[0].position, new THREE.Quaternion(), duration)!;
     const phases = new Set([state.phase]);
     for (let i = 0; i < 150; i++) { stepVehicleInteraction(state, 1 / 60); phases.add(state.phase); }
     expect([...phases]).toEqual(['aligning', 'opening', 'entering', 'closingInside', 'driving']);
@@ -65,7 +65,7 @@ describe('vehicle interaction', () => {
     expect(state.clip).toBe('jump_idle');
     stepVehicleInteraction(state, 2);
     expect(state.phase).toBe('finished');
-    expect(createVehicleInteraction('sedan', fixture(), seat.entrances[0], new THREE.Vector3(), new THREE.Quaternion(), () => 0)).toBeNull();
+    expect(createVehicleInteraction('traffic', fixture(), seat.entrances[0], new THREE.Vector3(), new THREE.Quaternion(), () => 0)).toBeNull();
   });
   it('carries occupant position and orientation through a pitched vehicle pose', () => {
     const vehicle = { position: new THREE.Vector3(2, 3, 4), quaternion: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2) };
@@ -91,7 +91,7 @@ describe('safe exits', () => {
   it('chooses a clear alternative and refuses an entirely blocked exit', async () => {
     const { chooseVehicleExit } = await import('@/game/vehicles/gtaVehicleInteraction');
     const seat = fixture();
-    const state = createVehicleInteraction('sedan', seat, seat.entrances[0], new THREE.Vector3(), new THREE.Quaternion(), duration)!;
+    const state = createVehicleInteraction('traffic', seat, seat.entrances[0], new THREE.Vector3(), new THREE.Quaternion(), duration)!;
     const exit = chooseVehicleExit(state, pose, (point) => point.x > 2);
     expect(exit?.x).toBeGreaterThan(2);
     expect(chooseVehicleExit(state, pose, () => false)).toBeNull();
@@ -116,7 +116,7 @@ describe('vehicle removal exit', () => {
   it('uses the vacated seat only when clear and refuses removal when every point is blocked', async () => {
     const { chooseVehicleRemovalExit } = await import('@/game/vehicles/gtaVehicleInteraction');
     const seat = fixture();
-    const state = createVehicleInteraction('sedan', seat, seat.entrances[0], new THREE.Vector3(), new THREE.Quaternion(), duration)!;
+    const state = createVehicleInteraction('traffic', seat, seat.entrances[0], new THREE.Vector3(), new THREE.Quaternion(), duration)!;
     expect(chooseVehicleRemovalExit(state, pose, (point) => point.distanceTo(seat.position) < 0.01)?.equals(seat.position)).toBe(true);
     expect(chooseVehicleRemovalExit(state, pose, () => false)).toBeNull();
   });

@@ -9,11 +9,11 @@ import { readGtaVehicleMetadata } from '@/game/vehicles/gtaVehicleModel';
 import { createGtaVehicle, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle, type GtaVehicle } from '@/game/vehicles/gtaVehicles';
 import { bodyHeading, NO_CONTROLS, type GtaVehicleControls } from '@/game/vehicles/gtaFlight';
 
-/** The three with Sketchbook's markers. The Winnebago has none, and its own tests
+/** The two with Sketchbook's markers. The Winnebago has none, and its own tests
  * (winnebagoModel.test.ts). */
 type SketchbookKind = Exclude<GtaVehicleKind, 'winnebago' | 'traffic' | 'boat'>;
 const SKETCHBOOK_KINDS = GTA_VEHICLE_KINDS.filter((kind): kind is SketchbookKind => kind !== 'winnebago');
-const FILES: Record<SketchbookKind, string> = { sedan: 'car.glb', helicopter: 'heli.glb', airplane: 'airplane.glb' };
+const FILES: Record<SketchbookKind, string> = { helicopter: 'heli.glb', airplane: 'airplane.glb' };
 const scenes = new Map<GtaVehicleKind, THREE.Object3D>();
 
 /** The real GLBs, parsed in Node. Their textures cannot decode here and are skipped;
@@ -67,13 +67,6 @@ const pilot = (patch: Partial<GtaVehicleControls>): GtaVehicleControls => ({ ...
 
 describe('gta11 vehicle metadata', () => {
   it('reads the hull, wheels and moving parts Sketchbook marks, in metres', () => {
-    const sedan = readGtaVehicleMetadata(scenes.get('sedan')!.clone(true), 1.7);
-    expect(sedan.wheels).toHaveLength(4);
-    expect(sedan.wheels.filter((wheel) => wheel.steered)).toHaveLength(2);
-    // Front wheels lead: the GLB faces +z, which is this world's forward.
-    for (const wheel of sedan.wheels.filter((w) => w.steered)) expect(wheel.position.z).toBeGreaterThan(1);
-    expect(sedan.colliders.length).toBeGreaterThan(5);
-
     const heli = readGtaVehicleMetadata(scenes.get('helicopter')!.clone(true), 1.7);
     expect(heli.wheels).toHaveLength(0);
     expect(heli.rotors).toHaveLength(2);
@@ -100,7 +93,7 @@ describe('gta11 vehicle metadata', () => {
   });
 
   it('hides the collision hull, as Sketchbook does', () => {
-    const scene = scenes.get('sedan')!.clone(true);
+    const scene = scenes.get('helicopter')!.clone(true);
     readGtaVehicleMetadata(scene, 1.7);
     scene.traverse((node) => {
       if (node.userData.data === 'collision') expect(node.visible).toBe(false);
@@ -119,23 +112,6 @@ describe('gta11 vehicles in the physics world', () => {
       const up = new THREE.Vector3(0, 1, 0).applyQuaternion(vehicle.body.quaternion);
       expect(up.y, kind).toBeGreaterThan(0.97);
     }
-  });
-
-  it('drives the sedan forward on W and turns it left on A', () => {
-    const { world, vehicle } = spawn('sedan');
-    run(world, vehicle, 4, pilot({ forward: 1 }));
-    expect(vehicle.body.position.z).toBeGreaterThan(20);
-    expect(vehicle.gear!.wheels.every((wheel) => wheel.grounded)).toBe(true);
-    run(world, vehicle, 1.5, pilot({ forward: 1, turn: 1 }));
-    // Heading grows to the left in this world's convention.
-    expect(bodyHeading(vehicle.body)).toBeGreaterThan(0.3);
-  });
-
-  it('holds the sedan on its brakes once nobody is in it', () => {
-    const { world, vehicle } = spawn('sedan');
-    run(world, vehicle, 3, pilot({ forward: 1 }));
-    run(world, vehicle, 4, null);
-    expect(vehicle.body.linearVelocity.length()).toBeLessThan(0.2);
   });
 
   it('lifts the helicopter on the collective, holds it in a hover, and flies it nose first', () => {

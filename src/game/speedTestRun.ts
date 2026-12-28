@@ -8,6 +8,7 @@
  * is then not measured, and nothing of the run has to be undone after it. The way back is a
  * second resume, kept in the session until the run is over.
  */
+import { TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
 import { localToLngLat } from '@/world/geo';
 import type { LngLat, LocalPoint } from '@/world/types';
 import type { WeatherChoice } from '@/world/render/weather';
@@ -36,7 +37,9 @@ export const SPEED_TEST_LEGS: readonly SpeedTestLeg[] = [
   { label: 'City by night', from: { lng: 18.0343, lat: 59.3153 }, to: { lng: 18.0560, lat: 59.3140 }, hour: 23 },
 ];
 export const SPEED_TEST_LEG_SECONDS = 45;
-const VEHICLE = 'sedan';
+/** One car, always the same, or two reports would differ by what was driven. The sedan it was
+ * until 2026-12-28 is gone; reports from before then were made in that. */
+const SPEED_TEST_CAR = TRAFFIC_MODELS.findIndex((model) => model.file === 'car_90s_saloon.glb');
 
 /** What the run holds still, over the player's own settings. Never saved. */
 export const SPEED_TEST_SETTINGS = {
@@ -168,7 +171,7 @@ export async function runSpeedTest({
     notes.push(settled ? `Place ready after ${took}` : `Place still loading after ${took}`);
 
     // The first stretch is arrived at on foot; the car comes along to the others.
-    if (!runtime.isAtWheel()) await runtime.boardNewVehicle(VEHICLE).catch(() => false);
+    if (!runtime.isAtWheel()) await runtime.boardNewVehicle('traffic', SPEED_TEST_CAR).catch(() => false);
     const atWheel = await until(runtime.isAtWheel, WHEEL_LIMIT_MS);
     // Not told of the traffic lights: when one is red differs from run to run.
     if (!route?.ok) notes.push('No route was found, so it stood still.');

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { CHARACTER_IDS, CHARACTERS, DEFAULT_CHARACTER, isCharacterId, isMainCharacter } from '@/game/player/characterCatalog';
+import { CHARACTER_IDS, CHARACTERS, DEFAULT_CHARACTER, isCharacterId } from '@/game/player/characterCatalog';
 
 interface GltfJson {
   nodes: Array<{ name?: string; children?: number[]; mesh?: number; skin?: number }>;
@@ -20,7 +20,8 @@ function readGlbJson(path: string): GltfJson {
 }
 
 const ASSETS = resolve(__dirname, '../../../src/assets/models');
-const pathOf = (id: string) => (id === 'boxman' ? `${ASSETS}/gta/boxman.glb` : `${ASSETS}/player/rigged/${id}.glb`);
+/** What scripts/rig-characters.mjs bakes the characters from. */
+const BOXMAN = resolve(__dirname, '../../../scripts/assets/boxman.glb');
 
 function skeletonOf(gltf: GltfJson) {
   const skin = gltf.skins?.[0];
@@ -34,11 +35,10 @@ function skeletonOf(gltf: GltfJson) {
 }
 
 describe('characterCatalog', () => {
-  it('lists the main characters first, one of them the default, each id once, each with a label', () => {
-    expect(CHARACTER_IDS.slice(0, 4)).toEqual(['maja', 'elias', 'signe', 'amir']);
+  it('lists the four main characters, each with a label and a line about them', () => {
+    expect(CHARACTER_IDS).toEqual(['maja', 'elias', 'signe', 'amir']);
     expect(DEFAULT_CHARACTER).toBe('maja');
-    for (const id of CHARACTER_IDS) expect(Boolean(CHARACTERS[id].about)).toBe(isMainCharacter(id));
-    expect(new Set(CHARACTER_IDS).size).toBe(CHARACTER_IDS.length);
+    for (const id of CHARACTER_IDS) expect(CHARACTERS[id].about).not.toBe('');
     for (const id of CHARACTER_IDS) expect(CHARACTERS[id].label).not.toBe('');
   });
 
@@ -56,9 +56,9 @@ describe('characterCatalog', () => {
 
   // What lets boxmanModel.ts and boxmanAnimation.ts drive every body alike: the same bones,
   // under the same names and parents, and every one of the boxman's clips.
-  describe.each(CHARACTER_IDS.filter((id) => id !== 'boxman'))('the baked %s', (id) => {
-    const boxman = readGlbJson(pathOf('boxman'));
-    const gltf = readGlbJson(pathOf(id));
+  describe.each(CHARACTER_IDS)('the baked %s', (id) => {
+    const boxman = readGlbJson(BOXMAN);
+    const gltf = readGlbJson(`${ASSETS}/player/rigged/${id}.glb`);
 
     it("is skinned to the boxman's skeleton", () => {
       expect(skeletonOf(gltf)).toEqual(skeletonOf(boxman));

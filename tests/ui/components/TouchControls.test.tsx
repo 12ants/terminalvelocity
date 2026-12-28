@@ -53,7 +53,7 @@ describe('TouchControls', () => {
 
   it('gives a boat a way to slow down and no auto drive, which follows roads', () => {
     const props = { ...baseProps, mode: 'vehicle' as const, onAutoDrive: vi.fn() };
-    const { rerender } = render(<TouchControls {...props} vehicleKind="sedan" />);
+    const { rerender } = render(<TouchControls {...props} vehicleKind="traffic" />);
     expect(screen.getByRole('button', { name: 'Auto drive', hidden: true })).toBeInTheDocument();
     rerender(<TouchControls {...props} vehicleKind="boat" />);
     expect(screen.queryByRole('button', { name: 'Auto drive', hidden: true })).toBeNull();
@@ -237,7 +237,7 @@ describe('TouchControls', () => {
     expect(screen.getByRole('button', { name: 'Throttle', hidden: true })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Brake', hidden: true })).toBeInTheDocument();
 
-    rerender(<TouchControls {...baseProps} mode="vehicle" vehicleKind="sedan" onInput={onInput} />);
+    rerender(<TouchControls {...baseProps} mode="vehicle" vehicleKind="traffic" onInput={onInput} />);
     expect(screen.getByRole('button', { name: 'Boost', hidden: true })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Handbrake', hidden: true })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Ascend', hidden: true })).not.toBeInTheDocument();

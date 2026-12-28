@@ -2,12 +2,11 @@
  * The CRT TV as one thing the runtime can place: the model, the clip on its screen, and a
  * dynamic box body that a shot knocks about and that lies where it fell, still playing.
  *
- * The sedan and the walker go over it rather than into it: the sedan's collision hull
- * starts 0.53 m up and the walker's sphere 0.43 m up, and the set is 0.43 m tall. Kept so
+ * The walker goes over it rather than into it: the walker's sphere 0.43 m up, and the set is 0.43 m tall. Kept so
  * on purpose (2026-11-29): a small TV on the ground, not one raised on a stand to be hit.
  *
  * Deliberately not a world prop (no `propId`, no `propKind`): those are rebuilt with the
- * world and remembered by mapped id, and this one belongs to the sedan it was put beside.
+ * world and remembered by mapped id, and this one belongs to what it was put beside.
  */
 import * as THREE from 'three';
 import { collideBodies } from '@/physics/collision';

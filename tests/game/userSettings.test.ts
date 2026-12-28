@@ -108,9 +108,13 @@ describe('user settings', () => {
     expect(normalizeUserSettings({ blobControlScheme: 'blobby' }).blobControlScheme).toBe('blobby');
   });
 
-  it('keeps a known character and falls back to the boxman for one this build lacks', () => {
+  it('keeps a known character and falls back to the default for one this build lacks', () => {
     expect(DEFAULT_USER_SETTINGS.character).toBe('maja');
-    expect(normalizeUserSettings({ character: 'diver' }).character).toBe('diver');
+    expect(normalizeUserSettings({ character: 'signe' }).character).toBe('signe');
+    // Bodies removed on 2026-12-28, which older settings still name.
+    for (const old of ['boxman', 'diver', 'ps1-character', 'old-man', 'player-1', 'janitor', 'male-ps1', 'dude']) {
+      expect(normalizeUserSettings({ character: old }).character).toBe('maja');
+    }
     expect(normalizeUserSettings({ character: 'astronaut' }).character).toBe('maja');
     expect(normalizeUserSettings({ character: 7 }).character).toBe('maja');
   });

@@ -225,12 +225,20 @@ const isVehicleKind = (value: unknown): value is GtaVehicleKind =>
   // The street's cars are off the spawn menu's list, and are what DRIVE hands out.
   value === 'traffic' || (GTA_VEHICLE_KINDS as readonly unknown[]).includes(value);
 
+/** The vehicle a resume names. The sedan is gone since 2026-12-28: a page that left in one
+ * arrives in one of the street's cars. */
+function resumeVehicle(value: unknown): GtaVehicleKind | null {
+  if (value === 'sedan') return 'traffic';
+  return isVehicleKind(value) ? value : null;
+}
+
 export function normalizeResume(raw: unknown): Resume | null {
   if (!isRecord(raw)) return null;
   const place = normalizePlace(raw.place);
   const timeOfDay = normalizeTimeOfDay(raw.timeOfDay);
   if (!place || timeOfDay === null) return null;
-  return isVehicleKind(raw.vehicle) ? { place, timeOfDay, vehicle: raw.vehicle } : { place, timeOfDay };
+  const vehicle = resumeVehicle(raw.vehicle);
+  return vehicle ? { place, timeOfDay, vehicle } : { place, timeOfDay };
 }
 
 /** The place a load left to resume at, or null. Only read: React may run a state

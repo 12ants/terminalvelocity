@@ -5,10 +5,13 @@ import { liveriesOf } from '@/game/vehicles/carPaint';
 import { TRAFFIC_MODELS, trafficOfVariant } from '@/game/vehicles/trafficVehicles';
 
 describe('localRide', () => {
-  it('names an ambient car by its place in the shared model list', () => {
-    const index = TRAFFIC_MODELS.findIndex((model) => model.file === 'car_volkswagen_golf.glb');
-    expect(trafficVariant({ kind: 'traffic', modelFile: 'car_volkswagen_golf.glb', paint: 0 })).toBe(index);
-    expect(trafficVariant({ kind: 'sedan', modelFile: null, paint: 0 })).toBeNull();
+  it('names a library car by the number it had before the older cars were removed', () => {
+    expect(trafficVariant({ kind: 'traffic', modelFile: 'bus_sl_red.glb', paint: 0 })).toBe(14);
+    expect(trafficVariant({ kind: 'traffic', modelFile: 'car_90s_saloon.glb', paint: 0 })).toBe(15);
+    expect(trafficVariant({ kind: 'traffic', modelFile: 'car_lada_niva.glb', paint: 1 })).toBe(26 + 32);
+    // What a page from before then calls one of the removed cars is no model here.
+    for (const old of [0, 13, 33]) expect(trafficOfVariant(old).model).toBeUndefined();
+    expect(trafficVariant({ kind: 'helicopter', modelFile: null, paint: 0 })).toBeNull();
     expect(trafficVariant({ kind: 'traffic', modelFile: 'unknown.glb', paint: 0 })).toBeNull();
   });
 
@@ -24,9 +27,9 @@ describe('localRide', () => {
 
   it('seats by the length of the ambient car, and by kind for the rest', () => {
     const bus = TRAFFIC_MODELS.findIndex((model) => model.length >= 9);
-    expect(vehicleCapacity({ kind: 'sedan', modelFile: null })).toBe(4);
+    expect(vehicleCapacity({ kind: 'helicopter', modelFile: null })).toBe(4);
     expect(vehicleCapacity({ kind: 'traffic', modelFile: TRAFFIC_MODELS[bus].file })).toBeGreaterThan(6);
-    expect(vehicleCapacity({ kind: 'traffic', modelFile: TRAFFIC_MODELS[0].file })).toBe(4);
+    expect(vehicleCapacity({ kind: 'traffic', modelFile: 'car_90s_saloon.glb' })).toBe(4);
   });
 
   it('reads yaw, pitch and roll in the order the avatars apply them', () => {

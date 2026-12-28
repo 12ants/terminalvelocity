@@ -204,10 +204,10 @@ describe('MultiplayerClient', () => {
   it('keeps where each peer last was, for the map, and the mode in the snapshot', () => {
     const { client, channel, join } = setup();
     join([{ user_id: 'bo000001', user_info: { name: 'Bo' } }]);
-    channel.emit('client-state', { u: 'bo000001', s: { ...STATE, m: 'vehicle', k: 'sedan' } });
+    channel.emit('client-state', { u: 'bo000001', s: { ...STATE, m: 'vehicle', k: 'traffic' } });
     const peer = client.peers.get('bo000001')!;
-    expect(peer).toMatchObject({ lng: 18.1, lat: 59.3, mode: 'vehicle', kind: 'sedan' });
-    expect(peer.buffer.latest).toMatchObject({ m: 'vehicle', k: 'sedan' });
+    expect(peer).toMatchObject({ lng: 18.1, lat: 59.3, mode: 'vehicle', kind: 'traffic' });
+    expect(peer.buffer.latest).toMatchObject({ m: 'vehicle', k: 'traffic' });
   });
 
   describe('hits and vehicles', () => {
@@ -297,10 +297,10 @@ describe('MultiplayerClient', () => {
     it('keeps a peer’s vehicle after it gets out, and the seat it rides in', () => {
       const { client, channel, join } = setup();
       join([{ user_id: 'bo000001' }]);
-      const parked = { k: 'sedan', v: null, lng: 18.2, lat: 59.4, y: 3, h: 1, p: 0.1, l: 0 };
+      const parked = { k: 'traffic', v: null, lng: 18.2, lat: 59.4, y: 3, h: 1, p: 0.1, l: 0 };
       channel.emit('client-state', wire({ c: parked }));
       const peer = client.peers.get('bo000001')!;
-      expect(peer.parkedKind).toBe('sedan');
+      expect(peer.parkedKind).toBe('traffic');
       expect(peer.parked.latest).toMatchObject({ x: 182, z: 594, y: 3, h: 1, p: 0.1 });
       channel.emit('client-state', wire({ s: { o: 'cy000002', i: 2 } }));
       expect(peer.seat).toEqual({ o: 'cy000002', i: 2 });

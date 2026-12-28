@@ -1429,7 +1429,7 @@ export default function App({ newGame = false }: {
 
   /**
    * MULTIPLAYER's road trip: joins `room` (a new code for null) and starts on foot at the
-   * start, with no intro and no sedan spawned. Everyone starts at the same spot, so a room is
+   * start, with no intro and no car spawned. Everyone starts at the same spot, so a room is
    * together from the first frame. The room's code is the invite.
    */
   const startRoadTrip = useCallback((room: string | null, name: string) => {

@@ -53,7 +53,7 @@ interface TouchControlsProps {
 }
 
 /** The interact button's word for a prompt: its verb, which is all a thumb-sized button
- * has room for ('ENTER CAR' and 'ENTER SEDAN' are both ENTER). */
+ * has room for ('ENTER CAR' and 'ENTER BOAT' are both ENTER). */
 function interactWord(prompt: string): string {
   const verb = prompt.split(' ')[0];
   return verb === 'GET' ? 'GET OFF' : verb;
