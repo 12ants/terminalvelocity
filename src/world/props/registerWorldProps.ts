@@ -23,6 +23,7 @@ import {
   mastColliders,
   noSignColliders,
   noSignPieces,
+  parkFenceColliders,
   smallFurnitureColliders,
   streetLightColliders,
   trafficSignalColliders,
@@ -33,6 +34,7 @@ import { box, collider, type Collider } from '@/physics/types';
 import { LAMP_SHAPES, type LampPlacement } from './streetLights';
 import type { MailboxPlacement } from './mailboxes';
 import type { NoSignPlacement } from './noSigns';
+import type { FencePlacement } from './parkFences';
 import type { BusStopPlacement } from '@/world/roads/busStops';
 import { treePartsOf } from '@/world/build/geometry/treeMeshes';
 import type { TreePlacement } from '@/world/terrain/vegetation';
@@ -144,6 +146,8 @@ export const trafficSignalProps = uniformProps<TrafficSignal>('traffic-signal', 
 export const mailboxProps = uniformProps<MailboxPlacement>('mailbox', mailboxColliders);
 export const busStopProps = uniformProps<BusStopPlacement>('bus-stop', busStopColliders);
 export const noSignProps = uniformProps<NoSignPlacement>('no-sign', noSignColliders, noSignPieces);
+
+export const parkFenceProps = uniformProps<FencePlacement>('park-fence', (fence) => parkFenceColliders(fence.length));
 
 export function treeProps(
   group: THREE.Object3D,
