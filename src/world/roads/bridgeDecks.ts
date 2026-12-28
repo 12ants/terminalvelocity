@@ -468,9 +468,43 @@ export function createDeckSheetCache(): DeckSheetCache {
   return { sheets: new Map() };
 }
 
-/** A small hole whose rim is within this of level is paved over, metres: past it the two
+/** A small hole whose rim is within this of one plane is paved over, metres: past it the two
  * ways round it are on their way apart, and the paving between would be a bank. */
 const SCRAP_LEVEL = 0.8;
+
+/**
+ * How far a rim is from lying in one plane, metres, from its lowest point under the plane to
+ * its highest over it. A plane and not a level: round a hole 14 m long on a ramp at 8% the
+ * lanes are as even as a floor and a metre apart in height, and measured by height alone
+ * holes stood open, railed, in the road by Gullmarsplan's roundabout.
+ */
+export function offPlane(rim: readonly LocalPoint[], heightAt: (x: number, z: number) => number): number {
+  const heights = rim.map((point) => heightAt(point.x, point.z));
+  const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  const cx = mean(rim.map(({ x }) => x));
+  const cz = mean(rim.map(({ z }) => z));
+  const cy = mean(heights);
+  let xx = 0;
+  let xz = 0;
+  let zz = 0;
+  let xy = 0;
+  let zy = 0;
+  rim.forEach(({ x, z }, index) => {
+    const dx = x - cx;
+    const dz = z - cz;
+    const dy = heights[index] - cy;
+    xx += dx * dx;
+    xz += dx * dz;
+    zz += dz * dz;
+    xy += dx * dy;
+    zy += dz * dy;
+  });
+  const det = xx * zz - xz * xz;
+  const slopeX = det > 1e-6 ? (xy * zz - zy * xz) / det : 0;
+  const slopeZ = det > 1e-6 ? (zy * xx - xy * xz) / det : 0;
+  const off = rim.map(({ x, z }, index) => heights[index] - cy - slopeX * (x - cx) - slopeZ * (z - cz));
+  return Math.max(...off) - Math.min(...off);
+}
 /** FNV-1a over whole millimetres, as finely as anything a sheet is built from differs. */
 function signatureMixer() {
   let hash = 0x811c9dc5;
@@ -989,7 +1023,30 @@ interface Gap {
   along: number;
 }
 
-/** The part of `way` from `from` to `to` along it, as a deck way of its own. */
+/** The part of a line from `from` to `to` along it, or null where none of it is there. */
+function lineBetween(line: readonly LocalPoint[], from: number, to: number): LocalPoint[] | null {
+  const length = lengthOf(line);
+  const start = Math.max(0, from);
+  const end = Math.min(length, to);
+  if (end - start < SHORTEST_PART) return null;
+  const part: LocalPoint[] = [pointAlong(line, start)];
+  let walked = 0;
+  for (let index = 1; index < line.length; index += 1) {
+    walked += hypot2(line[index].x - line[index - 1].x, line[index].z - line[index - 1].z);
+    if (walked > start + 1e-6 && walked < end - 1e-6) part.push(line[index]);
+  }
+  part.push(pointAlong(line, end));
+  return part;
+}
+/** A sidewalk shorter than this on a stretch of a way is none, metres. */
+const SHORTEST_PART = 0.5;
+
+/**
+ * The part of `way` from `from` to `to` along it, as a deck way of its own, its sidewalks cut
+ * to it as well. Left whole, each part's sheet had the pavement of the whole way: at
+ * Skanstullsbron 80 m of it lay where that sheet has no road to take a height from, and hung
+ * from the deck to the bottom of the world in a curtain of spikes.
+ */
 function stretchOf(way: DeckWay, from: number, to: number, cutStart: boolean, cutEnd: boolean): DeckWay {
   const points: LocalPoint[] = [];
   /** Each kept point's index in the way's own, fractional for one put in at a cut. */
@@ -1022,6 +1079,11 @@ function stretchOf(way: DeckWay, from: number, to: number, cutStart: boolean, cu
     liftAt: (along) => way.liftAt(from + along),
     thicknessAt: (along) => way.thicknessAt(from + along),
     spans,
+    sidewalks: way.sidewalks?.flatMap((line) => {
+      const begins = closestAlong(way.points, line[0].x, line[0].z).along;
+      const part = lineBetween(line, from - begins, to - begins);
+      return part ? [part] : [];
+    }),
     stretch: { from, to, cutStart, cutEnd },
   };
 }
@@ -1358,6 +1420,16 @@ export function* planDeckSheetsJob(
   }
   yield;
 
+  /** The height of the nearest way of a sheet, for a point none of them reaches. Not 0: one
+   * vertex of a deck laid out there is a spike from the bridge to the bottom of the world. */
+  const farHeight = (inSheet: ReadonlySet<number>, x: number, z: number): number => {
+    let best = { distance: Infinity, height: 0 };
+    for (const way of inSheet) {
+      const { along, distance } = closestAlong(ways[way].points, x, z);
+      if (distance < best.distance) best = { distance, height: ways[way].heightAt(along, 0) };
+    }
+    return best.height;
+  };
   /** A sheet's height at a point: its ways', weighted by how near each one's centreline is. */
   const sheetHeights = (inSheet: ReadonlySet<number>) => {
     // Per way of the sheet, the nearest of its segments to the point being asked about, in
@@ -1411,7 +1483,7 @@ export function* planDeckSheetsJob(
         total += weight * height;
         weights += weight;
       }
-      return weights > 0 ? total / weights : 0;
+      return weights > 0 ? total / weights : farHeight(inSheet, x, z);
     };
   };
   // A way that runs end to end into one of another sheet ends square on it, as at a cut:
@@ -1912,12 +1984,10 @@ export function* planDeckSheetsJob(
     const polygons = band.length ? toPolygons(unionPaths([...polygonPaths(lanes), ...offsetPaths(polygonPaths(band), 0.01)])) : lanes;
     // A scrap of a gap is paved on a deck as it is on the ground (ISLAND): where a slip road
     // runs close beside the main one it left a hole the size of a car in the middle of the
-    // lanes. Only where the deck round it is level enough to be one surface across it.
+    // lanes. Only where the deck round it is even enough to be one surface across it.
     for (const polygon of polygons) {
       polygon.holes = polygon.holes.filter((hole) => {
-        if (!isSmallHole(hole, DECK_SCRAP)) return true;
-        const rim = hole.map((point) => heightAt(point.x, point.z));
-        return Math.max(...rim) - Math.min(...rim) > SCRAP_LEVEL;
+        return !isSmallHole(hole, DECK_SCRAP) || offPlane(hole, heightAt) > SCRAP_LEVEL;
       });
     }
     yield;
