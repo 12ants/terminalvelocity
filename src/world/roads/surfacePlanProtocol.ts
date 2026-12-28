@@ -11,7 +11,7 @@
 import type { LocalPoint } from '@/world/types';
 import type { IntPoint } from './clipperNative';
 import type { Box, ClipPaths, Polygon } from './polygonOps';
-import { tileShapes, tileSidewalkJob, type SidewalkInputs, type SurfaceLayer, type SurfaceWay, type TileShapes } from './roadSurface';
+import { tileShapes, tileSidewalkJob, type SidewalkInputs, type SurfaceArea, type SurfaceLayer, type SurfaceWay, type TileShapes } from './roadSurface';
 
 const LAYERS: readonly SurfaceLayer[] = ['carriageway', 'cobble', 'paved', 'gravel', 'cut', 'mouth', 'walk', 'ramp'];
 
@@ -56,7 +56,7 @@ export interface SidewalkPlanRequest {
   kind: 'sidewalk';
   id: number;
   plan: number;
-  tiles: Array<{ box: Box; runs: PackedRuns; areas: PackedPolygons; closedCarriageway: PackedPaths }>;
+  tiles: Array<{ box: Box; runs: PackedRuns; areas: PackedPolygons; planted: PackedPolygons; closedCarriageway: PackedPaths }>;
 }
 
 /** Drops the plan's batches a worker has not started. */
@@ -218,8 +218,8 @@ export function unpackShapes(packed: PackedShapes): TileShapes {
 
 export function requestTransfers(request: SurfaceWorkRequest): Transferable[] {
   if (request.kind === 'sidewalk') {
-    return request.tiles.flatMap(({ runs, areas, closedCarriageway }) => [
-      runs.meta.buffer, runs.coords.buffer, areas.counts.buffer, areas.coords.buffer,
+    return request.tiles.flatMap(({ runs, areas, planted, closedCarriageway }) => [
+      runs.meta.buffer, runs.coords.buffer, areas.counts.buffer, areas.coords.buffer, planted.counts.buffer, planted.coords.buffer,
       closedCarriageway.counts.buffer, closedCarriageway.coords.buffer,
     ]);
   }
@@ -227,10 +227,13 @@ export function requestTransfers(request: SurfaceWorkRequest): Transferable[] {
 }
 
 export function packSidewalkInputs(tile: SidewalkInputs): SidewalkPlanRequest['tiles'][number] {
+  const packed = (planted: boolean) => packPolygons(tile.areas.filter((area) => !!area.clear === planted)
+    .map((area) => ({ outer: [...area.outer], holes: area.holes.map((hole) => [...hole]) })));
   return {
     box: tile.box,
     runs: packRuns(tile.runs),
-    areas: packPolygons(tile.areas.map((area) => ({ outer: [...area.outer], holes: area.holes.map((hole) => [...hole]) }))),
+    areas: packed(false),
+    planted: packed(true),
     closedCarriageway: packPaths(tile.closedCarriageway),
   };
 }
@@ -257,8 +260,9 @@ export function answerSurfacePlan(request: SurfaceWorkRequest): SurfacePlanRespo
       return {
         id: request.id,
         ok: true,
-        sidewalks: request.tiles.map(({ box, runs, areas, closedCarriageway }) => {
-          const job = tileSidewalkJob(unpackRuns(runs), unpackPolygons(areas), unpackPaths(closedCarriageway), box);
+        sidewalks: request.tiles.map(({ box, runs, areas, planted, closedCarriageway }) => {
+          const all: SurfaceArea[] = [...unpackPolygons(areas), ...unpackPolygons(planted).map((area) => ({ ...area, clear: true as const }))];
+          const job = tileSidewalkJob(unpackRuns(runs), all, unpackPaths(closedCarriageway), box);
           let step = job.next();
           while (!step.done) step = job.next();
           return packPolygons(step.value);

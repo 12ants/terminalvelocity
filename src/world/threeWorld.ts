@@ -22,6 +22,8 @@ import { adoptTileSidewalk, beginRoadSurfacePlanJob, cachedTileShapes, createSur
 import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
 import { setClipAnswers } from '@/world/roads/clipAnswers';
 import { bakeLanduseLevels, bakeTile, doorPavingKey, type SurfaceBake, type SurfaceBakeFile } from '@/world/roads/surfaceBake';
+import { besideRoundabout, findRoundaboutsJob, islandAreas, liesOnGround, type Roundabout } from '@/world/roads/roundabouts';
+import { clearOfRoad, cuttingGoresJob, inAnyGore, streetsLeft, type CuttingGore, type SunkWay } from '@/world/roads/gores';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { cuttingWalksJob } from '@/world/roads/cuttingWalks';
 import { approachPavementsJob } from '@/world/roads/approachPavements';
@@ -189,7 +191,7 @@ import {
   RAIL_CHAIN_REACH_METERS,
   snapshotBoundaryTest,
 } from '@/world/roads/structureReach';
-import { planTunnelsJob, type TunnelPlan, type TunnelPlanContext, type TunnelWayInput } from '@/world/roads/tunnelPlan';
+import { planTunnelsJob, runsThroughHill, type TunnelPlan, type TunnelPlanContext, type TunnelWayInput } from '@/world/roads/tunnelPlan';
 import { createTunnelFootprints, streetsAtCuttingsJob, tunnelColliders, type TunnelFootprints } from '@/world/roads/tunnelGround';
 import {
   buildTunnelGeometryJob,
@@ -203,7 +205,7 @@ import {
   type TunnelMaterialKind,
 } from '@/world/roads/tunnelGeometry';
 import { createGroundCuts, openGroundJob, planeToWorld, subtractCutsFromArea, subtractCutsJob, trianglesOver, type GroundCuts } from '@/world/terrain/groundCuts';
-import { differenceToPolygons, offsetPaths, ringsToPaths, unionPaths, type Box, type Polygon } from '@/world/roads/polygonOps';
+import { differenceToPolygons, offsetPaths, polygonPaths, ringsToPaths, unionPaths, type Box, type Polygon } from '@/world/roads/polygonOps';
 import { createPlatformMarkingMaterial, planPlatforms, platformBox, platformColliders, platformLineAreas, platformMarkingsGeometry, platformPieceJob, type PlatformPlan } from '@/world/roads/platforms';
 import { applyFogCull, fogCullEntry, fogOpaqueDepth, type FineLayer, type FogCullEntry, type TunnelMouth } from '@/world/render/fogCull';
 import { fixTransforms } from '@/world/render/stillTransforms';
@@ -246,7 +248,7 @@ import {
 import { crossingWalkLine, planRoadCrossingsJob } from '@/world/roads/roadCrossings';
 import { planCrossingSignalsJob } from '@/world/roads/crossingSignals';
 import { islandSidewalkPieceJob, refugesOf, type CrossingIsland } from '@/world/roads/crossingIslands';
-import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, paintSlopes, planDeckSheetsJob, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
+import { carriedOnDecks, createDeckSheetCache, facesOf, footwayDeckWays, paintSlopes, planDeckSheetsJob, slabTop, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/terrainGeometry';
 import { WALLS_RENDER_ORDER } from '@/world/render/drawOrder';
 import { LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
@@ -2536,6 +2538,50 @@ export function createThreeWorld(
     return index;
   }
 
+  /** The gaps between the roads that go down into cuttings side by side, and where the streets
+   * those leave have their lanes (gores.ts). */
+  function* cuttingGoresFor(
+    roads: readonly WorldRoad[], profiles: ReadonlyMap<string, RoadElevationProfile>, terrain: TerrainIndex,
+  ): Generator<void, { gores: Array<CuttingGore<SunkWay & { road: WorldRoad }>>; inStreet: (x: number, z: number) => boolean }, void> {
+    const streets: SurfaceWay[] = [];
+    const sunk: Array<SunkWay & { road: WorldRoad }> = [];
+    for (const road of roads) {
+      if (road.structure === 'tunnel' || road.structure === 'bridge' || road.kind === PIER_KIND || getRoadFamily(road.kind) === 'path' || road.points.length < 2) continue;
+      const profile = profiles.get(road.id);
+      const base = roadSurfaceElevation(road);
+      const { samples } = profile ?? { samples: [] };
+      const lift = ({ height, grade }: RoadElevationProfile['samples'][number]) => height - (grade ?? base);
+      const before = sunk.length;
+      for (const [from, to] of profile && samples.length >= 2 ? offGradeSpans(profile, base) : []) {
+        for (const [end, next] of [[from, from + 1], [to, to - 1]]) {
+          if (Math.abs(lift(samples[end])) > GRADE_TOLERANCE || lift(samples[next]) >= 0) continue;
+          const line = samples.slice(from, to + 1).map((sample) => sample.point);
+          const { distanceAlong } = samples[end];
+          sunk.push({
+            road,
+            line: end === to ? line.reverse() : line,
+            halfWidth: road.width / 2,
+            heightAt: (along) => sampleRoadElevation(profile!, end === to ? distanceAlong - along : distanceAlong + along),
+          });
+        }
+      }
+      if (sunk.length === before) streets.push({ points: road.points, halfWidth: road.width / 2, layer: 'carriageway', pavement: 0 });
+    }
+    yield;
+    if (sunk.length === 0) return { gores: [], inStreet: () => false };
+    const inStreet = streetsLeft(sunk, streets);
+    yield;
+    return { gores: yield* cuttingGoresJob(sunk, streets, (x, z) => roadGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, terrain)), inStreet };
+  }
+
+  /** The snapshot's roundabouts (roundabouts.ts), found once for as long as its roads are. */
+  const roundaboutsCache = new WeakMap<readonly WorldRoad[], Roundabout[]>();
+  function* roundaboutsFor(data: WorldData): Generator<void, readonly Roundabout[], void> {
+    let found = roundaboutsCache.get(data.roads);
+    if (!found) roundaboutsCache.set(data.roads, found = yield* findRoundaboutsJob(data.roads));
+    return found;
+  }
+
   /**
    * What there is to walk on in the snapshot (walkableIndex.ts), which picks the wall a
    * guessed door goes in. Per snapshot and over all of its roads, not the build's: the
@@ -4183,14 +4229,15 @@ export function createThreeWorld(
       : null;
     /** The ground opened over this build's tunnel cuttings, or null with none. */
     let cuts: GroundCuts | null = null;
+    let cuttingGores: Array<CuttingGore<SunkWay & { road: WorldRoad }>> = [];
     /** The cuttings and a margin round them, which nothing planted or placed stands in. */
     let keepOut: GroundCuts | null = null;
     // Any dug road, not only a tunnel's: a street dug under a bridge its junctions held
     // short of the clearance is in a cutting too.
-    if (builtProfiles && [...builtProfiles.values()].some((profile) => profile.tunnel)) {
+    if (builtProfiles && [...builtProfiles.values()].some((profile) => profile.tunnel || runsThroughHill(profile))) {
       const ways: TunnelWayInput[] = [];
       for (const profile of builtProfiles.values()) {
-        if (!profile.tunnel) continue;
+        if (!profile.tunnel && !runsThroughHill(profile)) continue;
         // A rail tunnel's mouth and nothing of its inside, until there are trains.
         const mouthOnly = profile.tunnel === 'tube' && railIds.has(profile.roadId);
         ways.push({ id: profile.roadId, width: profile.width, profile, ...(mouthOnly ? { mouthOnly } : {}) });
@@ -4206,6 +4253,15 @@ export function createThreeWorld(
           roadFrom: openRoadsAt(builtProfiles),
         });
         if (plan.runs.length) {
+          // What lies between two roads that part on their way down is road, not ground.
+          const parting = yield* cuttingGoresFor(visibleRoads, builtProfiles, terrainIndex());
+          cuttingGores = parting.gores;
+          clearOfRoad(plan, (x, z) => parting.inStreet(x, z) || cuttingGores.some((gore) => gore.covers(x, z)));
+          yield;
+          if (cuttingGores.length) {
+            plan.cuttings = unionPaths([...plan.cuttings, ...cuttingGores.flatMap(({ polygons }) => polygons.flatMap(({ outer, holes }) => polygonPaths(outer, holes)))]);
+            yield;
+          }
           // Each in a slice of its own: together they were the longest of a cold build.
           staging.tunnelPlan = plan;
           const footprints = createTunnelFootprints(plan, builtProfiles);
@@ -4532,6 +4588,7 @@ export function createThreeWorld(
         footways,
         cache: deckSheetCache,
         roadAt: onGroundRoad,
+        streets: surfaceWays,
         pavedAt: onGroundPavement,
         slopeAt: (x, z) => !density || densityAt(density, x, z) < PAVEMENT_MIN_DENSITY || onGroundRoad(x, z),
       });
@@ -4555,6 +4612,7 @@ export function createThreeWorld(
       }
       for (const parts of inSheet.values()) parts.sort((a, b) => a.to - b.to);
       attachRoadSurfaces(roadElevationProfiles, deckSheets.map((sheet, index) => ({ id: `deck-sheet:${index}`, triangles: sheet.surface })));
+      attachRoadSurfaces(roadElevationProfiles, cuttingGores.map(({ surface }, index) => ({ id: `gore:${index}`, triangles: facesOf(surface) })));
       // The point-query indexes over the new profiles, sliced: the railings below ask at
       // their own margin, and physics asks at none from its first tick on this world.
       yield* prepareRoadElevationQueriesJob(roadElevationProfiles, RAILING_JUNCTION_MARGIN);
@@ -4575,12 +4633,15 @@ export function createThreeWorld(
         groundBreaks,
         focus,
       }, data.hiddenWalks);
+      const roundabouts = yield* roundaboutsFor(data);
       const refuges = refugesOf(crossings);
       for (const { island } of refuges) islands.push(island);
       if (options.streetLights && refuges.length) {
         // The side traffic keeps to, read off the whole snapshot's carriageways, and right
         // where they say too little to tell.
-        crossingSignals = yield* planCrossingSignalsJob(refuges, (yield* inferDrivingSideJob(data.roads)) ?? 'right');
+        // None where traffic gives way going in: a roundabout is what stands there instead.
+        const signalled = refuges.filter(({ island }) => !roundabouts.some((roundabout) => besideRoundabout(roundabout, island)));
+        crossingSignals = yield* planCrossingSignalsJob(signalled, (yield* inferDrivingSideJob(data.roads)) ?? 'right');
       }
       // The pavement run on to the facades that stand just behind it, out to the doors set
       // further back, and a footpath to every door it does not reach (doorPaving.ts).
@@ -4595,6 +4656,9 @@ export function createThreeWorld(
         squares.push({ outer: plaza.rings[0], holes: plaza.rings.slice(1) });
       }
       squareFields = planSquareFields(squares);
+      // Only where the whole ring lies on the ground: one on a deck has the deck's own middle.
+      const islandsPaved = roundabouts.filter((roundabout) => liesOnGround(roundabout, surfaceWays)
+        && anyPointWithinDrawDistance(roundabout.points, focus.x, focus.z, focus.radius + SURFACE_TILE)).flatMap(islandAreas);
       yield;
       // A street running into a way that is not drawn ends square at its mouth.
       // By id: a street trimmed at a cutting is a copy of its own, not a hidden one.
@@ -4603,7 +4667,8 @@ export function createThreeWorld(
       yield;
       // Begun here and finished where the surface is drawn, below: in between, the workers
       // plan its tiles while this thread draws the platforms, steps and decks.
-      const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...pavementTapers, ...doorPaving, ...mouths, ...crossings.map(({ place }) => crossingWalkLine(place))], { cache: surfaceTileCache, bake: surfaceBake, areas: squares, offload: surfaceOffload });
+      const closedGaps = [...deckSheets.flatMap(({ gores }) => gores), ...cuttingGores.flatMap(({ polygons }) => polygons)];
+      const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...pavementTapers, ...doorPaving, ...mouths, ...crossings.map(({ place }) => crossingWalkLine(place))], { cache: surfaceTileCache, bake: surfaceBake, areas: [...squares, ...islandsPaved, ...closedGaps.map(({ outer, holes }): SurfaceArea => ({ outer, holes, clear: true }))], offload: surfaceOffload });
       staging.surfacePlanning = surfacePlanning;
       // While the workers plan it.
       yield* plantTrees();
@@ -4839,6 +4904,14 @@ export function createThreeWorld(
         yield;
       }
 
+      for (const { way: { road }, surface } of cuttingGores) {
+        const styleKey = getRoadStyleKey(effectiveRoadKind(road));
+        const key = `${styleKey}:deck`;
+        const entry = { road, geometry: slabTop(surface) };
+        const bucket = byBucket.get(key);
+        if (bucket) bucket.entries.push(entry);
+        else byBucket.set(key, { styleKey, elevated: true, entries: [entry] });
+      }
       for (const { road, geometry } of crossings) {
         const styleKey = getRoadStyleKey(road.kind);
         const key = `${styleKey}:crossing`;
@@ -4953,7 +5026,7 @@ export function createThreeWorld(
         deckSidewalks.push(...yield* cuttingWalksJob(staging.tunnelPlan, (roadId, point) => {
           const road = roadsById.get(roadId);
           return !!road && takesPavement(road) && densityAt(density, point.x, point.z) >= PAVEMENT_MIN_DENSITY;
-        }, surfacePlan.tiles));
+        }, surfacePlan.tiles, cuttingGores.flatMap(({ polygons }) => polygons)));
       }
       // The surface itself: the carriageway and the paths, a mesh a block of tiles. Built
       // over the relief and, with real elevation, cut onto the ground's own triangles like
@@ -5091,7 +5164,9 @@ export function createThreeWorld(
         drivingSide: (yield* inferDrivingSideJob(data.roads)) ?? 'right',
         crossings: crossings.map(({ place }) => place),
         stopLines: crossingSignals.flatMap((signal) => signal.stops),
-        edges: { tiles: surfacePlan.tiles, ways: surfaceWays, areas: squares },
+        roundabouts,
+        partingAt: inAnyGore(closedGaps),
+        edges: { tiles: surfacePlan.tiles, ways: surfaceWays, areas: [...squares, ...islandsPaved.filter((area) => !area.clear)] },
         deckGutters: gutters,
       });
       for (const [built, elevated, inTube] of [

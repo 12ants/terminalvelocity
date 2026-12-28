@@ -215,6 +215,9 @@ export interface TunnelFloor extends Omit<TunnelCeiling, 'edgeHeights'> {
    * a step apart the shoulder of the upper falls to the lower. Level, it lay over the lower
    * one's, and showed through the pavement between the two. */
   edgeHeights?: [number[], number[]];
+  /** How much lower than that its -1 and +1 strips lie at each point: under a street the road
+   * leaves (gores.ts's clearOfRoad). */
+  drops?: [number[], number[]];
 }
 
 export interface TunnelEnd {
@@ -326,6 +329,21 @@ interface Segment {
   bz: number;
   fromAlong: number;
   toAlong: number;
+}
+
+/** How far under the ground a bridge's road goes before the ground is opened over it: past
+ * what an abutment's own settling into its bank comes to. */
+const BURIED_DECK = 0.3;
+
+/**
+ * Whether a bridge runs through a hill on its way. The map draws a motorway's viaduct as one
+ * way to its far end, over the cutting in the rock it goes on through, and a bridge is never
+ * dug, so nothing opened the ground: at Gröndal both carriageways of Essingeleden went 4 m
+ * under the hill, a wall of grass across the motorway. Planned like a road in a cutting.
+ */
+export function runsThroughHill(profile: RoadElevationProfile): boolean {
+  return profile.structure === 'bridge' && !profile.tunnel
+    && profile.samples.some(({ height, grade }) => grade !== undefined && grade - height > BURIED_DECK);
 }
 
 function lengthOf(profile: RoadElevationProfile): number {

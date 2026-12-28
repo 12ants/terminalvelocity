@@ -42,7 +42,6 @@ import {
   differencePaths,
   intersectPaths,
   isSmallHole,
-  type SmallHole,
   offsetPaths,
   outlineProbe,
   polygonArea,
@@ -52,9 +51,10 @@ import {
   type ClipPaths,
   type Polygon,
 } from './polygonOps';
-import { CLOSE_RADIUS, ISLAND, pointInPolygons } from './roadSurface';
+import { closestAlong, DECK_SCRAP, goresJob, streetsBeside } from './gores';
+import { CLOSE_RADIUS, pointInPolygons, type SurfaceWay } from './roadSurface';
 import { SLOPE_ON_ROAD_WEIGHT, SLOPE_WEIGHT } from './roadStyle';
-import { triangulateOnGroundJob } from './roadSurfaceMesh';
+import { triangulateOnGroundJob, type SurfaceTriangles } from './roadSurfaceMesh';
 import { buildSidewalkPieceJob, KERB_HEIGHT, type SidewalkPiece } from './sidewalks';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 import { hypot2 } from '@/world/hypot';
@@ -123,6 +123,9 @@ export interface DeckSheet {
   sidewalk: SidewalkPiece | null;
   /** The outlines its sidewalks were laid in; empty with none. */
   paved: readonly Polygon[];
+  /** What it closes of the gap between two of its ways and the street they part from
+   * (goresJob): no place for the ground's pavement. */
+  gores: readonly Polygon[];
   /** The way the whole bridge takes its railing's look from: the one of all the sheets that
    * carry each other's ways on. By its own first way, one bridge changed from concrete to
    * steel wherever its deck was cut. */
@@ -170,7 +173,7 @@ const MIN_THICKNESS = 1e-3;
  * the ground's does, and the deck is that much wider for it: taken off the lanes until
  * 2026-12-27, the kerb had to come in by its width at the foot of every ramp, and the pavement
  * began metres late, at a slant, or as a square stub in the road. */
-export const DECK_SIDEWALK = 2;
+export const DECK_SIDEWALK = 2.5;
 /** A footway mapped on its own deck within this of a street deck's edge is that street's
  * sidewalk there, and the deck gets none of its own. */
 const FOOTWAY_BESIDE = 3;
@@ -445,6 +448,7 @@ interface KeptSheet {
   railingLines: RailingLinePoint[][];
   sidewalk: SidewalkPiece | null;
   paved: readonly Polygon[];
+  gores: readonly Polygon[];
 }
 
 /**
@@ -467,10 +471,6 @@ export function createDeckSheetCache(): DeckSheetCache {
 /** A small hole whose rim is within this of level is paved over, metres: past it the two
  * ways round it are on their way apart, and the paving between would be a bank. */
 const SCRAP_LEVEL = 0.8;
-/** What is paved over on a deck: as on the ground, and a round one too. A small round island
- * is planted there; up here it was a well in the middle of the road with a railing round it. */
-const DECK_SCRAP: SmallHole = { ...ISLAND, roundOver: 60 };
-
 /** FNV-1a over whole millimetres, as finely as anything a sheet is built from differs. */
 function signatureMixer() {
   let hash = 0x811c9dc5;
@@ -499,6 +499,28 @@ function keptGeometry(kept: KeptSheet): THREE.BufferGeometry {
   return geometry;
 }
 
+/** A surface as an unpainted slab with neither sides nor underside: what fills a gap in a
+ * cutting (gores.ts), whose floor is under it. */
+export function slabTop({ x, y, z, indices }: SurfaceTriangles): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  const positions = new Float32Array(x.length * 3);
+  for (let index = 0; index < x.length; index += 1) positions.set([x[index], y[index], z[index]], index * 3);
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  setSlabAttributes(geometry, x.length);
+  geometry.setIndex(Array.from(indices));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** A surface's faces as the elevation queries take them (attachRoadSurfaces): nine numbers a
+ * triangle, and an even number of them. */
+export function facesOf({ x, y, z, indices }: SurfaceTriangles): number[] {
+  const faces: number[] = [];
+  for (const index of indices) faces.push(x[index], y[index], z[index]);
+  if ((faces.length / 9) % 2 === 1) faces.push(...faces.slice(-9));
+  return faces;
+}
+
 /** The road shader's attributes of an unpainted surface on a slab of `vertices`. Its walls
  * and underside are told from its top by their normals, which the shader draws in concrete
  * (DECK_CONCRETE_COLOR), so all of it takes the road's own shade here. */
@@ -525,24 +547,6 @@ export function paintSlopes({ geometry, slopeFeet }: Pick<DeckSheet, 'geometry' 
   const position = geometry.getAttribute('position');
   const paint = geometry.getAttribute('aRoadPaint');
   for (const [at, foot] of slopeFeet) paint.setX(at, onRoad(position.getX(foot), position.getZ(foot)) ? SLOPE_ON_ROAD_WEIGHT : SLOPE_WEIGHT);
-}
-
-/** The nearest point of `points` to (x, z): how far along it, and how far off it. */
-function closestAlong(points: readonly LocalPoint[], x: number, z: number): { along: number; distance: number } {
-  let best = { along: 0, distance: Infinity };
-  let walked = 0;
-  for (let index = 0; index < points.length - 1; index += 1) {
-    const a = points[index];
-    const b = points[index + 1];
-    const dx = b.x - a.x;
-    const dz = b.z - a.z;
-    const length = hypot2(dx, dz);
-    const t = length > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (length * length))) : 0;
-    const distance = hypot2(x - a.x - dx * t, z - a.z - dz * t);
-    if (distance < best.distance) best = { along: walked + length * t, distance };
-    walked += length;
-  }
-  return best;
 }
 
 /** Length of a way's end its grade there is measured over, metres. */
@@ -1268,6 +1272,7 @@ function meetNear(a: DeckWay, b: DeckWay, x: number, z: number): boolean {
  *
  * `roadAt` says where the ground has a carriageway: a sidewalk that ends beside one has
  * nothing to carry on into, and is rounded off.
+ * `streets` are the ground's own ways, which two of a deck's part from (goresJob).
  * `pavedAt` says where the ground has a pavement: a sidewalk that begins beside one is walked
  * onto from it, with no railing across.
  * `slopeAt` says where a low deck's side may slope down to the ground (FLARE); anywhere, when
@@ -1276,9 +1281,10 @@ function meetNear(a: DeckWay, b: DeckWay, x: number, z: number): boolean {
  */
 export function* planDeckSheetsJob(
   given: readonly DeckWay[],
-  options: { footways?: readonly DeckFootway[]; cache?: DeckSheetCache; slopeAt?: (x: number, z: number) => boolean; roadAt?: (x: number, z: number) => boolean; pavedAt?: (x: number, z: number) => boolean } = {},
+  options: { footways?: readonly DeckFootway[]; cache?: DeckSheetCache; slopeAt?: (x: number, z: number) => boolean; roadAt?: (x: number, z: number) => boolean; pavedAt?: (x: number, z: number) => boolean; streets?: readonly SurfaceWay[] } = {},
 ): Generator<void, DeckSheet[], void> {
   const { cache, slopeAt, roadAt, pavedAt } = options;
+  const streets = options.streets ?? [];
   if (given.length === 0) return [];
   const { ways, apart: parted, cuts: partings } = yield* splitDivergingJob(given);
   const near = indexWays(ways);
@@ -1679,9 +1685,23 @@ export function* planDeckSheetsJob(
         && point.z >= around.minZ && point.z <= around.maxZ))
       : [];
 
+    /** The ways that come down to the ground, and the streets there. */
+    const landed = group.filter((way) => {
+      if (ways[way].footway) return false;
+      return ways[way].liftAt(0) <= LANDED || ways[way].liftAt(lengths[way]) <= LANDED;
+    });
+    const street = landed.length < 2 ? [] : streetsBeside(streets, landed.flatMap((way) => {
+      const { points, liftAt } = ways[way];
+      return [...(liftAt(0) <= LANDED ? [points[0]] : []), ...(liftAt(lengths[way]) <= LANDED ? [points[points.length - 1]] : [])];
+    }));
+
     let signature = 0;
     if (cache) {
       const mixer = signatureMixer();
+      for (const { halfWidth, points } of street) {
+        mixer.mix(halfWidth);
+        for (const point of points) { mixer.mix(point.x); mixer.mix(point.z); }
+      }
       for (const way of group.slice().sort((a, b) => (ways[a].road.id < ways[b].road.id ? -1 : 1))) {
         const { road, points } = ways[way];
         mixer.text(road.id);
@@ -1745,6 +1765,7 @@ export function* planDeckSheetsJob(
           heightAt,
           sidewalk: kept.sidewalk,
           paved: kept.paved,
+          gores: kept.gores,
           lead: leadOf(sheetOf[group[0]]),
         });
         yield;
@@ -1882,7 +1903,9 @@ export function* planDeckSheetsJob(
     }
     const joined = byWidth.size > 1 || landing.length > 0 ? unionPaths(strips) : strips;
     yield;
-    const lanes = toPolygons(offsetPaths(joined, -CLOSE_RADIUS));
+    const own = offsetPaths(joined, -CLOSE_RADIUS);
+    const gores = street.length ? yield* goresJob(joined, own, street, landed.map((way) => ({ line: ways[way].points, halfWidth: ways[way].road.width / 2 })), heightAt) : [];
+    const lanes = toPolygons(gores.length ? unionPaths([...own, ...offsetPaths(polygonPaths(gores), 0.05)]) : own);
     const { band, kerbs } = yield* sidewalkBandJob(lanes);
     // The deck: the lanes, and the sidewalks beside them. A hair wider in the joining, or the
     // two could keep a line between them that is on neither.
@@ -2154,10 +2177,7 @@ export function* planDeckSheetsJob(
       lines.push(line);
     }
     yield;
-    const surface: number[] = [];
-    for (let at = 0; at < indices.length; at += 1) surface.push(x[indices[at]], y[indices[at]], z[indices[at]]);
-    // In pairs, as the queries file them.
-    if ((surface.length / 9) % 2 === 1) surface.push(...surface.slice(-9));
+    const surface = facesOf(top);
     for (const value of tongues) surface.push(value);
     for (const value of slopes) surface.push(value);
     sheets.push({
@@ -2169,6 +2189,7 @@ export function* planDeckSheetsJob(
       heightAt,
       sidewalk,
       paved: band,
+      gores,
       lead: leadOf(sheetOf[group[0]]),
     });
     if (cache) {
@@ -2181,6 +2202,7 @@ export function* planDeckSheetsJob(
         railingLines: lines,
         sidewalk,
         paved: band,
+      gores,
       });
       for (const key of cache.sheets.keys()) {
         if (cache.sheets.size <= CACHE_LIMIT) break;

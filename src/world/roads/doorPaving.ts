@@ -11,7 +11,7 @@
  * Three kinds of way are added to the surface plan's ways (roadSurface.ts) before it is
  * planned, so they are laid, rounded into what they meet and stood on like the map's own:
  *
- * - **Frontage**: a wall whose whole length stands within FRONTAGE_GAP behind a pavement
+ * - **Frontage**: a wall whose whole length stands within reach behind a pavement
  *   gets the pavement run on to it, closing the strip between them. The pavement reads as
  *   running to the building line, as a city street's does.
  * - **A door's own walk**: a door further back, up to DOOR_PAVING_REACH, gets a paved walk
@@ -40,6 +40,9 @@ type PavingTag = 'paving' | 'street' | 'path';
 /** The widest strip between a pavement and a facade that is paved over: a front garden
  * deeper than this is a garden, and a door in it gets its own walk instead. */
 const FRONTAGE_GAP = 4;
+/** The same in the city, where what lies between is the pavement itself: with a street's own
+ * 3.5 m, out to a wall 11 m from the kerb. */
+const CITY_FRONTAGE_GAP = 7.5;
 /** Furthest a door's own walk runs to the pavement: a forecourt, not a front lawn. Past
  * this, a door is the footpaths' (stage two). */
 export const DOOR_PAVING_REACH = 12;
@@ -253,6 +256,7 @@ export function frontagePaving(
   if (points.length < 3) return { ways, fronted };
   const winding = Math.sign(signedArea(points));
   if (!winding) return { ways, fronted };
+  const reach = context.pavedAt?.(points[0].x, points[0].z) ? CITY_FRONTAGE_GAP : FRONTAGE_GAP;
   for (let index = 0; index < points.length; index += 1) {
     const a = points[index];
     const b = points[(index + 1) % points.length];
@@ -264,7 +268,7 @@ export function frontagePaving(
       const x = a.x + (b.x - a.x) * fraction + out.x * 0.05;
       const z = a.z + (b.z - a.z) * fraction + out.z * 0.05;
       const inside = { x: x - out.x * 0.1, z: z - out.z * 0.1 };
-      const gap = pavingAhead(context.paving, x, z, out.x, out.z, FRONTAGE_GAP);
+      const gap = pavingAhead(context.paving, x, z, out.x, out.z, reach);
       if (gap === null || (gap > 0 && !context.clear(x, z, x + out.x * gap, z + out.z * gap, inside))) {
         reached = false;
         break;
