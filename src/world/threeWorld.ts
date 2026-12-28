@@ -147,6 +147,7 @@ import {
   parkedCarColliders,
   parkedCarProps,
   parkFenceProps,
+  pitchEquipmentProps,
   placedIds,
   playgroundEquipmentProps,
   railingProps,
@@ -173,7 +174,7 @@ import { bentSheet, fallingRivers, fallingRiversJob, withShortEdges } from '@/wo
 import { lowerWaters, waterSurfaceHeightsJob } from '@/world/terrain/waterLevels';
 import { waterOpeningFor } from '@/world/terrain/waterOpening';
 import { buildWaterwaysGeometryJob } from '@/world/terrain/waterways';
-import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, createPitchLineMaterial, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
+import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, createPitchLineMaterial, pitchEquipmentWithin, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
 import { elevationSamplerFor } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
 import { buildElevatedGroundJob, groundFineBounds, groundFineReach } from '@/world/terrain/groundMesh';
@@ -6166,15 +6167,12 @@ export function createThreeWorld(
       }
       if (context.pitches.length) {
         yield;
-        const pitchEquipment = createPitchEquipmentGroup(
-          context.pitches,
-          streetAnchor,
-          propBuildRadius,
-          groundAt,
-        );
+        const equipment = pitchEquipmentWithin(context.pitches, streetAnchor, propBuildRadius, groundAt);
+        const pitchEquipment = createPitchEquipmentGroup(equipment);
         if (pitchEquipment) {
           applyPropFade(pitchEquipment, furnitureLodFade);
           target.add(pitchEquipment);
+          street.props.push(...pitchEquipmentProps(pitchEquipment, equipment, atX, atZ));
         }
       }
       const pools = createSwimmingPoolGroup(

@@ -5231,6 +5231,7 @@ describe('OSM2World world richness', () => {
     const pitchProps = scene.getObjectByName('world:pitch-props');
     expect(pitchProps).toBeDefined();
     expect(scene.getObjectByName('world:pitch-props:goals')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(world.getProps().filter((prop) => prop.kind === 'goal')).toHaveLength(2);
   });
 
   it('fences a park near the player with breakable sections, and nothing with street furniture off', () => {
