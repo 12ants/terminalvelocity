@@ -26,8 +26,8 @@ const SAMPLE_METERS = 0.25;
 /** Questions along a patch's side at the grass's size: a larger patch is asked more often,
  * or its blades would stand out over the kerb. */
 const samplesAt = (size: number) => (size > 3 ? 4 : size > 1.5 ? 2 : 1) * PATCH_METERS / SAMPLE_METERS;
-/** Tufts on a patch grown full: two hundred a square metre. */
-export const TUFTS_PER_PATCH = 200;
+/** Tufts on a patch grown full: twenty a square metre, of four broad blades each. */
+export const TUFTS_PER_PATCH = 20;
 /** The most tufts planted at once, twenty bytes each. Over the largest area there is not room for
  * all the density asked for, and it is planted as dense as this allows. */
 const MOST_PLANTED = 1_100_000;
@@ -35,16 +35,16 @@ const MOST_PLANTED = 1_100_000;
 /** Metres from the player all of them are drawn to, and to which any are. Round the player and
  * not the camera unless chosen, as leonel asked (2026-12-27): it stays with them however far back the camera
  * is, and none of it is spent on the ground between the two. */
-export const GRASS_FULL = 0.95;
-export const GRASS_REACH = 1.4;
+export const GRASS_FULL = 5.2;
+export const GRASS_REACH = 16;
 /** The last stretch of the reach, over which what is left goes. */
-export const GRASS_LAST = 0.45;
+export const GRASS_LAST = 5;
 /** The share at the player's feet, over one so that the last tuft in the order is grown
  * whole there. */
 export const GRASS_MOST = 1.3;
 
 /** The tallest tuft a byte tells, metres. */
-export const TALLEST_TUFT = 0.22;
+export const TALLEST_TUFT = 0.9;
 /** Metres from the camera to the player's ground the grass is gone at, and over which it goes:
  * from a helicopter it is a dark spot under them. */
 const SEEN = { none: 30, over: 10 } as const;
@@ -56,7 +56,7 @@ const AHEAD = 1.5;
 const NEXT_TURN = 5 * Math.PI / 180;
 const NEXT_MOVE = 0.25;
 /** Metres a tuft leans out from where it stands. */
-const TUFT_LEAN = 0.2;
+const TUFT_LEAN = 0.6;
 /** Seconds a patch planted in view takes to fill in, and between two copies meanwhile. */
 const SPROUT_SECONDS = 0.6;
 const SPROUT_STEP = 0.06;
@@ -68,7 +68,7 @@ const NOWHERE = 0x7fffffff;
 
 /** The most tufts drawn at once. What is over is left out from the far end, which would show as
  * an edge: a circle with more in it is thinned with distance instead (fullFor). */
-export const MOST_TUFTS = 40_960;
+export const MOST_TUFTS = 20_480;
 
 /** Metres out to which every tuft of a circle of GRASS_REACH * `area` can stand, `density` of
  * them a square metre: less than its share of the circle once the whole of it would be too many.
@@ -149,14 +149,14 @@ function hash(a: number, b: number, c: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-/** How tall the tufts stand for what their kind of ground says, metres. Short all over, as
- * leonel asked, and a meadow brought down further than a lawn, which would be specks. */
-const short = (tuft: number) => 0.015 + 0.155 * tuft;
+/** How tall the tufts stand for what their kind of ground says, metres: a meadow to the knee,
+ * a park's grass to the shin, a pitch mown, so its lines are still seen. */
+const grown = (tuft: number) => Math.max(0.04, Math.min(5 * tuft - 0.28, 0.34 + 0.3 * tuft));
 
 /** Metres between the taller and the shorter patches of a meadow, and how much taller and
  * shorter they are: all at one height it stood like a brush. */
-const SWARD_METERS = 2.6;
-const SWARD = { least: 0.6, most: 1.45 } as const;
+const SWARD_METERS = 5;
+const SWARD = { least: 0.75, most: 1.25 } as const;
 
 /** How tall the grass stands about here, 1 for as tall as its kind of ground says. */
 function sward(x: number, z: number): number {
@@ -275,7 +275,7 @@ export function createGrassPatches(): GrassPatches {
   /** Lays the patches out for the size, the area and the density, none of them planted. */
   const relay = () => {
     // A wide circle in larger patches: thousands of small ones would be looked through a frame.
-    const side = area > 6 ? 4 : area > 2 ? 2 : 1;
+    const side = GRASS_REACH * area > 20 ? 4 : GRASS_REACH * area > 3 ? 2 : 1;
     patch = PATCH_METERS * side * size;
     tallest = TALLEST_TUFT * size * growth;
     // Asked half as closely in the largest, or the ground's answers would be seconds behind.
@@ -285,7 +285,7 @@ export function createGrassPatches(): GrassPatches {
     const slots = kept * kept;
     tufts = Math.max(1, Math.min(Math.round(TUFTS_PER_PATCH * density * side * side), Math.floor(MOST_PLANTED / slots)));
     fullShare = fullFor(area, tufts / (side * side)) / area;
-    nextMove = NEXT_MOVE * Math.min(4, Math.max(1, area * size / 2));
+    nextMove = NEXT_MOVE * Math.min(4, Math.max(1, GRASS_REACH * area * size / 8));
     gone = Math.max(SEEN.none, 1.5 * GRASS_REACH * area * size + SEEN.over);
     if (places.length < tufts * 2) places = placesFor(tufts);
     // Kept while it is large enough, as a slider dragged asks for another at every step.
@@ -343,7 +343,7 @@ export function createGrassPatches(): GrassPatches {
       roots[to * 3 + 1] = y;
       roots[to * 3 + 2] = (pz + v) * patch;
       const turn = hash(px * 257 + index, pz, 14) * Math.PI * 2;
-      shapes[to * 4] = byte(short(tuft[at]) * sward(roots[to * 3], roots[to * 3 + 2]) * (0.7 + 0.6 * hash(px * 257 + index, pz, 15)) / TALLEST_TUFT);
+      shapes[to * 4] = byte(grown(tuft[at]) * sward(roots[to * 3], roots[to * 3 + 2]) * (0.8 + 0.4 * hash(px * 257 + index, pz, 15)) / TALLEST_TUFT);
       shapes[to * 4 + 1] = byte(index / tufts);
       shapes[to * 4 + 2] = byte(0.5 + 0.5 * Math.cos(turn));
       shapes[to * 4 + 3] = byte(0.5 + 0.5 * Math.sin(turn));
