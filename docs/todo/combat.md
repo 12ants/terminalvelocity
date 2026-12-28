@@ -13,7 +13,7 @@ a `logs/` entry. Built in
   Still open: they pass over anything lower than the controller's step (a bench, a kerb),
   since their height is the ground's, not the obstacle's.
 - **The night's enemies** (2026-12-27): their speeds, damage and numbers have not been tuned on
-  a phone, nor their cost measured there. A stalker behind a wall still counts as seen. In a room
+  a phone, nor their cost measured there; the hazmat man (2026-12-28) has the most corners. A stalker behind a wall still counts as seen. In a room
   each player meets their own.
 - **In a vehicle, enemies still chase but neither spawn nor hurt.** Getting into a car is
   the way out of a fight (and now a way to fight back), which may not be what a story
