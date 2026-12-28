@@ -212,6 +212,8 @@
 .inventory-slot.is-consumable .inventory-icon { background: #5fae6a; }
 .inventory-slot.is-weapon .inventory-icon { background: #c0281e; }
 .inventory-slot.is-ammo .inventory-icon { background: #ffb020; }
+.inventory-slot.is-fuel .inventory-icon { background: #a8482a; }
+.inventory-slot.is-material .inventory-icon { background: #9a978f; }
 .inventory-slot.is-key .inventory-icon { background: #7aa7d8; }
 
 .inventory-label {

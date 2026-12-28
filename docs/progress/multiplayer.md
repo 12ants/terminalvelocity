@@ -15,7 +15,7 @@ Part of the [progress folder](README.md).
   joins a room and starts on foot at the start without spawning a sedan; chat in the game
   menu with incoming lines as HUD
   notices; GO TO a player; players as named markers on the teleport map; sedans,
-  helicopters, airplanes and winnebagos drawn as their real models; a peer's ride changes
+  helicopters, airplanes and RVs drawn as their real models; a peer's ride changes
   when its position arrives. See
   [`logs/2026-12-05-road-trip.md`](../logs/2026-12-05-road-trip.md).
 - Shared vehicles (2026-12-05): up to a vehicle's capacity (sedan 4, scattered cars by

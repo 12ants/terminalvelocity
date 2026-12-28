@@ -123,7 +123,7 @@ describe('resolveCameraSubject', () => {
 
   it('goes in with a walker in a camper cabin, and frames the camper from the seat', () => {
     const walking = subject({
-      mode: 'vehicle', busPhase: 'hidden', vehicle: { kind: 'winnebago', heading: 0.4, cabinHeading: 2.1 },
+      mode: 'vehicle', busPhase: 'hidden', vehicle: { kind: 'rv', heading: 0.4, cabinHeading: 2.1 },
     });
     // The walker, by the way they face in the world, not the camper by the way it does.
     expect(walking.kind).toBe('person');
@@ -132,14 +132,14 @@ describe('resolveCameraSubject', () => {
     // High enough to look down into the cabin over its two-metre walls.
     expect(CAMPER_CABIN_RIG.chaseUp).toBeGreaterThan(2.5);
     const seated = subject({
-      mode: 'vehicle', busPhase: 'hidden', vehicle: { kind: 'winnebago', heading: 0.4, cabinHeading: null },
+      mode: 'vehicle', busPhase: 'hidden', vehicle: { kind: 'rv', heading: 0.4, cabinHeading: null },
     });
     expect(seated.kind).toBe('vehicle');
     expect(seated.heading).toBe(0.4);
-    expect(seated.rig).toBe(GTA_VEHICLE_RIGS.winnebago);
+    expect(seated.rig).toBe(GTA_VEHICLE_RIGS.rv);
     // The exterior shot stays an exterior shot.
     expect(subject({
-      mode: 'vehicle', busPhase: 'hidden', cameraMode: 'cinematic', vehicle: { kind: 'winnebago', heading: 0.4, cabinHeading: 2.1 },
+      mode: 'vehicle', busPhase: 'hidden', cameraMode: 'cinematic', vehicle: { kind: 'rv', heading: 0.4, cabinHeading: 2.1 },
     }).kind).toBe('vehicle');
   });
 

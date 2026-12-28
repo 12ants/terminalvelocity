@@ -71,7 +71,7 @@ describe('stepDoor', () => {
 
 describe('GTA_VEHICLES', () => {
   it('lists exactly the four menu vehicles, each with a sane definition', () => {
-    expect(GTA_VEHICLE_KINDS).toEqual(['sedan', 'helicopter', 'airplane', 'winnebago']);
+    expect(GTA_VEHICLE_KINDS).toEqual(['sedan', 'helicopter', 'airplane', 'rv']);
     for (const kind of GTA_VEHICLE_KINDS) {
       const def = GTA_VEHICLES[kind];
       expect(def.kind).toBe(kind);
@@ -86,13 +86,13 @@ describe('GTA_VEHICLES', () => {
     expect(GTA_VEHICLES.sedan.scale).toBe(GTA_VEHICLE_SCALE);
     expect(GTA_VEHICLES.helicopter.scale).toBe(GTA_VEHICLE_SCALE);
     expect(GTA_VEHICLES.airplane.scale).toBe(GTA_VEHICLE_SCALE);
-    expect(GTA_VEHICLES.winnebago.scale).toBe(1);
+    expect(GTA_VEHICLES.rv.scale).toBe(1);
     expect(GTA_VEHICLES.traffic.scale).toBe(1);
   });
 
   it('matches handling to kind, and keeps traffic and boats out of the menu', () => {
     expect(GTA_VEHICLES.sedan.handling).toBe('car');
-    expect(GTA_VEHICLES.winnebago.handling).toBe('car');
+    expect(GTA_VEHICLES.rv.handling).toBe('car');
     expect(GTA_VEHICLES.traffic.handling).toBe('car');
     expect(GTA_VEHICLES.helicopter.handling).toBe('helicopter');
     expect(GTA_VEHICLES.airplane.handling).toBe('airplane');
@@ -102,8 +102,8 @@ describe('GTA_VEHICLES', () => {
     expect(Object.keys(GTA_VEHICLES)).toHaveLength(6);
   });
 
-  it('orders mass as documented: the loaded Winnebago outweighs everything', () => {
-    expect(GTA_VEHICLES.winnebago.mass).toBeGreaterThan(GTA_VEHICLES.helicopter.mass);
+  it('orders mass as documented: the loaded RV outweighs everything', () => {
+    expect(GTA_VEHICLES.rv.mass).toBeGreaterThan(GTA_VEHICLES.helicopter.mass);
     expect(GTA_VEHICLES.helicopter.mass).toBeGreaterThan(GTA_VEHICLES.sedan.mass);
     // The sedan carries the terminalvelocity car's mass, driven through the same code.
     expect(GTA_VEHICLES.sedan.mass).toBe(1250);

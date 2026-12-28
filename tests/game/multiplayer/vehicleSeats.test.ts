@@ -4,7 +4,7 @@ import { freeSeat, seatCapacity, seatPosition, seatStatus, standingClaims } from
 describe('seatCapacity', () => {
   it('sizes the seats to the vehicle', () => {
     expect(seatCapacity('sedan')).toBe(4);
-    expect(seatCapacity('winnebago')).toBe(6);
+    expect(seatCapacity('rv')).toBe(6);
     expect(seatCapacity('airplane')).toBe(2);
     expect(seatCapacity('traffic', 3.6)).toBe(4);
     expect(seatCapacity('traffic', 6)).toBe(6);

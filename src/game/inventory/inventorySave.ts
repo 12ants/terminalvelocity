@@ -14,7 +14,7 @@ import { INVENTORY_SLOTS, newGameInventory, type Inventory, type ItemStack } fro
  * Reset and NEW GAME both clear it. */
 export const INVENTORY_SAVE_STORAGE_KEY = 'terminalvelocity.inventory.v1';
 
-function normalizeStack(raw: unknown): ItemStack | null {
+export function normalizeStack(raw: unknown): ItemStack | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const { item, count } = raw as Record<string, unknown>;
   if (!isItemId(item) || typeof count !== 'number' || !Number.isInteger(count)) return null;
