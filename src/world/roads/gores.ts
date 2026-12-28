@@ -242,4 +242,20 @@ export function clearOfRoad<P extends Pick<TunnelPlan, 'walls' | 'floors'>>(plan
   });
 }
 
+/** How far outside a gap its paving can still lie over a line, metres. */
+const PAINT_REACH = 0.4;
+
+/** Whether a point is in one of `gaps`, or by its edge; undefined with none. */
+export function inAnyGore(gaps: readonly Polygon[]): ((x: number, z: number) => boolean) | undefined {
+  if (gaps.length === 0) return undefined;
+  const boxed = toPolygons(offsetPaths(polygonPathsOf(gaps), PAINT_REACH)).map((polygon) => ({
+    polygon,
+    minX: Math.min(...polygon.outer.map(({ x }) => x)),
+    maxX: Math.max(...polygon.outer.map(({ x }) => x)),
+    minZ: Math.min(...polygon.outer.map(({ z }) => z)),
+    maxZ: Math.max(...polygon.outer.map(({ z }) => z)),
+  }));
+  return (x, z) => boxed.some(({ polygon, minX, maxX, minZ, maxZ }) => x >= minX && x <= maxX && z >= minZ && z <= maxZ && pointInPolygons([polygon], x, z));
+}
+
 const polygonPathsOf = (polygons: readonly Polygon[]) => polygons.flatMap(({ outer, holes }) => polygonPaths(outer, holes));

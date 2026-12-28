@@ -94,6 +94,9 @@ export interface MarkingContext {
   drivingSide?: 'left' | 'right';
   /** The roundabouts: no lines round their rings, and a give-way line at the end of every arm. */
   roundabouts?: readonly Roundabout[];
+  /** Whether (x, z) is in the gap closed between two ways that part (gores.ts), where no line
+   * of either runs: it is laid over their edges, and showed the ends of theirs in shreds. */
+  partingAt?: (x: number, z: number) => boolean;
 }
 
 interface RoadMarkings {
@@ -536,6 +539,10 @@ export function* planRoadMarkingsJob(
         // Traffic goes round one behind the other: the ring's own dashes, between one arm's
         // mouth and the next, were stray strokes going nowhere.
         if (!edge && rings?.some((ring) => onRing(ring, { x: xs[sample], z: zs[sample] }))) {
+          covers.push(COVERED);
+          continue;
+        }
+        if (context.partingAt?.(xs[sample] + ox[sample], zs[sample] + oz[sample])) {
           covers.push(COVERED);
           continue;
         }

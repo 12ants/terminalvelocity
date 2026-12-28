@@ -23,7 +23,7 @@ import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
 import { setClipAnswers } from '@/world/roads/clipAnswers';
 import { bakeLanduseLevels, bakeTile, doorPavingKey, type SurfaceBake, type SurfaceBakeFile } from '@/world/roads/surfaceBake';
 import { besideRoundabout, findRoundaboutsJob, islandAreas, liesOnGround, type Roundabout } from '@/world/roads/roundabouts';
-import { clearOfRoad, cuttingGoresJob, streetsLeft, type CuttingGore, type SunkWay } from '@/world/roads/gores';
+import { clearOfRoad, cuttingGoresJob, inAnyGore, streetsLeft, type CuttingGore, type SunkWay } from '@/world/roads/gores';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { cuttingWalksJob } from '@/world/roads/cuttingWalks';
 import { approachPavementsJob } from '@/world/roads/approachPavements';
@@ -4656,7 +4656,8 @@ export function createThreeWorld(
       yield;
       // Begun here and finished where the surface is drawn, below: in between, the workers
       // plan its tiles while this thread draws the platforms, steps and decks.
-      const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...pavementTapers, ...doorPaving, ...mouths, ...crossings.map(({ place }) => crossingWalkLine(place))], { cache: surfaceTileCache, bake: surfaceBake, areas: [...squares, ...islandsPaved, ...[...deckSheets.map(({ gores }) => gores), ...cuttingGores.map(({ polygons }) => polygons)].flatMap((gores) => gores.map(({ outer, holes }): SurfaceArea => ({ outer, holes, clear: true })))], offload: surfaceOffload });
+      const closedGaps = [...deckSheets.flatMap(({ gores }) => gores), ...cuttingGores.flatMap(({ polygons }) => polygons)];
+      const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...pavementTapers, ...doorPaving, ...mouths, ...crossings.map(({ place }) => crossingWalkLine(place))], { cache: surfaceTileCache, bake: surfaceBake, areas: [...squares, ...islandsPaved, ...closedGaps.map(({ outer, holes }): SurfaceArea => ({ outer, holes, clear: true }))], offload: surfaceOffload });
       staging.surfacePlanning = surfacePlanning;
       // While the workers plan it.
       yield* plantTrees();
@@ -5153,6 +5154,7 @@ export function createThreeWorld(
         crossings: crossings.map(({ place }) => place),
         stopLines: crossingSignals.flatMap((signal) => signal.stops),
         roundabouts,
+        partingAt: inAnyGore(closedGaps),
         edges: { tiles: surfacePlan.tiles, ways: surfaceWays, areas: [...squares, ...islandsPaved.filter((area) => !area.clear)] },
         deckGutters: gutters,
       });
