@@ -10,8 +10,9 @@ Part of the [progress folder](README.md).
 - The physics world is the in-house engine again (`physics/world.ts`), on 2026-11-06:
   cannon-es, the default from 2026-10-29, is removed with its adapter and dependency.
   The in-house engine steps everything: its own integrator, contacts and solver, the
-  height-function ground, breakaway props promoted in the tick that hits them, and a
-  ray-swept fallback for a car over 50 m/s. See
+  height-function ground, and breakaway props promoted in the tick that hits them. (The
+  ray-swept fallback for a car over 50 m/s went on 2026-12-28 with the one car that could go
+  that fast.) See
   `docs/logs/2026-11-06-physics-world-options-colliders.md`; cannon's time as the
   default is in `docs/logs/2026-10-29-cannon-physics-camera-and-start.md`.
 - Building colliders follow the footprint (`world/buildings/footprintBoxes.ts`,

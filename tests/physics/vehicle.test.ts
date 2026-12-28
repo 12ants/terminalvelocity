@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createPhysicsWorld } from '@/physics/world';
-import { createCarVehicle, applyCarControls, CAR_COM_HEIGHT } from '@/game/vehicles/carPhysics';
-import { CAR_WHEEL_RADIUS } from '@/game/vehicles/carModel';
+import { createCarVehicle, applyCarControls, CAR_COM_HEIGHT } from './testCar';
+import { CAR_WHEEL_RADIUS } from './testCar';
 import type { RaycastVehicle } from '@/physics/vehicle';
 
 function drive(

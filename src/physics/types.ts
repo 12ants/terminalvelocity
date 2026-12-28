@@ -166,22 +166,6 @@ export function expandAabb(target: Aabb, other: Aabb): void {
   target.max.max(other.max);
 }
 
-/** Centre of a body's AABB. Not `body.position`: the car's own colliders sit offset above
- * and behind its centre of mass, so the AABB centre is the middle of what it occupies. */
-export function aabbCentre(aabb: Aabb, target: THREE.Vector3): THREE.Vector3 {
-  return target.addVectors(aabb.min, aabb.max).multiplyScalar(0.5);
-}
-
-/** Stretches an AABB to also cover where `velocity` carries it in `dt`. */
-export function expandAabbAlongVelocity(aabb: Aabb, velocity: THREE.Vector3, dt: number): void {
-  const dx = velocity.x * dt;
-  const dy = velocity.y * dt;
-  const dz = velocity.z * dt;
-  if (dx < 0) aabb.min.x += dx; else aabb.max.x += dx;
-  if (dy < 0) aabb.min.y += dy; else aabb.max.y += dy;
-  if (dz < 0) aabb.min.z += dz; else aabb.max.z += dz;
-}
-
 const _centre = new THREE.Vector3();
 const _orientation = new THREE.Quaternion();
 const _basis = new THREE.Matrix4();

@@ -5,7 +5,6 @@ import { TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
 
 function renderMenu() {
   const props = {
-    onSpawnCar: vi.fn(),
     onSpawnHorse: vi.fn(),
     onSpawnVehicle: vi.fn(),
     onClear: vi.fn(),

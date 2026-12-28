@@ -1,23 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CAR_WATER_DISABLED_TO_SINKING_S,
-  CAR_WATER_ENTERING_TO_DISABLED_S,
-  CAR_WATER_FULL_SINK_DEPTH,
-  CAR_WATER_MIN_SAMPLES_TO_ENTER,
-  CAR_WATER_SINKING_TO_SUBMERGED_S,
   SWIM_ENTER_DEPTH,
   SWIM_MAX_SPEED,
-  carFootprintSamples,
-  carIsSinking,
-  type CarWaterState,
-  countSubmergedSamples,
-  driveControlEnabled,
-  findEjectionPoint,
-  initialCarWaterState,
   initialSwimBody,
   settleHeight,
-  shouldEjectOccupant,
-  stepCarWaterState,
   stepSwim,
   stepWaterMovement,
   swimBodyY,
@@ -26,142 +12,6 @@ import {
 } from '@/game/player/waterSwim';
 import { buildTerrainIndex } from '@/world/terrain/terrain';
 import { WATER_SHELF_WIDTH, buildWaterIndex, waterSampleAtXZ } from '@/world/terrain/waterIndex';
-
-describe('carFootprintSamples', () => {
-  it('samples the car center plus all four wheel corners, not one point', () => {
-    const samples = carFootprintSamples({ x: 10, z: 20 }, 0, 1.3, 0.8);
-    expect(samples.length).toBe(5);
-    // Facing heading 0 (along +z convention used by carPhysics), corners should be
-    // offset from the center by the wheelbase/track halves.
-    const xs = samples.map((s) => s.x);
-    const zs = samples.map((s) => s.z);
-    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(1.6, 5);
-    expect(Math.max(...zs) - Math.min(...zs)).toBeCloseTo(2.6, 5);
-  });
-
-  it('rotates the footprint with heading', () => {
-    const straight = carFootprintSamples({ x: 0, z: 0 }, 0, 1, 1);
-    const rotated = carFootprintSamples({ x: 0, z: 0 }, Math.PI / 2, 1, 1);
-    // A 90-degree rotation should swap the spread from z to x.
-    const spreadX = (pts: { x: number }[]) => Math.max(...pts.map((p) => p.x)) - Math.min(...pts.map((p) => p.x));
-    const spreadZ = (pts: { z: number }[]) => Math.max(...pts.map((p) => p.z)) - Math.min(...pts.map((p) => p.z));
-    expect(spreadX(rotated)).toBeCloseTo(spreadZ(straight), 5);
-  });
-});
-
-describe('countSubmergedSamples', () => {
-  it('counts samples in water deeper than the floorpan, from the footprint not a single point', () => {
-    const samples = [{ x: 0, z: 0 }, { x: 5, z: 0 }, { x: 0, z: 5 }, { x: 5, z: 5 }, { x: 2.5, z: 2.5 }];
-    // Water only under the points on the near side.
-    const waterDepthAt = (x: number) => (x < 3 ? 1 : null);
-    const count = countSubmergedSamples(samples, waterDepthAt, /* floorHeight */ 0.5);
-    expect(count).toBe(3); // (0,0), (0,5), (2.5,2.5)
-  });
-
-  it('does not count water shallower than the floorpan as submersion', () => {
-    // A flooded kerb, or the shelving rim of a shoreline: wet wheels, dry floor.
-    const samples = [{ x: 0, z: 0 }];
-    expect(countSubmergedSamples(samples, () => 0.2, 0.3)).toBe(0);
-    expect(countSubmergedSamples(samples, () => 0.4, 0.3)).toBe(1);
-  });
-
-  it('treats no water polygon at all as dry, however low the floorpan is', () => {
-    expect(countSubmergedSamples([{ x: 0, z: 0 }], () => null, 0)).toBe(0);
-  });
-});
-
-describe('stepCarWaterState', () => {
-  const dt = 1 / 60;
-
-  it('stays dry with no submerged samples', () => {
-    const state = stepCarWaterState(initialCarWaterState(), 0, 5, dt);
-    expect(state.phase).toBe('dry');
-  });
-
-  it('enters "entering" once enough samples are submerged', () => {
-    const state = stepCarWaterState(initialCarWaterState(), CAR_WATER_MIN_SAMPLES_TO_ENTER, 5, dt);
-    expect(state.phase).toBe('entering');
-  });
-
-  it('aborts back to dry if the car leaves the water again while still entering', () => {
-    let state = stepCarWaterState(initialCarWaterState(), 1, 5, dt);
-    expect(state.phase).toBe('entering');
-    state = stepCarWaterState(state, 0, 5, dt);
-    expect(state.phase).toBe('dry');
-  });
-
-  it('runs entering -> disabled -> sinking -> submerged deterministically under fixed ticks', () => {
-    let state = initialCarWaterState();
-    // +1 tick for the dry -> entering transition itself (phaseElapsed starts at 0 there,
-    // not already carrying a tick's worth of time), +1 for rounding margin.
-    const totalEnteringTicks = Math.ceil(CAR_WATER_ENTERING_TO_DISABLED_S / dt) + 2;
-    for (let i = 0; i < totalEnteringTicks; i += 1) {
-      state = stepCarWaterState(state, 3, 5, dt);
-    }
-    expect(state.phase).toBe('disabled');
-
-    const totalDisabledTicks = Math.ceil(CAR_WATER_DISABLED_TO_SINKING_S / dt) + 1;
-    for (let i = 0; i < totalDisabledTicks; i += 1) {
-      state = stepCarWaterState(state, 5, 5, dt);
-    }
-    expect(state.phase).toBe('sinking');
-
-    const totalSinkingTicks = Math.ceil(CAR_WATER_SINKING_TO_SUBMERGED_S / dt) + 1;
-    for (let i = 0; i < totalSinkingTicks; i += 1) {
-      state = stepCarWaterState(state, 5, 5, dt);
-    }
-    expect(state.phase).toBe('submerged');
-    expect(state.sinkDepth).toBeCloseTo(CAR_WATER_FULL_SINK_DEPTH, 5);
-  });
-
-  it('once disabled, does not revert to dry even if samples clear (deterministic commitment)', () => {
-    let state: CarWaterState = { phase: 'disabled', phaseElapsed: 0.1, sinkDepth: 0 };
-    state = stepCarWaterState(state, 0, 5, dt);
-    expect(state.phase).toBe('disabled');
-  });
-
-  it('produces the same sequence of phases regardless of how the same total time is chopped into ticks', () => {
-    const runWithDt = (stepDt: number, steps: number) => {
-      let state = initialCarWaterState();
-      const phases: string[] = [];
-      for (let i = 0; i < steps; i += 1) {
-        state = stepCarWaterState(state, 3, 5, stepDt);
-        phases.push(state.phase);
-      }
-      return phases[phases.length - 1];
-    };
-    // Same total simulated time (1 second), same fixed tick used for both: fixed-tick
-    // determinism means feeding it via the same dt/step count always agrees.
-    const a = runWithDt(1 / 60, 60);
-    const b = runWithDt(1 / 60, 60);
-    expect(a).toBe(b);
-  });
-});
-
-describe('driveControlEnabled', () => {
-  it('is true only while dry or entering', () => {
-    expect(driveControlEnabled('dry')).toBe(true);
-    expect(driveControlEnabled('entering')).toBe(true);
-    expect(driveControlEnabled('disabled')).toBe(false);
-    expect(driveControlEnabled('sinking')).toBe(false);
-    expect(driveControlEnabled('submerged')).toBe(false);
-  });
-});
-
-describe('findEjectionPoint', () => {
-  it('finds the first valid dry point searching outward from the car', () => {
-    // Everything is invalid except a ring at radius ~4.
-    const isValid = (x: number, z: number) => Math.hypot(x, z) > 3.5 && Math.hypot(x, z) < 4.5;
-    const point = findEjectionPoint({ x: 0, z: 0 }, 12, 1, 1, 10, isValid);
-    expect(point).not.toBeNull();
-    expect(isValid(point!.x, point!.z)).toBe(true);
-  });
-
-  it('returns null when no valid point exists within the search radius (recovery fallback trigger)', () => {
-    const point = findEjectionPoint({ x: 0, z: 0 }, 8, 1, 1, 3, () => false);
-    expect(point).toBeNull();
-  });
-});
 
 describe('swim bounds', () => {
   it('clamps horizontal swim speed', () => {
@@ -183,21 +33,6 @@ describe('swim bounds', () => {
     // Wading, the body stands on the implied bed; at SWIM_ENTER_DEPTH its feet are that
     // far under. Matching the two is what makes the changeover a lift-off, not a pop.
     expect(swimSurfaceY(10)).toBeCloseTo(10 - SWIM_ENTER_DEPTH, 6);
-  });
-});
-
-describe('shouldEjectOccupant', () => {
-  it('fires exactly once, on the tick the car starts sinking', () => {
-    expect(shouldEjectOccupant('disabled', 'sinking')).toBe(true);
-    expect(shouldEjectOccupant('sinking', 'sinking')).toBe(false);
-  });
-
-  it('does not fire while the car is merely flooding, or once it is already under', () => {
-    // The flooding phases are the player's warning; ejecting there would throw them out
-    // the moment a wheel touched.
-    expect(shouldEjectOccupant('dry', 'entering')).toBe(false);
-    expect(shouldEjectOccupant('entering', 'disabled')).toBe(false);
-    expect(shouldEjectOccupant('sinking', 'submerged')).toBe(false);
   });
 });
 
@@ -357,18 +192,6 @@ describe('wading in from the shore', () => {
       if (!sample) continue;
       expect(step.y).toBeLessThanOrEqual(sample.surface + 1e-6);
     }
-  });
-});
-
-describe('carIsSinking', () => {
-  it('is the line between the solver owning the car and the game placing it', () => {
-    // Flooding and dead-in-the-water are still a body on its springs coasting to a stop.
-    expect(carIsSinking('dry')).toBe(false);
-    expect(carIsSinking('entering')).toBe(false);
-    expect(carIsSinking('disabled')).toBe(false);
-    // Past here there is no ground under it and the descent is scripted.
-    expect(carIsSinking('sinking')).toBe(true);
-    expect(carIsSinking('submerged')).toBe(true);
   });
 });
 

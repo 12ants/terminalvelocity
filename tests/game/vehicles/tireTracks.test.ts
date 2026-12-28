@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { applyCarControls, CAR_COM_HEIGHT, createCarVehicle } from '@/game/vehicles/carPhysics';
+import { applyCarControls, CAR_COM_HEIGHT, createCarVehicle } from '../../physics/testCar';
 import { createTireTracks, TRACK_LIFE, TRACK_POOL, type TireTracks } from '@/game/vehicles/tireTracks';
 import { createPhysicsWorld } from '@/physics/world';
 

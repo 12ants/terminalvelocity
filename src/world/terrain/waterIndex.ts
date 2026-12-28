@@ -157,9 +157,7 @@ export function waterHeightAtXZ(x: number, z: number, index: WaterIndex): number
  * The surface *and* the implied depth at (x, z), or null outside every water polygon.
  *
  * Split from `waterHeightAtXZ` rather than folded into it because the distance-to-shore
- * walk is the expensive half and only one caller needs it: the swimming body asks this
- * once a tick, while the car's five footprint samples only need to know how deep the water
- * is, which `waterDepthAtXZ` answers without the surface.
+ * walk is the expensive half and only the swimming body, once a tick, needs it.
  */
 export function waterSampleAtXZ(x: number, z: number, index: WaterIndex): WaterSample | null {
   if (index.count === 0) return null;
@@ -215,12 +213,6 @@ function distanceToShore(ring: readonly LocalPoint[], seams: readonly boolean[] 
     }
   }
   return best;
-}
-
-/** Just the depth, for the car's footprint samples: a car is in the water when the water
- * is deeper than its floorpan, which is a question about depth and not about height. */
-export function waterDepthAtXZ(x: number, z: number, index: WaterIndex): number | null {
-  return waterSampleAtXZ(x, z, index)?.depth ?? null;
 }
 
 /** The empty index a runtime holds before its first world snapshot arrives. Every query

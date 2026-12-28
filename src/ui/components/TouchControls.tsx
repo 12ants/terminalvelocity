@@ -296,7 +296,7 @@ export function TouchControls({
     jump = <HoldButton label="Ascend" className="touch-button touch-jump" onChange={hold('jump')}>UP</HoldButton>;
   }
 
-  const lightsButton = !freecam && (mode === 'car' || mode === 'vehicle') && onToggleHeadlights ? (
+  const lightsButton = !freecam && mode === 'vehicle' && onToggleHeadlights ? (
     <button
       type="button"
       className="touch-button"
@@ -311,7 +311,7 @@ export function TouchControls({
 
   // The horse too: it follows a road route like a car. Stopping is the same button, since
   // the joystick that would otherwise cancel it is the thumb's only other control here.
-  const autoButton = !freecam && (mode === 'car' || (mode === 'vehicle' && handling !== 'boat') || mode === 'horse') && onAutoDrive ? (
+  const autoButton = !freecam && ((mode === 'vehicle' && handling !== 'boat') || mode === 'horse') && onAutoDrive ? (
     <button
       type="button"
       className="touch-button"

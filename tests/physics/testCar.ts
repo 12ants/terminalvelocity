@@ -1,24 +1,18 @@
 /**
- * The player's car as a physical object: its chassis body, its four struts, and the
- * translation between what the keyboard asks for and what a car can actually do.
- *
- * Everything here is a number with a unit and a reason. The mass is a small hatchback's.
- * The spring rate is whatever puts the car 9cm down on its springs at rest, which is what
- * a road car sits at. The damping is a little under critical, because a car that returns
- * to level without a hint of overshoot reads as a trolley. The engine force tapers to
- * nothing at top speed, which is what stands in for a gearbox and aerodynamic drag
- * together and is why the car has a top speed at all rather than accelerating forever.
- *
- * The one deliberate departure from realism is the steering: lock is reduced as speed
- * rises. A real car's lock does not change, but a real driver's input is analogue and
- * theirs does. With a keyboard every input is full lock, and without this the car is
- * undriveable above thirty.
+ * A plain car for the tests that need something to drive: a chassis on four struts, and
+ * keyboard-like controls for it. It was the game's first car until 2026-12-28, and is kept
+ * for the raycast vehicle, the tire tracks and the wheel spray to be tested with; the cars in
+ * the game are gtaVehicles.ts's, whose shapes come out of a GLB.
  */
 import * as THREE from 'three';
-import { createBody, type RigidBody } from '@/physics/rigidBody';
+import { createBody } from '@/physics/rigidBody';
 import { createRaycastVehicle, type RaycastVehicle, type WheelSpec } from '@/physics/vehicle';
 import { box, CATEGORY_ALL, CATEGORY_CAR, collider } from '@/physics/types';
-import { CAR_HALF_TRACK, CAR_HALF_WHEELBASE, CAR_WHEEL_RADIUS, type CarModel } from './carModel';
+
+export const CAR_WHEEL_RADIUS = 0.42;
+/** Half-track and half-wheelbase: where the four struts are bolted to the body. */
+const CAR_HALF_TRACK = 1.08;
+const CAR_HALF_WHEELBASE = 1.35;
 
 /** Kerb weight, kg. */
 export const CAR_MASS = 1250;
@@ -136,7 +130,7 @@ export function applyCarControls(vehicle: RaycastVehicle, input: CarControls, dt
   const speed = vehicle.forwardSpeed();
   const absSpeed = Math.abs(speed);
 
-  // Lock falls away with speed. See the file comment for why this is here at all.
+  // Lock falls away with speed. With a keyboard every input is full lock.
   const steerLimit = CAR_MAX_STEER * (0.34 + 0.66 / (1 + absSpeed / 15));
   vehicle.setSteering(input.turn * steerLimit);
 
@@ -164,58 +158,3 @@ export function applyCarControls(vehicle: RaycastVehicle, input: CarControls, dt
     velocity.addScaledVector(velocity, -(drag * dt) / (magnitude * CAR_MASS));
   }
 }
-
-/**
- * Places the rendered car on its physics chassis. The group's origin is on the road while
- * the body's is at the centre of mass,
- * so the group is offset down by exactly that — through the chassis's own rotation, which
- * is what makes the car lean about its centre of mass rather than about a point on the
- * tarmac under it.
- */
-export function syncCarPose(model: CarModel, vehicle: RaycastVehicle): void {
-  const chassis = vehicle.chassis;
-  model.group.quaternion.copy(chassis.quaternion);
-  model.group.position.copy(chassis.position)
-    .add(_comOffset.set(0, -CAR_COM_HEIGHT, 0).applyQuaternion(chassis.quaternion));
-}
-
-/**
- * Places each wheel where its own strut has ended up. Split from the pose above because
- * a parked car still stands on its springs: when the player is on foot or aboard the bus
- * the body stays exactly where it was left, but the wheels are still resolved against
- * whatever ground is under them.
- */
-export function syncCarWheels(model: CarModel, vehicle: RaycastVehicle): void {
-  for (let index = 0; index < model.wheels.length; index += 1) {
-    const wheel = vehicle.wheels[index];
-    if (!wheel) continue;
-    const hub = model.wheels[index];
-    hub.position.y = wheel.spec.connection.y - wheel.suspensionLength + CAR_COM_HEIGHT;
-    hub.quaternion.setFromAxisAngle(_up, wheel.steer)
-      .multiply(_roll.setFromAxisAngle(_right, wheel.roll));
-  }
-}
-
-/**
- * Puts the chassis where the car group is, at rest. Used whenever something outside the
- * simulation moves the car — a teleport, a spawn, being set down beside the bus — and on
- * every tick the player is not actually driving, so the physics car can never drift away
- * from the one the rest of the game thinks it has parked.
- */
-export function syncCarBodyFromGroup(vehicle: RaycastVehicle, group: THREE.Object3D): void {
-  const chassis: RigidBody = vehicle.chassis;
-  chassis.quaternion.setFromAxisAngle(_up, group.rotation.y);
-  chassis.position.copy(group.position)
-    .add(_comOffset.set(0, CAR_COM_HEIGHT, 0).applyQuaternion(chassis.quaternion));
-  chassis.linearVelocity.set(0, 0, 0);
-  chassis.angularVelocity.set(0, 0, 0);
-  vehicle.setEngineForce(0);
-  vehicle.setBrake(0);
-  vehicle.setHandbrake(false);
-  vehicle.setSteering(0);
-}
-
-const _comOffset = new THREE.Vector3();
-const _up = new THREE.Vector3(0, 1, 0);
-const _right = new THREE.Vector3(1, 0, 0);
-const _roll = new THREE.Quaternion();

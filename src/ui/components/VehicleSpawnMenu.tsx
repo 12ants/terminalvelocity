@@ -20,19 +20,17 @@ const LIBRARY_ORDER = TRAFFIC_MODELS.map((model, index) => ({ model, index }))
   .sort((a, b) => Number(b.model.authored ?? false) - Number(a.model.authored ?? false));
 
 /**
- * The vehicle spawn menu: the game's own car and the horse, which are recalled rather than
- * duplicated, then the aircraft and the motorhome, the boats, and every model in the vehicle
+ * The vehicle spawn menu: the horse, which is recalled rather than duplicated,
+ * then the aircraft and the motorhome, the boats, and every model in the vehicle
  * library (the 90s cars parked along the streets, then the SL bus), any number of which can be
  * parked. Each spawn lands in front of the player; E gets in.
  */
 export function VehicleSpawnMenu({
-  onSpawnCar,
   onSpawnHorse,
   onSpawnVehicle,
   onClear,
   onClose,
 }: {
-  onSpawnCar: () => void;
   onSpawnHorse: () => void;
   onSpawnVehicle: (kind: GtaVehicleKind, modelIndex?: number) => void;
   onClear: () => void;
@@ -48,10 +46,6 @@ export function VehicleSpawnMenu({
       </div>
       <p>Parks in front of you. Walk up to it and press E, or tap ENTER, to get in.</p>
       <div className="render-options">
-        <div className="render-option">
-          <span>Car<small>WASD drive, Shift boost, Space handbrake, L lights</small></span>
-          <button type="button" aria-label="Spawn Car" onClick={onSpawnCar}>Spawn</button>
-        </div>
         <div className="render-option">
           <span>Horse<small>E to mount, WASD ride, Shift gallop, Space jump</small></span>
           <button type="button" aria-label="Spawn Horse" onClick={onSpawnHorse}>Spawn</button>

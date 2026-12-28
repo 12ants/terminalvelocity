@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createBridgeLayer } from '@/physics/bridgeLayer';
 import { createPhysicsWorld } from '@/physics/world';
-import { applyCarControls, createCarVehicle } from '@/game/vehicles/carPhysics';
+import { applyCarControls, createCarVehicle } from './testCar';
 import { buildRoadElevationProfiles, roadElevationAtPoint } from '@/world/roads/roadElevationProfile';
 import { planTunnels } from '@/world/roads/tunnelPlan';
 import { composeGroundHeight, createTunnelFootprints, tunnelColliders } from '@/world/roads/tunnelGround';

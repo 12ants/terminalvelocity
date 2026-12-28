@@ -54,14 +54,8 @@ Part of the [progress folder](README.md).
   with the real router and scoring their first 2 km; `openingRide.test.ts` asserts the
   brief on the cached tiles, and fails it from the old Nathorstvägen start. The tile
   cache gained 11 tiles. See `docs/logs/2026-10-24-opening-ride-into-the-city.md`.
-- A car can now be spawned on demand from the `CAR` HUD button (and a matching row in the
-  world settings panel). The world still opens with no car — `CAR_ENABLED` stays `false`
-  — but boarding and the enter prompt now read a live `carSpawnedRef` instead of that
-  constant, so the button puts the existing car within reach and lets it be driven. Its
-  physics body joins the world only when it is summoned (2026-11-09): until then it was an
-  invisible, solid car at the origin and beside each bus stop the player got off at.
-  Pressing it again recalls the same car rather than adding another. See
-  `docs/logs/2026-09-03-spawn-car-button.md`.
+- The world opens with no vehicle beside the player. The garage (`N`) parks one: the first car,
+  a box built in code with a player mode of its own, was removed on 2026-12-28.
 - The game starts at a roadside spot on Nathorstvägen in Hammarbyhöjden, picked at random
   (seed 20260905) and verified against the shipped tile cache with the repo's own
   predicates: out of water and buildings, beside a bus-drivable street that is neither a

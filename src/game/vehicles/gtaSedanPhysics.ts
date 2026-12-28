@@ -74,3 +74,18 @@ export function stepSedan(vehicle: RaycastVehicle, input: GtaVehicleControls, st
   const velocity = vehicle.chassis.linearVelocity;
   velocity.multiplyScalar(Math.max(0, 1 - tune.drag * velocity.length() * vehicle.chassis.invMass * dt));
 }
+
+/**
+ * Whether a driven road vehicle's brake lamps should be lit, given the driver's inputs
+ * and signed forward speed.
+ *
+ * Callers gate this on a driver actually being at the wheel, so holding the handbrake
+ * (`brake`) lights the brake lamps even at a standstill, while opposing throttle (`S`
+ * while rolling forward, or `W` while rolling backward) lights them until the vehicle
+ * slows below rolling speed. Coasting does not.
+ */
+export function isCarBraking(brake: boolean, forward: number, velocity: number): boolean {
+  if (brake) return true;
+  if (forward < 0 && velocity > 0.5) return true;
+  return forward > 0 && velocity < -0.5;
+}

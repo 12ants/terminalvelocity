@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { gotoWorldReady } from './worldReady';
+import { gotoWorldReady, skipTitle } from './worldReady';
 
 const SHOT = process.env.TERMINALVELOCITY_E2E_SHOT;
 
@@ -10,27 +10,24 @@ const SHOT = process.env.TERMINALVELOCITY_E2E_SHOT;
  * screen rather than anywhere at all.
  */
 test('an ENTER button floats over a car in reach, and clicking it gets in', async ({ page }) => {
-  // The opening ride, the walk out of reach and back, and the walk to the door, each
-  // minutes of wall clock under software WebGL.
+  // The walk out of reach and back, and the way in, each minutes of wall clock under
+  // software WebGL.
   test.setTimeout(720_000);
-  await gotoWorldReady(page, '/?dev=1');
+  // On foot at a saved place: the driver lets nobody off the opening bus until spoken to.
+  await skipTitle(page);
+  await gotoWorldReady(page, '/?dev=1', { start: false });
   const snapshot = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
-
-  // Off the opening bus: B asks it to pull in, and the walk to the kerb ends on foot.
-  await expect.poll(async () => (await snapshot()).mode, { timeout: 120_000 }).toBe('bus');
-  await page.keyboard.press('b');
-  await expect.poll(async () => (await snapshot()).mode, { timeout: 300_000 }).toBe('foot');
-  // Set down at the kerb, the player is free: no waiting for the bus to pull away first.
+  await expect.poll(async () => (await snapshot()).mode, { timeout: 60_000 }).toBe('foot');
 
   const button = page.locator('button.vehicle-enter');
   await expect(button).toBeHidden();
 
-  // N opens the vehicle menu, whose first entry parks the car within reach.
+  // N opens the vehicle menu; the saloon is parked ahead, its door in reach.
   await page.keyboard.press('n');
-  await page.getByRole('dialog', { name: 'Spawn a vehicle' }).getByRole('button', { name: 'Spawn Car' }).click();
+  await page.getByRole('dialog', { name: 'Spawn a vehicle' }).getByRole('button', { name: 'Spawn 90s saloon' }).click();
   await expect(button).toBeVisible({ timeout: 60_000 });
   // The word the runtime writes, beside the symbol and the E key cap.
-  await expect(button.locator('[data-floating-label]')).toHaveText('ENTER');
+  await expect(button.locator('[data-floating-label]')).toHaveText('ENTER 90S SALOON');
   await expect(button.locator('kbd')).toHaveText('E');
   const box = (await button.boundingBox())!;
   const viewport = page.viewportSize()!;
@@ -71,13 +68,10 @@ test('an ENTER button floats over a car in reach, and clicking it gets in', asyn
   expect(held!.x + held!.width).toBeLessThan(viewport.width);
   expect(held!.y + held!.height).toBeLessThan(viewport.height);
 
-  // Clicking walks the player to the driver's door first, round the car if need be, and
-  // gets in there. From the edge of the reach that is up to APPROACH_GIVE_UP_SECONDS (3.5)
-  // of game time walking and the get-in clip after it, and under software WebGL the game
-  // clock was measured running at a twentieth of the wall clock (0.27s a 5s poll): over a
-  // minute and a half of waiting, where 60s was enough from beside the car.
+  // Clicking boards by the driver's door, clip by clip, on a game clock that software WebGL
+  // was measured running at a twentieth of the wall clock.
   await button.click();
-  await expect.poll(async () => (await snapshot()).mode, { timeout: 240_000 }).toBe('car');
+  await expect.poll(async () => (await snapshot()).mode, { timeout: 240_000 }).toBe('vehicle');
   // In the car there is nothing to enter.
   await expect(button).toBeHidden();
 });

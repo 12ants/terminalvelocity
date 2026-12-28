@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { createPhysicsDebugRenderer, MAX_SEGMENTS } from '@/physics/debugRenderer';
 import { createPhysicsWorld } from '@/physics/world';
 import { createBody } from '@/physics/rigidBody';
-import { createCarVehicle } from '@/game/vehicles/carPhysics';
+import { createCarVehicle } from './testCar';
 import { box, collider, sphere } from '@/physics/types';
 
 const origin = new THREE.Vector3();

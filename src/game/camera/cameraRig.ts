@@ -152,11 +152,11 @@ function boatRigFor(length: number): CameraRig {
  * the player is: aboard, the player "is" the bus, but the camera frames either the rider
  * walking its cabin or the bus from outside, depending on the shot.
  */
-type CameraSubjectKind = 'rider' | 'bus' | 'person' | 'blob' | 'horse' | 'car' | 'vehicle' | 'train';
+type CameraSubjectKind = 'rider' | 'bus' | 'person' | 'blob' | 'horse' | 'unplaced' | 'vehicle' | 'train';
 
 export interface CameraSubjectInput {
   /** What the player currently is (terminalVelocityRuntime's PlayerMode). */
-  mode: 'car' | 'bus' | 'foot' | 'blob' | 'horse' | 'vehicle' | 'train';
+  mode: 'unplaced' | 'bus' | 'foot' | 'blob' | 'horse' | 'vehicle' | 'train';
   busPhase: BusPhase;
   /** Whether a bus model exists at all; a ride cannot be followed without one. */
   busPresent: boolean;
@@ -169,7 +169,6 @@ export interface CameraSubjectInput {
   personHeading: number;
   blobHeading: number;
   horseHeading: number;
-  carHeading: number;
   /** The ridden train's last car, the way it faces: what 'train' frames. */
   trainHeading?: number;
   /**
@@ -247,9 +246,9 @@ export function resolveCameraSubject(input: CameraSubjectInput): CameraSubject {
       if (input.vehicle) {
         return { kind: 'vehicle', heading: input.vehicle.heading, rig: input.vehicle.boatLength ? boatRigFor(input.vehicle.boatLength) : GTA_VEHICLE_RIGS[input.vehicle.kind] };
       }
-      return { kind: 'car', heading: input.carHeading, rig: VEHICLE_RIG };
+      return { kind: 'unplaced', heading: 0, rig: VEHICLE_RIG };
     default:
-      return { kind: 'car', heading: input.carHeading, rig: VEHICLE_RIG };
+      return { kind: 'unplaced', heading: 0, rig: VEHICLE_RIG };
   }
 }
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { applyCarControls, CAR_COM_HEIGHT, createCarVehicle } from '@/game/vehicles/carPhysics';
+import { applyCarControls, CAR_COM_HEIGHT, createCarVehicle } from '../../physics/testCar';
 import { WET_GRIP_LOSS, wetRoadGrip } from '@/game/vehicles/wetRoad';
 import { createWheelSpray, SPRAY_LIFE, SPRAY_POOL } from '@/game/vehicles/wheelSpray';
 import { createPhysicsWorld } from '@/physics/world';

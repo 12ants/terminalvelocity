@@ -23,7 +23,7 @@ import * as THREE from 'three';
 import { boxCorners, collideBodies, makeContact, type ContactPoint, type Manifold } from './collision';
 import { createBroadphase, type Broadphase } from './broadphase';
 import {
-  aabbCentre, bodyCategory, categoriesInteract, colliderCentre, expandAabbAlongVelocity, MASK_ALL, type Aabb,
+  bodyCategory, categoriesInteract, colliderCentre, MASK_ALL, type Aabb,
 } from './types';
 import { raycastBody, type RayHit } from './raycast';
 import { solveContacts } from './solver';
@@ -78,11 +78,6 @@ export interface PhysicsWorldOptions {
    * piles this world produces and is not close to being the frame's bottleneck. */
   iterations?: number;
   broadphaseCellSize?: number;
-  /** Speed, in m/s, above which a body gets a ray-swept collision fallback alongside the
-   * discrete one — see the `step` doc comment on `fastMovers`. Comfortably above the
-   * car's unboosted top speed (26 m/s) and below boost's (150 m/s), so ordinary driving
-   * never pays for it. */
-  sweepThreshold?: number;
 }
 
 export interface PhysicsWorld {
@@ -162,8 +157,6 @@ const GROUND_RAY_STEP = 0.5;
  * sounds: a suspension damper reads the *rate of change* of strut length, so quantising
  * the ground it stands on turns into force noise of a couple of kilonewtons. */
 const GROUND_RAY_REFINEMENTS = 12;
-/** Default for `PhysicsWorldOptions.sweepThreshold` — see its doc comment. */
-const DEFAULT_SWEEP_THRESHOLD = 50;
 
 /**
  * Promotes a breakaway prop (`userData.anchorImpulse` and `mass`) to dynamic when a
@@ -207,7 +200,6 @@ function slopeOver(a: number, b: number): number {
 export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWorld {
   const gravity = new THREE.Vector3(0, -(options.gravity ?? 9.81), 0);
   const iterations = options.iterations ?? 8;
-  const sweepThreshold = options.sweepThreshold ?? DEFAULT_SWEEP_THRESHOLD;
   const broadphase: Broadphase = createBroadphase(options.broadphaseCellSize ?? 8);
 
   const all: RigidBody[] = [];
@@ -437,50 +429,6 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
     }
   };
 
-  /**
-   * How far a body's AABB reaches from its own centre along `direction` — the standard
-   * axis-aligned support distance. Used to turn a ray cast from a body's centre into one
-   * that effectively starts at its leading face.
-   */
-  const aabbExtentAlong = (aabb: Aabb, direction: THREE.Vector3): number =>
-    Math.abs(direction.x) * (aabb.max.x - aabb.min.x) * 0.5
-    + Math.abs(direction.y) * (aabb.max.y - aabb.min.y) * 0.5
-    + Math.abs(direction.z) * (aabb.max.z - aabb.min.z) * 0.5;
-
-  /**
-   * Ray-swept fallback for a fast mover the discrete test found nothing for. A single ray
-   * from the mover's AABB centre (`moverOrigin`, taken before this tick's motion), extended
-   * by that AABB's own extent along its motion (`moverExtent`) so it effectively starts at
-   * the leading face, is enough for the car-vs-thin-prop case this exists for (see
-   * docs/misc/nackadocs/swept-collision.md) without a full swept-volume test. Returns null
-   * when the ray misses, or when it hits beyond this tick's travel (nothing to correct yet
-   * — the discrete test will catch it honestly next tick).
-   */
-  const sweepManifold = (
-    mover: RigidBody,
-    other: RigidBody,
-    moverOrigin: THREE.Vector3,
-    moverExtent: number,
-    dt: number,
-  ): Manifold | null => {
-    const speed = mover.linearVelocity.length();
-    if (speed < 1e-4) return null;
-    const direction = _sweepDirection.copy(mover.linearVelocity).multiplyScalar(1 / speed);
-    const motion = speed * dt;
-    const hit = raycastBody(moverOrigin, direction, motion + moverExtent, other);
-    if (!hit) return null;
-    const penetration = motion - (hit.distance - moverExtent);
-    if (penetration <= 0) return null;
-    return {
-      a: other,
-      b: mover,
-      normal: hit.normal,
-      points: [makeContact(hit.point, penetration)],
-      friction: Math.sqrt(other.friction * mover.friction),
-      restitution: Math.max(other.restitution, mover.restitution),
-    };
-  };
-
   return {
     gravity,
     ground,
@@ -578,27 +526,6 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
       }
 
       const manifolds: Manifold[] = [];
-      // The car is the only body fast enough to tunnel through a thin static prop between
-      // ticks (boost tops out at 150 m/s = 2.5m/tick, well past a 0.2-0.3m lamp post).
-      // Its broadphase AABB is stretched along this tick's motion so a prop its
-      // *pre-move* position doesn't overlap still generates a pair, and it gets a ray-swept
-      // fallback below when the discrete test — which only sees whether bodies overlap
-      // *now* — finds nothing. See docs/misc/nackadocs/swept-collision.md.
-      const fastMovers = new Map<RigidBody, { origin: THREE.Vector3; extent: number }>();
-      for (const body of dynamics) {
-        if (body.sleeping || body.userData.kind !== 'car') continue;
-        const speed = body.linearVelocity.length();
-        if (speed <= sweepThreshold) continue;
-        const direction = _sweepDirection.copy(body.linearVelocity).multiplyScalar(1 / speed);
-        fastMovers.set(body, {
-          origin: aabbCentre(body.aabb, new THREE.Vector3()),
-          extent: aabbExtentAlong(body.aabb, direction),
-        });
-        // So its pair with a prop its *current* position doesn't overlap is still found.
-        // Safe in place: integratePosition rebuilds the AABB before it is read again.
-        expandAabbAlongVelocity(body.aabb, body.linearVelocity, dt);
-      }
-
       for (const pair of broadphase.pairs(dynamics)) {
         if (pair.a.sleeping && (pair.b.sleeping || pair.b.type === 'static')) continue;
         // Category/mask filter (backlog item 4): a positionally-driven body that opts out
@@ -609,15 +536,7 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
         if (!categoriesInteract(pair.a.userData, pair.b.userData)) continue;
         // Two cars of one train, coupled: neither gives way, whatever is solved for them.
         if (pair.a.userData.carried && pair.b.userData.carried) continue;
-        const before = manifolds.length;
         collideBodies(pair.a, pair.b, manifolds);
-        if (manifolds.length > before) continue;
-        const mover = fastMovers.has(pair.a) ? pair.a : fastMovers.has(pair.b) ? pair.b : null;
-        if (!mover) continue;
-        const other = mover === pair.a ? pair.b : pair.a;
-        const { origin, extent } = fastMovers.get(mover)!;
-        const swept = sweepManifold(mover, other, origin, extent, dt);
-        if (swept) manifolds.push(swept);
       }
       if (dislodgeStruckProps(manifolds)) staticsDirty = true;
       if (impactListeners.length) reportImpacts(manifolds);
@@ -662,6 +581,5 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
 const _normal = new THREE.Vector3();
 const _rayBox: Aabb = { min: new THREE.Vector3(), max: new THREE.Vector3() };
 const _centre = new THREE.Vector3();
-const _sweepDirection = new THREE.Vector3();
 const _strikeNormal = new THREE.Vector3();
 const _impactRelative = new THREE.Vector3();

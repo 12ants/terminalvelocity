@@ -8,7 +8,7 @@ Part of the [progress folder](README.md).
   at half pace through night, dawn and dusk and 1.25x in full day (`timeOfDayPace`,
   2026-11-01): about 178 s of night, 157 s of twilight and 54 s of day, a 6.5 minute
   cycle where an even pace gave 89, 85 and 66 s in four minutes.
-- Teleport, a random place, the car and a new bus ride work from the moment the player is
+- Teleport, a random place, a vehicle and a new bus ride work from the moment the player is
   at the kerb; a ride planned while the last bus is still pulling away retires it. A
   refused request says why (GET OFF THE BUS FIRST, NO OPEN PLACE IN REACH) in a short
   notice. See `docs/logs/2026-10-25-play-through-bug-sweep.md`.
@@ -48,7 +48,7 @@ Part of the [progress folder](README.md).
 - The bus road graph joins the two copies of a road that a tile seam cuts in two
   (`joinSeamCopies` in `busRouting.ts`), which reconnects Skuru, Ektorp, Björknäs and
   Orminge to the network. See `docs/logs/2026-10-24-tile-seam-routing.md`.
-- Three player modes: driving the car, riding the bus, and on foot. Boarding, alighting
+- The player is on foot, in a vehicle, on the horse, on a train or riding the bus. Boarding, alighting
   and the automatic seat-to-curb walk are a small state machine (`busLifecycle.ts`).
 - The walk off the bus is routed (`alightPath.ts`, 2026-10-31): down the aisle to level
   with the door, out through it and a step along the pavement toward the front, with
@@ -60,11 +60,9 @@ Part of the [progress folder](README.md).
   first slow walk that day). It steps down
   only through the door, and the camera that takes over comes to rest outside, behind
   the player on the kerb.
-- E on foot by the game's own car walks to its driver's door first (`approachPath.ts`,
-  2026-10-31), round the bonnet or the boot when the door is on the far side, and gets
-  in there; a jog past 3 m, given up after 3.5 s. Any steering takes the body back. The
-  gta11 vehicles are boarded from within reach of their driver's entrance instead
-  (`gtaVehicleInteraction.ts`).
+- E on foot by the horse walks round to its side first (`approachPath.ts`, 2026-10-31); a jog
+  past 3 m, given up after 3.5 s. Any steering takes the body back. Vehicles are boarded from
+  within reach of their driver's entrance instead (`gtaVehicleInteraction.ts`).
 - The blob (**G** on foot) has two selectable input schemes, swapped with **V** or the
   touch button and persisted like the camera mode. 'direct' is this project's usual tank
   layout; 'blobby' is the camera-relative drag-to-move scheme ported from the prototype
@@ -90,7 +88,7 @@ Part of the [progress folder](README.md).
   faces back down the bus at the seats; the front blind shows where the service
   terminates and faces the street from outside the windscreen. Both hold their last
   resolved value between label points rather than blanking.
-- Vehicle lighting and handbrake: all active vehicles (the procedural car, the bus, spawned GTA sedans, Winnebago, all 15 library/traffic models, helicopters, airplanes,
+- Vehicle lighting and handbrake: all active vehicles (the bus, spawned GTA sedans, Winnebago, all 15 library/traffic models, helicopters, airplanes,
   and trains) run headlights on by default day and night, toggleable while driving or piloting
   with `L` (plus the legend chip and touch `LIGHTS` button); ambient roadside parked cars
   start dark and switch their headlights on once entered. Road vehicles carry rear tail,
@@ -102,7 +100,7 @@ Part of the [progress folder](README.md).
   kick the tail out in handbrake turns and light their brake lamps. The bus saloon remains
   dim and warm, from one lamp. See
   `docs/logs/2026-12-09-vehicle-lights-and-handbrake.md`.
-- Auto drive (2026-12-12): in the car, on the horse, or in any spawned vehicle, `U`, the
+- Auto drive (2026-12-12): on the horse or in any spawned vehicle, `U`, the
   game menu's Travel → `Auto drive…` (`Autopilot…` in an aircraft) or the touch `AUTO`
   button opens the route planner; the picked destination is driven along the road network
   at corner and signal speeds (car, horse, road vehicles) or flown in a straight line at
