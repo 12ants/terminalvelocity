@@ -19,17 +19,16 @@ import {
 } from './doorPlacement';
 import {
   blankFacadeLayout,
-  pickWindowModule,
   resolveStoreys,
   selectWindowArchetype,
   solveFacadeColumns,
   solveFacadeLayout,
   storeyGridProfile,
+  WINDOW_ARCHETYPES,
   type FacadeLayout,
   type WindowArchetype,
 } from './facadeLayout';
 import { classifyFacadeArea, quarterUnit, type FacadeAreaKind } from './facadePalette';
-import { fitFinish, resolveFacadeFinish, type FacadeFinish } from './facadeFinish';
 import { courtyardsOf } from './courtyards';
 import { sharedWalls } from './partyWalls';
 import { frontageStrip, resolveAwnings, type AwningRecord, type FrontageClear } from './awnings';
@@ -59,7 +58,6 @@ import {
   type FacadeOrnament,
   type OrnamentStyle,
 } from './facadeOrnament';
-import { currentRegion } from '@/world/region';
 import { pointInRing, pointSegmentDistanceSquared } from '@/world/geo';
 import type { CarriagewayIndex } from '@/world/roads/carriagewayIndex';
 import { forEachBuildingNear, isInsideAnyBuilding } from '@/world/roads/roadClearance';
@@ -86,8 +84,6 @@ export interface TerminalVelocityFacadeWall {
   doorstep?: DoorstepRecord;
   /** Plinth, cornice, window dressing, corners and shopfront — see facadeOrnament.ts. */
   ornament?: FacadeOrnament;
-  /** What the wall is made of and painted in — see facadeFinish.ts. */
-  finish?: FacadeFinish;
   /** What the door adds to this wall: frame, fanlight, lamp, canopy. Only on a door's wall. */
   doorOrnament?: DoorOrnament;
   /** Stands against a neighbour (partyWalls.ts): blank, and never a door's or a shop's. */
@@ -487,7 +483,6 @@ export interface BaseFacadeGrid {
   storeys: ReturnType<typeof resolveStoreys>;
   archetype: WindowArchetype | null;
   ornamentStyle: OrnamentStyle;
-  finish: FacadeFinish;
   lightFrames: boolean;
   trimTone: number;
   basePlinth: number;
@@ -547,7 +542,7 @@ export function solveBaseFacadeGrid(
         longestWall: edges.reduce((longest, edge) => Math.max(longest, edge.width), 0),
         roll: stableSeed(`${building.id}:windows`),
       });
-      const module = pickWindowModule(archetype, stableSeed(`${building.id}:window-module`));
+      const module = WINDOW_ARCHETYPES[archetype];
       const scale = FACADE_VARIANT_SCALES[resolved.variant];
       profile = {
         ...profile,
@@ -580,15 +575,6 @@ export function solveBaseFacadeGrid(
     roll: unit('style'),
   });
   const baseAppearance = resolveBaseOrnamentAppearance(ornamentStyle, resolved.profile.wallColor, unit);
-  const finish = resolveFacadeFinish({
-    style: ornamentStyle,
-    family: resolved.family,
-    region: currentRegion(),
-    wallColor: resolved.profile.wallColor,
-    storeyGrid: storeys !== null,
-    levels: storeys?.levels ?? 0,
-    unit,
-  });
   const walls = edges.map((edge, edgeIndex) => {
     const outward = outwardNormal((edge.end.x - edge.start.x) / edge.width, (edge.end.z - edge.start.z) / edge.width);
     // A bell tower has no storeys to light.
@@ -616,7 +602,6 @@ export function solveBaseFacadeGrid(
     storeys,
     archetype,
     ornamentStyle,
-    finish,
     lightFrames: baseAppearance.lightFrames,
     trimTone: baseAppearance.trimTone,
     basePlinth: baseAppearance.plinth,
@@ -728,7 +713,6 @@ export function buildFacadeRecord(
       wallColor: resolved.profile.wallColor,
       unit,
     });
-    wall.finish = fitFinish(base.finish, wall, wall.ornament);
   });
 
   // Balconies are off unless asked for: stood out of every period block at once, they read

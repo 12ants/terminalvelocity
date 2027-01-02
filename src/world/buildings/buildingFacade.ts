@@ -13,7 +13,6 @@ import {
   FACADE_PIGMENTS,
   paintsCommercialLocally,
   pickWallSwatch,
-  pickWorkplaceSwatch,
   resolveFacadeColors,
   stableFacadeVariant,
   type FacadeAreaKind,
@@ -24,7 +23,6 @@ import {
 import { DEFAULT_DOOR_BOTTOM, DEFAULT_DOOR_HEIGHT } from './doorPlacement';
 import { DOOR_PALETTE } from './doorStyle';
 import { WINDOW_SILL_HEIGHT } from './facadeLayout';
-import { PAINT_COLORS, PAINT_ZONES_GLSL, paintUniformColors, SHUTTER_GAP } from './facadeFinish';
 import { ORNAMENT_BITS, ORNAMENT_METRICS, SHOPFRONT_METRICS, SIGN_PALETTE } from './facadeOrnament';
 import { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP } from './facadeQuad';
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
@@ -228,12 +226,12 @@ export function resolveFacadeProfile(
   const height = readBuildingHeight(properties ?? {});
   const mappedWallColor = resolveMappedWallColor(properties, context.identity, height);
   // An ordinary building (a shop is one with a shopfront) takes a wall colour of its
-  // region and a workplace one of its trade; the other schemes keep their palette's own.
-  const swatchUnit = stableUnit(`${context.identity}:swatch`);
-  const unmappedWallColor = context.colorScheme !== 'stockholm-dusk' ? colors.wallColor
-    : family === 'residential' || family === 'store' || (family === 'commercial' && paintsCommercialLocally(currentRegion()))
-      ? pickWallSwatch(swatchUnit, height, currentRegion(), context.quarter ?? null)
-      : pickWorkplaceSwatch(family, swatchUnit, context.quarter ?? null);
+  // region; the other families and the other schemes keep their palette's own.
+  const localWall = context.colorScheme === 'stockholm-dusk'
+    && (family === 'residential' || family === 'store' || (family === 'commercial' && paintsCommercialLocally(currentRegion())));
+  const unmappedWallColor = localWall
+    ? pickWallSwatch(stableUnit(`${context.identity}:swatch`), height, currentRegion(), context.quarter ?? null)
+    : colors.wallColor;
   return {
     family,
     variant,
@@ -460,8 +458,7 @@ export const FACADE_VERTEX_SHADER = `
   varying vec4 vWallShape;
   varying vec4 vGrid;
   varying vec4 vWindowMetrics;
-  // Flat as well: .w is packFinish's bitfield.
-  flat varying vec4 vFacadeParams;
+  varying vec4 vFacadeParams;
   varying vec4 vFacadeColor;
   varying vec4 vDoorRect;
   varying vec4 vDoorGlass;
@@ -552,7 +549,7 @@ export const FACADE_FRAGMENT_SHADER = `
   varying vec4 vWallShape;
   varying vec4 vGrid;
   varying vec4 vWindowMetrics;
-  flat varying vec4 vFacadeParams;
+  varying vec4 vFacadeParams;
   varying vec4 vFacadeColor;
   varying vec4 vDoorRect;
   varying vec4 vDoorGlass;
@@ -564,7 +561,6 @@ export const FACADE_FRAGMENT_SHADER = `
   varying vec2 vLodWorldXZ;
   ${LOD_FADE_PARS_GLSL}
   ${ROOM_VARIETY_GLSL}
-  ${PAINT_ZONES_GLSL}
 
   #include <common>
   #include <packing>
@@ -652,38 +648,6 @@ ${ORNAMENT_BIT_GLSL}
     return texture2D(uNoise, (floor(cell) + 0.5) / ${NOISE_TEXTURE_SIZE.toFixed(1)}).r;
   }
 
-  /**
-   * How dark or light the stuff of the wall is here, round 1: bricks, lapped boards, cast
-   * panels, glazed tile or render scored as ashlar (SURFACES in facadeFinish.ts). Bricks and
-   * tiles are half as large again as real ones, or they would be gone at arm's length.
-   */
-  float surfaceTone(int surface, vec2 at, vec2 seam, vec2 pixel, float fine) {
-    if (surface == 2) {
-      float lap = mod(at.y, 0.2);
-      return mix(0.97, 1.05 - 0.1 * (lap / 0.2) - 0.24 * bandMask(lap, 0.03, pixel.y), fine);
-    }
-    if (surface == 3) {
-      // Joints on the window grid, each panel cast on another day than its neighbour.
-      float joint = min(seam.x, seam.y);
-      return 1.0 - 0.2 * (1.0 - above(joint, 0.025, max(pixel.x, pixel.y))) * fine;
-    }
-    if (surface == 5) {
-      float course = floor(at.y / 0.5);
-      float line = max(bandMask(mod(at.y, 0.5), 0.025, pixel.y),
-        bandMask(mod(at.x + mod(course, 2.0) * 0.6, 1.2), 0.025, pixel.x));
-      return mix(0.985, 1.0 - 0.2 * line, fine);
-    }
-    vec2 size = surface == 1 ? vec2(0.36, 0.12) : vec2(0.24, 0.24);
-    float row = floor(at.y / size.y);
-    float shifted = at.x + (surface == 1 ? mod(row, 2.0) * 0.5 * size.x : 0.0);
-    vec2 inside = vec2(mod(shifted, size.x), mod(at.y, size.y));
-    float joint = max(bandMask(inside.x, 0.018, pixel.x), bandMask(inside.y, 0.018, pixel.y));
-    float piece = noiseAt(vec2(floor(shifted / size.x), row)) - 0.5;
-    return surface == 1
-      ? mix(0.97, 1.0 + piece * 0.34 + joint * 0.22, fine)
-      : mix(1.0, 1.02 + piece * 0.16 - joint * 0.22, fine);
-  }
-
   void main() {
     // The near side of the cross-fade to the skyline (lodFade.ts).
     lodFade(vLodWorldXZ);
@@ -742,23 +706,8 @@ ${ORNAMENT_BIT_GLSL}
     int shopScheme = shopCode - (shopCode / 4) * 4;
     bool hasShop = shopScheme > 0 && groundTop > 0.0;
 
-    // packFinish in facadeFinish.ts.
-    int finish = int(vFacadeParams.w + 0.5);
-    int surface = (finish >> 2) & 7;
-    int joinery = (finish >> 12) & 15;
-    vec3 joineryColor = uPaint[${PAINT_COLORS.length} + max(joinery - 1, 0)];
-
     // ---- Wall surface ---------------------------------------------------------------
-    albedo = paintZones(albedo, (finish >> 5) & 7, (finish >> 8) & 15, vec2(localX, localY), vGrid, vWindowMetrics, vec2(pixelX, pixelY));
-    if (surface > 0 && microDetail && y > plinthTop) {
-      vec2 cell = vec2((localX - vGrid.x + (vWindowMetrics.z - vWindowMetrics.x) * 0.5) / vWindowMetrics.z,
-        (localY - vGrid.y + SILL) / vWindowMetrics.w);
-      vec2 seam = (0.5 - abs(fract(cell) - 0.5)) * vWindowMetrics.zw;
-      float tone = surfaceTone(surface, vec2(xs, y), seam, vec2(pixelX, pixelY), fine);
-      if (surface == 3) tone *= 1.0 + 0.1 * (noiseAt(floor(cell) + vFacadeParams.x) - 0.5) * fine;
-      albedo *= mix(1.0, tone, detailFade);
-    }
-    if (microDetail && surface == 0 && hasBit(bits, B_CLADDING)) {
+    if (microDetail && hasBit(bits, B_CLADDING)) {
       // Board and batten: a raised batten every half metre with its shadow beside it.
       float batten = mod(xs, 0.5);
       albedo *= 1.0 + 0.1 * detailFade * mix(0.12, bandMask(batten, 0.06, pixelX), fine);
@@ -1064,17 +1013,6 @@ ${ORNAMENT_BIT_GLSL}
           }
         }
 
-        if (closeDetail && abs(u) > hw && ((finish >> 16) & 1) == 1) {
-          // Open shutters flat against the wall, a leaf each side (fitFinish has the room).
-          float leaf = min(hw, (sx - ww) * 0.5 - surround - ${glsl(SHUTTER_GAP)});
-          float across = abs(u) - hw - surround;
-          float shutter = bandMask(across, leaf, pixelX) * bandMask(v + hh, wh, pixelY);
-          float slats = bandMask(mod(v + hh, 0.11), 0.035, pixelY) * bandMask(across - 0.05, leaf - 0.1, pixelX);
-          float shade = 1.0 - 0.3 * mix(0.3, slats, fine);
-          albedo = mix(albedo, albedo * 0.7, bandMask(across, leaf + 0.04, pixelX) * bandMask(v + hh + 0.05, wh, pixelY) * detailFade);
-          albedo = mix(albedo, joineryColor * shade, shutter * detailFade);
-        }
-
         #ifdef WEATHERED_FACADES
         if (closeDetail) {
           // What the rain washes off a sill runs down from its ends. Gone before the cell
@@ -1093,7 +1031,7 @@ ${ORNAMENT_BIT_GLSL}
         float openingMask = bandMask(u + hw, ww, pixelX) * bandMask(v + hh, wh, pixelY);
         // Every window is a clean rectangle with a frame; glazing bars, where a period
         // has them, fade out with distance rather than alias (see fine).
-        float frameWidth = 0.055 + float(finish & 3) * 0.012;
+        float frameWidth = 0.055 + vFacadeParams.w * 0.012;
         float paneMask = openingMask
           * bandMask(u + hw - frameWidth, ww - frameWidth * 2.0, pixelX)
           * bandMask(v + hh - frameWidth, wh - frameWidth * 2.0, pixelY);
@@ -1106,13 +1044,6 @@ ${ORNAMENT_BIT_GLSL}
         if (microDetail) {
           if (hasBit(bits, B_GLAZING_MULLION)) bars = max(bars, bandMask(u + 0.025, 0.05, pixelX));
           if (hasBit(bits, B_GLAZING_TRANSOM)) bars = max(bars, bandMask(v - (hh - wh * 0.32) + 0.025, 0.05, pixelY));
-          int glazing = (finish >> 17) & 3;
-          if (glazing == 1) bars = bandMask(abs(u) - ww * 0.18, 0.05, pixelX);
-          else if (glazing == 2) {
-            vec2 light = vec2(ww, wh) / vec2(ww > 1.5 ? 4.0 : 2.0, 3.0);
-            vec2 inLight = vec2(mod(u + hw + 0.02, light.x), mod(v + hh + 0.02, light.y));
-            bars = max(bandMask(inLight.x, 0.04, pixelX), bandMask(inLight.y, 0.04, pixelY));
-          } else if (glazing == 3) bars = bandMask(u - ww * 0.18, 0.055, pixelX);
           bars *= paneMask * fine * detailFade;
         }
 
@@ -1135,21 +1066,8 @@ ${ORNAMENT_BIT_GLSL}
           uSkyColor * 0.5,
           0.35
         );
-        int dressing = (finish >> 19) & 3;
-        if (closeDetail && dressing > 0 && paneMask > 0.0 && lit < 0.5) {
-          // What hangs behind the glass, no two windows alike and a third of them bare.
-          float hung = noiseAt(vec2(cellX + vFacadeParams.x, cellY * 3.0 + 17.0));
-          float amount = clamp((hung - 0.33) / 0.67, 0.0, 1.0);
-          float cloth = dressing == 1
-            ? above(abs(u), hw - ww * (0.1 + 0.26 * amount), pixelX)
-            : above(v, hh - wh * amount * 0.85, pixelY);
-          float fold = dressing == 1 ? sin(u * 42.0) * 0.12 : bandMask(mod(v, 0.12), 0.03, pixelY) * -0.25;
-          vec3 linen = mix(vec3(0.52, 0.47, 0.39), joineryColor, 0.18) * (1.0 + fold * fine);
-          darkGlass = mix(darkGlass, linen, cloth * step(0.33, hung) * 0.5 * detailFade);
-        }
         vec3 paneColor = mix(darkGlass, litColor, lit);
-        vec3 frameColor = joinery > 0 ? joineryColor
-          : hasBit(bits, B_LIGHT_FRAMES) ? trim * 0.92 : baseWallColor * 0.34;
+        vec3 frameColor = hasBit(bits, B_LIGHT_FRAMES) ? trim * 0.92 : baseWallColor * 0.34;
 
         albedo = mix(albedo, frameColor, frameMask);
         albedo = mix(albedo, paneColor, paneMask);
@@ -1353,7 +1271,6 @@ export function getOrCreateFacadeMaterial(
         uDoorColor: { value: doorColor },
         uDoorPalette: { value: doorPaletteColors() },
         uSignPalette: { value: signPaletteColors() },
-        uPaint: { value: paintUniformColors() },
         uWindowGlow: { value: profile.windowGlow ?? 0.8 },
         uWindowVariety: { value: profile.windowVariety ?? 1 },
         uNoise: { value: getSharedNoiseTexture() },

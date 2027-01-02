@@ -510,13 +510,11 @@ describe('Stockholm wall colours', () => {
     expect(new Set(blocks).size).toBeGreaterThan(250);
   });
 
-  it('paints workplaces from a mix of their own, and leaves the other schemes their palette', () => {
-    const offices = Array.from({ length: 60 }, (_, index) => resolveFacadeProfile({ type: 'office', height: 30 }, {
-      identity: `office-${index}`, areaId: 'nacka-world', areaKind: 'unknown', colorScheme: 'stockholm-dusk',
-    }).profile.wallColor);
-    const warm = offices.filter(color => hsl(color).h < 0.2).length;
-    expect(warm).toBeGreaterThan(10);
-    expect(warm).toBeLessThan(50);
+  it('keeps the family palette for the other families and schemes', () => {
+    const office = resolveFacadeProfile({ type: 'office', height: 30 }, {
+      identity: 'office', areaId: 'nacka-world', areaKind: 'unknown', colorScheme: 'stockholm-dusk',
+    });
+    expect(Math.abs(hsl(office.profile.wallColor).h - hsl('#566473').h)).toBeLessThan(0.05);
     const nordic = resolveFacadeProfile({ type: 'residential', height: 5 }, {
       identity: 'nordic', areaId: 'nacka-world', areaKind: 'unknown', colorScheme: 'nordic-day',
     });

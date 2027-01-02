@@ -15,8 +15,8 @@ and the four logs before it:
   doorsteps that stood on it go too. The tiles carry no per-way width or lane count, so
   giving them back means narrowing a street where buildings stand close on both sides.
 - **The ornament bitfield is full.** `ORNAMENT_BITS.signBoard` is bit 23, the last a
-  float32 carries exactly. What a wall is made of and painted in goes in `aFacadeParams.w`
-  instead (`packFinish` in `facadeFinish.ts`), which has three bits left.
+  float32 carries exactly. The next per-wall flag needs a spare component (`aFacadeColor`
+  and `aDoorGlass` are vec3s) or packing elsewhere, not a new bit.
 - **A shop in a storey under 2.85m** still gets its shop door and its neon above the
   ground storey, but no display glass. Real ones are rare; a 2.8m floor is a tagging
   artefact as often as not.
@@ -38,7 +38,3 @@ and the four logs before it:
   and rain; the ground by night too. Unchecked: walls at night, the PS2 look, other regions. In
   software rendering it is a few hundredths of a frame, and at a low automatic quality, where the
   phone runs, none of it is drawn.
-- **Second colours, brick and shutters are unmeasured on a phone** (2027-01-02,
-  [log](../logs/2027-01-02-painted-fronts.md)). In software rendering the walls cost what
-  they did, give or take the noise. Not looked at: night, rain, the PS2 look, and the
-  desert, tropical, East Asian and North American mixes.

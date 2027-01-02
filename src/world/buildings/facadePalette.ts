@@ -59,52 +59,43 @@ type WallBands = ReadonlyArray<{ maxHeight: number; swatches: readonly WallSwatc
  * unmapped wall used to be one dusk grey-brown give or take a few percent.
  */
 const STOCKHOLM_WALL_SWATCHES: WallBands = [
-  // Villas and small houses: falu red, white and cream, ochre, and the pale paints between.
+  // Villas and small houses: falu red, white and cream, ochre, pale grey and green.
   {
     maxHeight: 9,
     swatches: [
-      { color: FALU_RED, weight: 0.34 },
-      { color: '#D4CFC2', weight: 0.14 },
-      { color: '#E0D3B0', weight: 0.12 },
-      { color: OCHRE, weight: 0.13 },
-      { color: '#DCC07F', weight: 0.06 },
-      { color: '#B4B8AE', weight: 0.06 },
-      { color: '#A9B79F', weight: 0.06 },
-      { color: '#9FB0B8', weight: 0.05 },
-      { color: '#6F7F78', weight: 0.04 },
+      { color: FALU_RED, weight: 0.35 },
+      { color: '#D4CFC2', weight: 0.17 },
+      { color: '#E0D3B0', weight: 0.13 },
+      { color: OCHRE, weight: 0.2 },
+      { color: '#B4B8AE', weight: 0.08 },
+      { color: '#A9B79F', weight: 0.07 },
     ],
   },
-  // Stone-city and mid-century blocks: ochre, apricot, rose, beige, light plaster, brick.
+  // Stone-city and mid-century blocks: ochre, salmon, beige, light plaster, brick.
   {
     maxHeight: 30,
     swatches: [
-      { color: OCHRE, weight: 0.13 },
-      { color: '#D6C58F', weight: 0.09 },
-      { color: '#DDB48A', weight: 0.1 },
-      { color: '#D39A7E', weight: 0.1 },
-      { color: '#CFA79B', weight: 0.07 },
-      { color: '#CDB99A', weight: 0.1 },
-      { color: '#DCD2BC', weight: 0.08 },
-      { color: '#BEB9AF', weight: 0.08 },
-      { color: '#9A5B45', weight: 0.08 },
-      { color: '#B07458', weight: 0.06 },
+      { color: OCHRE, weight: 0.2 },
+      { color: '#D6C58F', weight: 0.08 },
+      { color: '#D39A7E', weight: 0.17 },
+      { color: '#CDB99A', weight: 0.17 },
+      { color: '#BEB9AF', weight: 0.15 },
+      { color: '#9A5B45', weight: 0.13 },
+      { color: '#B86E4F', weight: 0.1 },
       // Across the wheel from the ochres and from the brick: the few that set them off.
-      { color: '#8FA1AB', weight: 0.06 },
-      { color: '#A9B59A', weight: 0.05 },
+      { color: '#8FA1AB', weight: 0.05 },
+      { color: '#9DAA92', weight: 0.05 },
     ],
   },
-  // Towers: concrete and brick, and the coloured panels of the sixties.
+  // Towers: concrete and brick.
   {
     maxHeight: Infinity,
     swatches: [
-      { color: '#A39F96', weight: 0.22 },
-      { color: '#C4BDAE', weight: 0.18 },
-      { color: '#84827D', weight: 0.1 },
-      { color: '#8A4F3C', weight: 0.14 },
-      { color: '#A0705A', weight: 0.12 },
-      { color: '#C9AE84', weight: 0.1 },
-      { color: '#8C9DA3', weight: 0.08 },
-      { color: '#98A58F', weight: 0.06 },
+      { color: '#9C9A94', weight: 0.3 },
+      { color: '#B5B2AA', weight: 0.2 },
+      { color: '#7D7B76', weight: 0.15 },
+      { color: '#8A4F3C', weight: 0.2 },
+      { color: '#A0705A', weight: 0.15 },
     ],
   },
 ];
@@ -125,7 +116,7 @@ const REGIONAL_WALLS: Readonly<Record<Region, WallBands>> = {
   // Brick and render, then stone and brick, then concrete.
   temperate: wallBands(
     { '#9A5B45': 0.28, '#DAD5C8': 0.26, '#E0D3B0': 0.18, '#C9B493': 0.14, '#B8B2A4': 0.14 },
-    { '#D2C6AC': 0.28, '#DAD5C8': 0.2, '#9A5B45': 0.2, '#C4B08C': 0.16, '#7E5344': 0.08, '#B4B0A6': 0.06, '#C9A58A': 0.07, '#A3AEA0': 0.04, '#9CABB3': 0.04 },
+    { '#D2C6AC': 0.28, '#DAD5C8': 0.2, '#9A5B45': 0.2, '#C4B08C': 0.16, '#7E5344': 0.08, '#B4B0A6': 0.08 },
     { '#A9A69E': 0.4, '#C2BEB4': 0.3, '#8F8B84': 0.15, '#A0705A': 0.15 },
   ),
   // Limestone, cream to grey, and its plaster neighbours.
@@ -137,13 +128,13 @@ const REGIONAL_WALLS: Readonly<Record<Region, WallBands>> = {
   // Dark timber over white render.
   alpine: wallBands(
     { '#6B4A33': 0.38, '#8A6243': 0.2, '#DCD8CC': 0.32, '#E0D3B0': 0.1 },
-    { '#DCD8CC': 0.42, '#E0D3B0': 0.2, '#7A563B': 0.14, '#CDB99A': 0.12, '#D8BE8C': 0.1, '#CFA79B': 0.06, '#A9B59A': 0.05 },
+    { '#DCD8CC': 0.42, '#E0D3B0': 0.2, '#7A563B': 0.2, '#CDB99A': 0.18 },
     { '#C2BEB4': 0.6, '#A9A69E': 0.4 },
   ),
   // Whitewash, cream and sun-worn ochre and rose.
   mediterranean: wallBands(
     { '#E2DED2': 0.5, '#E3D6B4': 0.2, '#D8BE8C': 0.14, '#D3A084': 0.09, '#C9B493': 0.07 },
-    { '#E3D6B4': 0.26, '#E2DED2': 0.22, '#D8BE8C': 0.2, '#D3A084': 0.14, '#CDB99A': 0.1, '#BE8B76': 0.07, '#D9AE93': 0.08, '#B4BBA0': 0.04, '#A9B6BA': 0.03 },
+    { '#E3D6B4': 0.26, '#E2DED2': 0.22, '#D8BE8C': 0.2, '#D3A084': 0.14, '#CDB99A': 0.12, '#C4826A': 0.06 },
     { '#D6CFBE': 0.5, '#C9BBA0': 0.3, '#B5B2AA': 0.2 },
   ),
   // Mud brick, sandstone and plaster the colour of both.
@@ -155,46 +146,22 @@ const REGIONAL_WALLS: Readonly<Record<Region, WallBands>> = {
   // Limewash in every colour, stained by the rain, and bare concrete.
   tropical: wallBands(
     { '#DCD8C8': 0.26, '#E0CC94': 0.18, '#8FB5AE': 0.12, '#D69C7E': 0.13, '#A9BE96': 0.1, '#B0ACA2': 0.15, '#9DB4C4': 0.06 },
-    { '#D4CFBE': 0.3, '#B4B0A6': 0.22, '#DCC898': 0.16, '#D3A78C': 0.12, '#A8BDB4': 0.1, '#C9B493': 0.1, '#A3B6C2': 0.06, '#D8BBAA': 0.06 },
+    { '#D4CFBE': 0.3, '#B4B0A6': 0.22, '#DCC898': 0.16, '#D3A78C': 0.12, '#A8BDB4': 0.1, '#C9B493': 0.1 },
     { '#C9C6BC': 0.45, '#AFACA4': 0.3, '#D6CFBE': 0.25 },
   ),
   // Pale siding and small tile, with dark timber among the houses.
   eastAsia: wallBands(
     { '#D8D4CA': 0.34, '#C8BCA6': 0.22, '#B2AEA6': 0.16, '#6E5646': 0.14, '#8C8A86': 0.08, '#D9CBA8': 0.06 },
-    { '#D2CEC4': 0.3, '#C2B6A2': 0.22, '#ABA8A2': 0.2, '#A68672': 0.12, '#DAD6CC': 0.12, '#B98F78': 0.06, '#9DA79E': 0.05, '#A3ACB2': 0.05 },
+    { '#D2CEC4': 0.3, '#C2B6A2': 0.22, '#ABA8A2': 0.2, '#A68672': 0.12, '#DAD6CC': 0.16 },
     { '#C6C4BE': 0.4, '#A8A8A6': 0.3, '#B6AA98': 0.2, '#8C8C8C': 0.1 },
   ),
   // Painted clapboard, then brick and brownstone.
   northAmerica: wallBands(
     { '#DCD9D0': 0.32, '#C2BCAC': 0.18, '#A3AEB6': 0.12, '#D8CBA6': 0.14, '#8E5444': 0.14, '#9AA58C': 0.1 },
-    { '#8E5444': 0.26, '#A8705A': 0.16, '#C8B592': 0.2, '#6E4A3E': 0.1, '#B8B2A6': 0.16, '#D4CCB8': 0.12, '#A3AEB6': 0.05, '#9AA58C': 0.04 },
+    { '#8E5444': 0.26, '#A8705A': 0.16, '#C8B592': 0.2, '#6E4A3E': 0.1, '#B8B2A6': 0.16, '#D4CCB8': 0.12 },
     { '#C2B69E': 0.3, '#A9A69E': 0.25, '#8A5F4E': 0.2, '#D0CABC': 0.25 },
   ),
 };
-
-/** Offices, works and the north's shops and hotels: stone, glass greys, brick and sheet
- * metal. They had one colour each, and any business street was a single block of slate. */
-const WORKPLACE_WALLS = {
-  office: weighted({
-    '#5E6C7A': 0.2, '#8895A0': 0.14, '#B9B2A3': 0.18, '#A08F7C': 0.12, '#8A5A48': 0.12,
-    '#6F7F78': 0.1, '#CFC8B8': 0.14,
-  }),
-  commercial: weighted({
-    '#8A6A5C': 0.18, '#C2AE8E': 0.2, '#9A5B45': 0.16, '#B9B2A3': 0.16, '#C4937A': 0.12,
-    '#7B8B94': 0.1, '#8E9B86': 0.08,
-  }),
-  industrial: weighted({
-    '#8B5A48': 0.28, '#8F8B83': 0.24, '#A79A82': 0.16, '#6E7B80': 0.14, '#7A8672': 0.1, '#B08A5A': 0.08,
-  }),
-} as const;
-
-/** A workplace's wall by a stable 0..1 `unit`, leaning to its quarter's key as a house does. */
-export function pickWorkplaceSwatch(
-  family: keyof typeof WORKPLACE_WALLS, unit: number, quarter: number | null = null,
-): string {
-  const swatches = WORKPLACE_WALLS[family];
-  return pickSwatch(quarter === null ? swatches : keyedSwatches(swatches, pickSwatch(swatches, quarter)), unit);
-}
 
 /** Whether hotels and shops-in-a-block are painted as the houses round them are. In the
  * Nordic palette they have a dusk brown of their own; on Santorini that is a brown hotel

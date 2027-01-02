@@ -10,8 +10,6 @@ import {
   STOREY_ROOF_RESERVE,
   storeyGridProfile,
   WINDOW_ARCHETYPES,
-  windowModulesOf,
-  type WindowArchetype,
   WINDOW_SILL_HEIGHT,
 } from '@/world/buildings/facadeLayout';
 
@@ -28,8 +26,6 @@ const profile: FacadeProfile = {
   doorColor: '#9A603F',
   litRatio: 0.5,
 };
-
-const allModules = (Object.keys(WINDOW_ARCHETYPES) as WindowArchetype[]).flatMap(windowModulesOf);
 
 describe('solveFacadeLayout', () => {
   it('centers complete columns and rows within the corner, ground, and roof reserves', () => {
@@ -149,7 +145,7 @@ describe('storeyGridProfile', () => {
     // The building height setting and mapped heights land between OMT's whole metres; the
     // exact-fit padding then fell a hair short of the window in floating point and the
     // whole house was drawn blank.
-    const modules = [residential, ...allModules];
+    const modules = [residential, ...Object.values(WINDOW_ARCHETYPES)];
     for (let centimetres = 260; centimetres <= 480; centimetres += 1) {
       const height = centimetres / 100;
       const storeys = resolveStoreys(height, 1);
@@ -191,7 +187,7 @@ describe('window archetypes', () => {
   });
 
   it('keeps one row per storey whichever module a building is built with', () => {
-    for (const module of allModules) {
+    for (const module of Object.values(WINDOW_ARCHETYPES)) {
       for (let levels = 1; levels <= 14; levels += 1) {
         const height = Math.ceil(levels * STOREY_HEIGHT);
         for (const scale of [0.96, 1, 1.04]) {
