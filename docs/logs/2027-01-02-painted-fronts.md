@@ -69,8 +69,11 @@ shutters only beside one, and surfaces only as near as their joints can be seen.
 ## Verification
 
 ```
-@@V@@
+eslint           # 0 errors
+tsc --noEmit     # clean
+vitest run       # 493 files, 5356 passed, 3 skipped, with the newest main merged in
+playwright @lean # 13 passed, in two halves (7 and 6)
 ```
 
 Photographed against the old build at noon in Stockholm (Medborgarplatsen, Hornsgatan), Nacka,
-Barcelona, Rome and Nice. The stripes' last rule came after the photographs.
+Barcelona, Rome and Nice, the last of them (Hornsgatan) on the final rules.
