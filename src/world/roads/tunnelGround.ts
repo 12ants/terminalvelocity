@@ -365,6 +365,8 @@ export function tunnelColliders(plan: TunnelPlan): BridgeCollider[] {
   };
 
   for (const wall of plan.walls) {
+    // The face under a street's asphalt: traffic runs over it.
+    if (wall.lip) continue;
     for (let index = 1; index < wall.points.length; index += 1) {
       const a = wall.points[index - 1];
       const b = wall.points[index];

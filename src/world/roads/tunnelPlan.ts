@@ -167,6 +167,9 @@ export interface TunnelWallLine {
   top: number[];
   /** A wall across a road's end rather than along it: the lanes run up to its foot. */
   across?: true;
+  /** The face under the edge of a street's asphalt (gores.ts's clearOfRoad): traffic runs over
+   * its top, so no coping, railing or lamp stands on it. */
+  lip?: true;
 }
 
 /** A cutting's shoulder where its wall is open to another dug road beside it: the strip
