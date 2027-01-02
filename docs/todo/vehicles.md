@@ -43,10 +43,9 @@ a `logs/` entry.
 
 ## RV
 
-- Walking the cabin or the roof while it moves. Needs someone, or something, at the wheel.
+- Enemies take no notice of the roof's height.
 - The bed, the sofa and the roof's chairs are furniture: nothing can be sat or slept on but
   the driver's seat.
-- Weapons are not drawn aboard, so nothing can be shot from the roof.
 - The locker is one for all RVs, and is not shared between players.
 - The starting stock, the recipes and how often scrap and cloth turn up are first guesses.
 - A spawn does not look for street furniture under where it lands, so a long vehicle can
