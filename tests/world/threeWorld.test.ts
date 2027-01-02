@@ -4168,22 +4168,91 @@ describe('Three.js world geometry', () => {
       expect(Math.min(...lampXs(world))).toBeGreaterThan(800);
     });
 
-    it('swaps a streamed world in under a street layer far behind a fast player, rather than building one first', () => {
+    it('brings the street layer up to a player far from it while a streamed world still builds', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
       world.replace(longStreet());
+      const oldRoot = scene.getObjectByName('world:maplibre');
       const street = scene.getObjectByName('world:street');
       // Past the street layer's reach, but driven there rather than jumped.
       world.setAnchor(900, 0);
       const revision = world.revision();
       world.replace(longStreet(), { incremental: true, queue: true });
-      while (world.revision() === revision && world.pump(0)) { /* to the world's swap */ }
+      while (world.revision() === revision && world.pump(0)) { /* to the first thing in */ }
+      // The pavements and lamps, on the world still on screen: the new one's surfaces go on.
       expect(world.isBuilding()).toBe(true);
-      expect(street!.parent).toBe(scene.getObjectByName('world:maplibre'));
-      while (world.pump(1_000)) { /* its own street layer */ }
-      // The roads, then the buildings on them, then the street layer.
-      expect(world.revision()).toBe(revision + 3);
+      expect(scene.getObjectByName('world:maplibre')).toBe(oldRoot);
+      const kept = scene.getObjectsByProperty('name', 'world:street');
+      expect(kept).toHaveLength(1);
+      expect(kept[0]).not.toBe(street);
       expect(Math.min(...lampXs(world))).toBeGreaterThan(400);
+      while (world.revision() === revision + 1 && world.pump(0)) { /* to the world's swap */ }
+      expect(scene.getObjectByName('world:maplibre')).not.toBe(oldRoot);
+      expect(kept[0].parent).toBe(scene.getObjectByName('world:maplibre'));
+      while (world.pump(1_000)) { /* its own street layer */ }
+      // That layer, the roads, the buildings on them, then the new world's own.
+      expect(world.revision()).toBe(revision + 4);
+      expect(scene.getObjectsByProperty('name', 'world:street')).toHaveLength(1);
+      expect(Math.min(...lampXs(world))).toBeGreaterThan(400);
+    });
+
+    it('shows a load\'s pavements and lamps with its roads, and ends with the street it always built', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      const data = (): WorldData => ({
+        ...longStreet(),
+        // A street in a town: one in the country has no pavement.
+        roads: [{ id: 'town-street', kind: 'residential', width: 9, points: Array.from({ length: 9 }, (_, index) => ({ x: -200 + index * 50, z: 60 })) }],
+        buildings: Array.from({ length: 40 }, (_, index) => {
+          const x = -200 + Math.floor(index / 2) * 20;
+          const z = index % 2 ? 72 : 32;
+          return { id: `house-${index}`, kind: 'apartments', height: 15, properties: {}, rings: [closedRing([{ x, z }, { x: x + 18, z }, { x: x + 18, z: z + 16 }, { x, z: z + 16 }])] };
+        }),
+        parks: [{ id: 'lawn', kind: 'grass', rings: [[{ x: -80, z: 100 }, { x: 80, z: 100 }, { x: 80, z: 160 }, { x: -80, z: 160 }]] }],
+      });
+      let lampsIn = false;
+      world.setLogSink((_category, message) => { lampsIn ||= message.startsWith('pavements and lamps in'); });
+      world.replace(data(), { incremental: true, preview: true });
+      let guard = 0;
+      while (!lampsIn && world.pump(0) && guard < 100_000) guard += 1;
+      expect(lampsIn).toBe(true);
+      const staged = scene.getObjectByName('world:maplibre')!;
+      const paving = staged.getObjectByName('world:pavements');
+      expect(paving).toBeDefined();
+      expect(world.getStreetLamps().length).toBeGreaterThan(0);
+      expect(staged.getObjectByName('world:parks')).toBeUndefined();
+      expect(staged.getObjectByName('world:buildings-layer')).toBeUndefined();
+
+      while (world.pump(0) && guard < 100_000) guard += 1;
+      // The same paving, now a part of the one street layer.
+      const streets = scene.getObjectsByProperty('name', 'world:street');
+      expect(streets).toHaveLength(1);
+      expect(paving!.parent).toBe(streets[0]);
+      const plain = new THREE.Scene();
+      const whole = createThreeWorld(plain);
+      whole.replace(data());
+      const names = (root: THREE.Scene) => root.getObjectByName('world:street')!.children.map(({ name }) => name).sort();
+      expect(names(scene)).toEqual(names(plain));
+      expect(world.getStreetLamps().map(({ x, z }) => `${x},${z}`).sort()).toEqual(whole.getStreetLamps().map(({ x, z }) => `${x},${z}`).sort());
+      expect(world.getProps()).toHaveLength(whole.getProps().length);
+    });
+
+    it('takes a load\'s pavements away again when it is given up after them', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.replace(worldData('open'));
+      let lampsIn = false;
+      world.setLogSink((_category, message) => { lampsIn ||= message.startsWith('pavements and lamps in'); });
+      world.setAnchor(1_300, 0);
+      world.replace(longStreet(), { incremental: true, preview: true });
+      let guard = 0;
+      while (!lampsIn && world.pump(0) && guard < 100_000) guard += 1;
+      expect(lampsIn).toBe(true);
+      world.replace(worldData('next'), { incremental: true });
+      expect(scene.getObjectByName('world:pavements')).toBeUndefined();
+      while (world.pump(1_000)) { /* the next one */ }
+      expect(world.getStreetLamps()).toHaveLength(0);
+      expect(scene.getObjectByName('world:street-lights:poles')).toBeUndefined();
     });
 
     it('builds the roads round a point ahead of a fast player, by the way they have come', () => {
