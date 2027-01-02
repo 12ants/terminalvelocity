@@ -156,3 +156,12 @@ Part of the [progress folder](README.md).
   dissolves into anything in view; the skyline is left for what stands in the haze between two
   builds of the layer, for ground just streamed in, and for Near. The layer is built again each
   64 m rather than at each cell's edge. Ornament on a wall goes by its size on screen.
+
+## Lights and pavements sooner (2027-01-02)
+
+- A load builds its street layer in two goes: as far as the lamps (pavements, traffic lights,
+  shelters, lamps and their pools) right after the roads are in, the rest of it in its old place
+  after the houses. Sergels torg: in at 2.7 s rather than 3.8 s, the whole load as long as before.
+- While a streamed world's surfaces build, a street layer that falls due is built between their
+  slices (`streetKeptUpJob`). At 50 m/s through town the player was past the last lamp in 38% of
+  frames, and is now in none. See `docs/logs/2027-01-02-lights-and-pavements-sooner.md`.

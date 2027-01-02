@@ -88,10 +88,11 @@ anything finished moves to [`progress/`](../progress/README.md) and gets a `logs
   visibly settles as a world goes in, and the deck sheet cache, whose signature takes
   the heights, hit 12 times in 78. The profile takes in the roads and water within the
   build's reach.
-- **The street layer lags a fast driver**: since 2026-11-29 a streamed world goes in
-  without waiting for it, and at 150 m/s the pavements and lamps are out of reach in
-  16-30% of frames (12% before). Its first build of each snapshot plans every pavement
-  from scratch; carrying the plan across snapshots needs the same stable profiles.
+- **Lights and pavements sooner, 2027-01-02**
+  ([log](../logs/2027-01-02-lights-and-pavements-sooner.md)): the street layer now keeps up
+  while the next world builds. Left: time a load and a drive on a phone; a streamed world is 1
+  to 2 s later for it, and each snapshot's first street layer still plans its pavements from
+  scratch, where carrying the plan across needs stable profiles.
 - **Ultra ground is not baked** (2026-12-22, [log](../logs/2026-12-22-precomputed-ground.md)):
   its z14 tiles are not committed, so High still decodes and grades live. Committing them for
   the six places would let the same script bake it.
