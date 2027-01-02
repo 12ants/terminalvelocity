@@ -106,8 +106,6 @@ import {
 } from '@/game/vehicles/busRouting';
 import {
   DEFAULT_RENDER_OPTIONS,
-  RENDER_QUALITY,
-  fogDensityFor,
   groundGridSpecFor,
   onlyLiveOptionsChanged,
   resolveEffectiveRenderQuality,
@@ -1163,12 +1161,8 @@ const SHADOW_BODIES: Partial<Record<PlayerMode, { radius: number; height: number
 /** Flat background/fog color at a neutral time of day — immediately overwritten by
  * applyTimeOfDay(DEFAULT_TIME_OF_DAY) once the scene is ready, same as before. */
 const FOG_COLOR = 0x91aeb7;
-/**
- * Starting fog density, replaced by fogDensityFor the moment render options are applied.
- * The skyline is hard-cut at its distance and fog is what hides the cut, so the density
- * is derived from that distance rather than fixed. See fogDensityFor.
- */
-const FOG_DENSITY = fogDensityFor(RENDER_QUALITY[DEFAULT_RENDER_OPTIONS.quality].skylineDistance, DEFAULT_RENDER_OPTIONS.retro);
+/** Starting fog density, replaced the moment render options are applied. */
+const FOG_DENSITY = resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, 1).fogDensity;
 /** How quickly the fog moves to a new density, in seconds. A quality change steps it in
  * a jump; sliding the haze across a couple of seconds keeps that from reading as the
  * weather changing on a cut. */
@@ -6254,7 +6248,7 @@ function WorldScene({
     const building = behindCurtain ? world.isBuilding() : world.pump(buildBudget);
     speedTest.end('build');
     // The share past the base budget that speed bought the builder, which the render budget
-    // below is not to answer: it would pull the building distance and the resolution in for
+    // below is not to answer: it would pull the building distance and the shadows in for
     // frames made long on purpose, exactly while the world is being built to keep up.
     buildExtraMsRef.current = behindCurtain || buildBudget <= WORLD_BUILD_BUDGET_MS
       ? 0
@@ -8806,11 +8800,9 @@ function WorldScene({
       world.setRenderBudgetScale(budgetScale);
       const quality = resolveEffectiveRenderQuality(control.renderOptions, budgetScale);
       sys('render', () => `frame budget moved to ${budgetScale.toFixed(2)}, automatic quality ${AUTO_QUALITY_WORDS[control.renderOptions.autoQuality]}: `
-        + `pixel ratio cap ${quality.pixelRatioCap.toFixed(2)}`);
+        + `detail to ${quality.buildingDistance} m, shadow maps at ${quality.shadowMapScale}`);
       const shadowMapScaleBefore = appliedQualityRef.current?.shadowMapScale ?? 1;
-      if (control.renderOptions.resolution === 'dynamic') applyResolutionRef.current(quality);
-      // The rest of what is applied from it (the shadows' recentre) follows at any resolution.
-      else appliedQualityRef.current = quality;
+      appliedQualityRef.current = quality;
       if (quality.shadowMapScale !== shadowMapScaleBefore) {
         applyShadowMapsRef.current(quality);
         // Asked for here: this frame is still to be drawn, and WebGL refuses every draw of a

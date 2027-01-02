@@ -93,6 +93,10 @@ a `logs/` entry.
     2026-12-24; the edge there is a tile's, and is flagged as a seam.
   - ~~**A gravel path away from the lamps is pale at night**~~ Done 2026-12-23
     ([log](../logs/2026-12-23-one-haze.md)).
+- From the thinner haze and the far ad boards
+  (2027-01-02, `docs/logs/2027-01-02-clear-air-and-lights-that-fade-in.md`):
+  - Time it on a phone: more is drawn, and automatic quality no longer lowers the resolution.
+  - The flat night fill beyond the lamps' reach still changes at once when the pools move.
 - From the places outside Stockholm
   (2026-12-23, `docs/logs/2026-12-23-rivers-that-fall.md`):
   - Walls, roofs and trees follow the region since

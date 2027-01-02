@@ -48,10 +48,6 @@ export type PropDensity = 'sparse' | 'normal' | 'dense';
 /** How finely the sculptures at the map's artworks are modelled (props/artworks.ts): not at
  * all, their masses in a few facets, rounded with a second material, or fully ornamented. */
 export type ArtworkComplexity = 'off' | 'simple' | 'detailed' | 'intricate';
-/** The frame's resolution as a share of the tier's pixel ratio, and of the PS2 look's lines:
- * fixed (RESOLUTION_BOUNDS), or moved by the render budget (renderBudget.ts) between 35% and
- * 100%. */
-export type ResolutionScale = 'dynamic' | number;
 /** How the buildings past the full facades are drawn (buildingSkyline.ts): with each one's
  * own window grid, frames and shop, or with one generic grid that costs less to build. */
 export type DistantBuildings = 'simple' | 'matched';
@@ -94,7 +90,8 @@ export interface RenderOptions extends GrassLook {
   /** The same in metres, as the player set it, over what the option above and the PS2 look
    * say; null leaves it to them. */
   sightMeters: number | null;
-  /** The haze against what hides the city's edge at its distance, 1. No tier's. */
+  /** The haze against what hides the city's edge at its distance, 1. No tier's. Well under that
+   * by default (DEFAULT_HAZE). */
   haze: number;
   /** How far the street detail reaches detail is planned from: the level of detail. */
   detailDistance: ViewDistance;
@@ -108,7 +105,10 @@ export interface RenderOptions extends GrassLook {
   lighting: LightingModel;
   propDensity: PropDensity;
   artworks: ArtworkComplexity;
-  resolution: ResolutionScale;
+  /** The frame's resolution as a share of the tier's pixel ratio, and of the PS2 look's lines
+   * (RESOLUTION_BOUNDS). The player's alone: the render budget lowered it to 35% until
+   * 2027-01-02, and leonel would rather have a slower picture than a coarser one. */
+  resolution: number;
   /** Changing it rebuilds nothing: the runtime hands it to the post pass alone. */
   antialias: Antialiasing;
   /** Grass blades round the camera in the wind (terrain/grassTufts.ts). On by default since
@@ -167,7 +167,7 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
     cinematicMaterials: false, facadeDetails: false, lampLight: 'off', shadows: 'off', shadowResolution: 'low',
     drawDistance: 'near', sightMeters: null, detailDistance: 'near', detailScale: 1, facadeDistance: 'near', distantBuildings: 'simple',
     groundDetail: 'low', lighting: 'simple',
-    streetFurniture: true, propDensity: 'normal', artworks: 'simple', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
+    streetFurniture: true, propDensity: 'normal', artworks: 'simple', resolution: 1, celShaded: false, antialias: 'fxaa',
   },
   balanced: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'medium',
@@ -176,13 +176,13 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
     // FXAA, not MSAA, since 2026-12-14: four samples a pixel were most of the frame at Nacka
     // (0.9 fps against 3.1 under SwiftShader), for edges the PS2 look's hard pixels and
     // dither mostly hide anyway. High keeps them.
-    streetFurniture: true, propDensity: 'normal', artworks: 'simple', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
+    streetFurniture: true, propDensity: 'normal', artworks: 'simple', resolution: 1, celShaded: false, antialias: 'fxaa',
   },
   high: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'high',
     drawDistance: 'far', sightMeters: null, detailDistance: 'far', detailScale: 1, facadeDistance: 'medium', distantBuildings: 'matched',
     groundDetail: 'ultra', lighting: 'full',
-    streetFurniture: true, propDensity: 'normal', artworks: 'intricate', resolution: 'dynamic', celShaded: false, antialias: 'msaa4',
+    streetFurniture: true, propDensity: 'normal', artworks: 'intricate', resolution: 1, celShaded: false, antialias: 'msaa4',
   },
 };
 
@@ -218,6 +218,11 @@ export function matchesQualityPreset(options: RenderOptions): boolean {
  * settings for when it is on. */
 const DEFAULT_GROUND: TerrainSettings = { ...DEFAULT_TERRAIN_SETTINGS, enabled: false };
 
+/** Since 2027-01-02, leonel having asked for "way less haze". At the PS2 look's distance a house
+ * at the city's edge still loses over half its colour to it, so that what comes up there comes
+ * out of the haze; a street's length away nothing is lost to speak of. */
+export const DEFAULT_HAZE = 0.35;
+
 /** Balanced, the default since 2026-12-05: full lighting, the baked sun shadow map and the
  * baked lamp light, on the single 64 m ground grid (Balanced's and Performance's own since
  * 2026-12-09: every surface is cut onto the grid's triangles, and on the nested 16/32 m grid
@@ -227,7 +232,7 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   roads: true, buildings: true, facades: true, landmarks: true, streetLights: true,
   ...QUALITY_PRESETS.balanced,
   grass: true, grassSize: 1, grassArea: 1, grassOrigin: 'player', grassHeight: 1, grassDensity: 1, grassWidth: 1, grassWind: 1, grassWindSpeed: 1, grassContrast: 1,
-  haze: 1, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
+  haze: DEFAULT_HAZE, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
   debugShowHiddenRoads: false,
   postEffects: { ...DEFAULT_POST_EFFECTS },
   terrain: { ...DEFAULT_GROUND },
@@ -300,7 +305,8 @@ const CHOICES = {
  * A stored or authored payload as options. Whatever a tier sets and the payload does not say
  * comes from its tier's preset, so an old payload, from before the options were there, draws
  * as its tier drew. That one's two shadow and resolution switches are read into the options
- * that took their place: low-quality shadows are the small map, a fixed resolution is 100%.
+ * that took their place: low-quality shadows are the small map. A resolution stored 'dynamic',
+ * from when the render budget moved it, is 100%.
  */
 export function normalizeRenderOptions(raw: unknown): RenderOptions {
   if (typeof raw !== 'object' || raw === null) return { ...DEFAULT_RENDER_OPTIONS };
@@ -329,7 +335,6 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
     options[flag] = fromPresets ? input[flag] : options[flag] && input[flag];
   }
   if (input.highQualityShadows === false) options.shadowResolution = 'low';
-  if (input.dynamicResolution === false) options.resolution = 1;
   if (typeof input.resolution === 'number') options.resolution = clampedOr(input.resolution, RESOLUTION_BOUNDS, 1);
   const pick = <K extends keyof typeof CHOICES>(key: K): void => {
     const value = input[key];
@@ -381,8 +386,10 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  * - Before 16: the grass sliders were shares of a small circle of short blades (until
  *   2026-12-28). Of today's field the same shares would be something else altogether, so all
  *   are read as the defaults. Whether there is any grass stays.
+ * - Before 17: the haze defaulted to all that hides the city's edge (until 2027-01-02), so a
+ *   haze stored at 1 is read as today's default. Any other was dragged there, and stays.
  */
-export const RENDER_OPTIONS_REVISION = 16;
+export const RENDER_OPTIONS_REVISION = 17;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -430,6 +437,7 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
     // On for every tier until then, so a stored Performance says nothing of what was wanted.
     if (revision < 15 && options.quality === 'performance') options.postEffects = tierPostEffects(options, 'performance');
     if (revision < 16) options = { ...options, ...Object.fromEntries(GRASS_LOOK.map((key) => [key, DEFAULT_RENDER_OPTIONS[key]])) };
+    if (revision < 17 && options.haze === 1) options.haze = DEFAULT_HAZE;
     return options;
   } catch {
     return { ...DEFAULT_RENDER_OPTIONS };
@@ -584,10 +592,14 @@ const FACADE_DISTANCE: Readonly<Record<Exclude<ViewDistance, 'near'>, number>> =
  * cars are drawn, by the same option. */
 const PROP_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.2, medium: 0.32, far: 0.5 };
 /** Of that, how far what stands along the street is drawn: leonel wants no props far out
- * (2026-12-27). The tall and lit (lamps, signals, shelters, boards) go a little farther than
+ * (2026-12-27). The tall and lit (lamps, signals, shelters) go a little farther than
  * the benches, bins and artworks, which are a few pixels high by then. */
 const POST_DISTANCE_SHARE = 0.75;
 const FURNITURE_DISTANCE_SHARE = 0.5;
+/** And how far the ad boards are: two and a half times as far as the trees, 300 m by default,
+ * since leonel asked to see them from further away (2027-01-02). Three metres by four and lit,
+ * they are what shows down a dark street, and however many are in view they are four draws. */
+const BOARD_DISTANCE_SHARE = 2.5;
 /** The least of either, metres, where the distance itself is no shorter: the fade takes the
  * last 24 m, and a bench dissolving at arm's length is worse than one drawn. */
 const LEAST_FURNITURE_DISTANCE = 50;
@@ -602,15 +614,13 @@ const LAZY_SHADOW_SCALE = 0.55;
 const LAZY_SHADOW_RECENTRE = 6;
 /** What the shadow maps' sides are multiplied by there. A map is copied, loaded and stored
  * whole every frame a body moves, whatever is drawn into it: at 2048 a side that is over four
- * million texels, a hundred times the 134x291 frame a phone draws at the lowest scale
- * (Mali-G57, 2026-12-23), where a texel twice as wide is still well under a pixel. */
+ * million texels, some forty times the PS2 look's frame on a phone, where a texel twice as wide
+ * is still well under a pixel. */
 const LAZY_SHADOW_MAP_SCALE = 0.5;
 /** At and under the same scale, metres out to which tunnels' insides and the lines on the roads
- * are drawn (fogCull.ts). A lane line is a tenth of a pixel by there in the frame a phone
- * draws at that scale, and a tunnel's mouth a few pixels across. */
+ * are drawn (fogCull.ts). A lane line is a small part of a pixel by there under the PS2 look,
+ * and a tunnel's mouth a few pixels across. */
 const LAZY_FINE_REACH = 200;
-/** The least of the PS2 look's lines the budget leaves: about 290 of the 448. */
-const MIN_RETRO_LINE_SCALE = 0.65;
 
 /**
  * What the post pass runs at a budget scale. The aberration stays at every one: it was the first
@@ -638,7 +648,7 @@ export interface EffectiveRenderQuality {
   pixelRatioCap: number;
   /** Share of the PS2 look's lines drawn. Its frame is already under the pixel ratio cap
    * on any screen taller than some 850 CSS pixels, a phone held upright included, so there
-   * the cap alone never made a slow frame any smaller. */
+   * the cap alone makes no difference. */
   retroLineScale: number;
   /** Metres the shadow frustum may lag before the city is drawn into it again, or null for
    * the game's own (SHADOW.recentreThresholdMeters). */
@@ -677,8 +687,10 @@ export interface EffectiveRenderQuality {
   /** How far from the player trees are drawn in full, and doorsteps and parked cars at all, in
    * metres. */
   propDistance: number;
-  /** The same for lamps, signals, shelters and boards. */
+  /** The same for lamps, signals and shelters. */
   postDistance: number;
+  /** And for the ad boards, out to the city's edge at most. */
+  boardDistance: number;
   /** And for the small things: benches, bins, post boxes, playgrounds, artworks. */
   furnitureDistance: number;
   /** Out to this, every building is drawn as the merged skyline. Never pulled in by the
@@ -736,10 +748,9 @@ export function resolveEffectiveRenderQuality(
   const propDistance = Math.max(1, Math.round(reach(RETRO_STREET_BASE) * PROP_DISTANCE_SHARE[options.facadeDistance] * options.detailScale));
   const streetReach = (share: number) => Math.min(propDistance, Math.max(LEAST_FURNITURE_DISTANCE, Math.round(propDistance * share)));
   return {
-    pixelRatioCap: tier.pixelRatio * (options.resolution === 'dynamic' ? scale : options.resolution),
-    retroLineScale: options.resolution === 'dynamic'
-      ? Math.min(1, Math.max(MIN_RETRO_LINE_SCALE, scale + 0.3))
-      : options.resolution,
+    // Not scaled by the budget: see RenderOptions.resolution.
+    pixelRatioCap: tier.pixelRatio * options.resolution,
+    retroLineScale: options.resolution,
     shadowRecentre: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_RECENTRE : null,
     shadowMapScale: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_MAP_SCALE : 1,
     // Not where there is no baked light to fall back on, nor for shadows asked for live.
@@ -763,6 +774,7 @@ export function resolveEffectiveRenderQuality(
       : Math.min(FACADE_DISTANCE[options.facadeDistance], Math.max(buildingDistance, skylineDistance)),
     propDistance,
     postDistance: streetReach(POST_DISTANCE_SHARE),
+    boardDistance: Math.min(Math.max(buildingDistance, skylineDistance), Math.round(propDistance * BOARD_DISTANCE_SHARE)),
     furnitureDistance: streetReach(FURNITURE_DISTANCE_SHARE),
     skylineDistance: Math.max(buildingDistance, skylineDistance),
     fogDensity: options.haze * (options.sightMeters === null

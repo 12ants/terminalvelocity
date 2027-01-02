@@ -87,7 +87,7 @@ export const SETTING_INFO = {
   },
   autoQuality: {
     impact: 'high',
-    what: 'Watches the frame rate, and while it is too low draws a lower resolution, simpler shadows and night lights and less detail far away, down to 35%. On aims for a smooth game. When slow waits until it is under about 20 pictures a second. Off never lowers anything.',
+    what: 'Watches the frame rate, and while it is too low draws simpler shadows and night lights and less detail far away, down to 35%. It never lowers the resolution. On aims for a smooth game. When slow waits until it is under about 20 pictures a second. Off never lowers anything.',
     cost: 'The best help a slow device has. With Off, everything is drawn as you chose it, however slow that is. It starts at When slow.',
   },
   steadyFrames: {
@@ -202,7 +202,7 @@ export const SETTING_INFO = {
   },
   haze: {
     impact: 'medium',
-    what: 'How thick the haze is. Below 100% you see the edge where the city stops, unless you raise the draw distance too. At 0% there is none.',
+    what: 'How thick the haze is. It starts at 35%. 100% hides the edge where the city stops, and the further below that, the more you see of it, unless you raise the draw distance too. At 0% there is none.',
     cost: 'What the haze hides is not drawn, so less of it draws more. Not measured on its own.',
   },
   detailDistance: {
@@ -237,7 +237,7 @@ export const SETTING_INFO = {
   },
   resolution: {
     impact: 'high',
-    what: 'How many pixels the picture is drawn with before it is stretched over the screen. Fewer is blurrier. Over 100% the PS2 look gets sharper than a PS2 was. With automatic quality on, 100% follows the frame rate.',
+    what: 'How many pixels the picture is drawn with before it is stretched over the screen. Fewer is blurrier. Over 100% the PS2 look gets sharper than a PS2 was. Automatic quality leaves it alone.',
     cost: 'About as many pixels as it says, both ways: at 200% there are four times as many to draw. With the PS2 look off, 50% took a third of the time of 100%.',
   },
   antialias: {

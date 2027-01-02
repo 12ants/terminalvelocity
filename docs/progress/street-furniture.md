@@ -144,7 +144,7 @@ Part of the [progress folder](README.md).
   samples by a per-instance index; the board is 3 x 4 m to match them), lit from behind:
   a poster by day, brighter at night with an additive glow round the board in the poster's
   own colour, and a 7.5 m pool of it baked into the lamp light map. Until the atlas has
-  loaded a face says "no" in black on that colour, as every board did before. Four instanced draws, at most 40 boards a build, on the street-furniture toggle.
+  loaded a face says "no" in black on that colour, as every board did before. Four instanced draws, at most 48 boards a build, drawn to 300 m (2027-01-02), on the street-furniture toggle.
   The street lamps' and boards' lights shade whatever the player is at night (`lightShadows.ts`:
   up to three ground decals, on foot the body's outline from the light (`bodySilhouettes.ts`),
   softer away from the feet, as strong as the baked pool at that spot; `ThreeWorld.setShadowCaster`, sized per body in the runtime).

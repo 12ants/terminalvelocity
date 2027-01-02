@@ -151,6 +151,8 @@ export function createRevealFade(): RevealFade {
 
   /** Patches a mesh's materials by its kind, and returns the kind (null: never fades). */
   const patchMesh = (object: THREE.Mesh): RevealKind | null => {
+    // The lamps' glow comes up by itself (lampHalos.ts).
+    if (object.name === 'world:street-lights:halos') return null;
     let kind: RevealKind | null = null;
     for (let at: THREE.Object3D | null = object; at && !kind; at = at.parent) kind = revealKindOf(at.name);
     if (!kind) return null;

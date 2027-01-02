@@ -27,6 +27,9 @@ export interface PropCellLayerOptions<T, B extends CellBatch> {
    * it a cell's items come in one by one, nearest first (propArrivals.ts); without, a cell
    * is all there the moment it goes in. */
   arriving?(batch: B, items: readonly T[]): ReadonlyArray<{ mesh: THREE.InstancedMesh; itemOf: readonly number[] }>;
+  /** Called with a cell's new batch and when each of its items comes in, in the batch's order:
+   * -Infinity for one that is there already. */
+  onTimes?(batch: B, times: readonly number[]): void;
   /** Called with each item as it comes in, one already standing in the cell's last batch
    * excepted. */
   onArrive?(item: T): void;
@@ -137,6 +140,7 @@ export function createPropCellLayer<T extends { x: number; z: number }, B extend
     const entry: LiveCell<T, B> = { items, batch, props: [], arrivals: null };
     entry.props = propsWhole(entry);
     if (times) {
+      if (!atOnce) options.onTimes?.(batch, times);
       entry.arrivals = instanceArrivals(options.arriving!(batch, items), times);
       arrivingCells.add(entry);
       bringIn(entry, atOnce ? Infinity : now);

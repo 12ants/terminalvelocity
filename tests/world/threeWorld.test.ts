@@ -2707,6 +2707,8 @@ describe('Three.js world geometry', () => {
       const world = createThreeWorld(scene);
       world.replace(litStreet());
       world.setSceneLighting(sceneLighting(23));
+      // Past the two seconds the pools take to come up.
+      world.setAnimationTime(5);
 
       const { shader, standard } = lampUniformsOf(scene);
       // A road ribbon and a facade batch, and the ground plane plus the park.

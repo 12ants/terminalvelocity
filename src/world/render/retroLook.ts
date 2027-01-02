@@ -82,8 +82,8 @@ export function worldToneMapping(retro: boolean): THREE.ToneMapping {
 /**
  * The pixel ratio that draws `cssHeight` CSS pixels in RETRO_RENDER_LINES lines, or the
  * device's own capped at `cap` when the look is off. `lineScale` is the share of those lines
- * the frame budget leaves (EffectiveRenderQuality.retroLineScale). Never above the cap the quality tier
- * and the frame budget allow, nor above the device: a phone already near 448 lines keeps
+ * the player asks for (EffectiveRenderQuality.retroLineScale). Never above the cap the quality
+ * tier allows, nor above the device: a phone already near 448 lines keeps
  * its own resolution rather than being upscaled past it.
  */
 export function worldPixelRatio(retro: boolean, cssHeight: number, devicePixelRatio: number, cap: number, lineScale = 1): number {

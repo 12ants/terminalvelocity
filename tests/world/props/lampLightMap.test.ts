@@ -8,6 +8,7 @@ import {
   LAMP_MAP_RANGE,
   LAMP_MAP_TEXEL,
   LAMP_POOL_RADIUS,
+  LIGHT_FADE_SECONDS,
   lampCoverageRadius,
   lampLightRect,
   lampPoolFalloff,
@@ -287,6 +288,54 @@ describe('createLampLightBinding', () => {
     expect(Array.from(map.data)).toEqual(Array.from(onlyB.data));
     expect(map.coverageRadius).toBe(80);
     expect(binding.rect.w).toBe(80);
+  });
+
+  describe('fading in', () => {
+    const at = (binding: ReturnType<typeof createLampLightBinding>, x: number, z: number) => binding.shown()[texelAt(binding.map, x, z).index];
+    const dataOf = (binding: ReturnType<typeof createLampLightBinding>) => (binding.texture as THREE.DataTexture).image.data;
+    const mapAround = (x: number, ...lamps: LampLightSource[]) => createLampLightBinding(splatLampLight(lamps, lampLightRect({ x, z: 0 }, 80), 80));
+
+    it('brings a first map up from the dark, and ends on the map itself', () => {
+      const binding = mapAround(0, warm(0, 0));
+      const full = binding.map.data[texelAt(binding.map, 0, 0).index];
+      binding.fadeFrom(null, 10);
+      expect(at(binding, 0, 0)).toBe(0);
+      let last = 0;
+      for (const seconds of [0.5, 1, 1.5]) {
+        binding.fade(10 + seconds);
+        expect(at(binding, 0, 0)).toBeGreaterThan(last);
+        last = at(binding, 0, 0);
+      }
+      expect(last).toBeLessThan(full);
+      expect(dataOf(binding)).toBe(binding.shown());
+      binding.fade(10 + LIGHT_FADE_SECONDS);
+      expect(dataOf(binding)).toBe(binding.map.data);
+    });
+
+    it('leaves a lamp that was lit already as it was, wherever the next map lies', () => {
+      const before = mapAround(0, warm(30, 0));
+      const next = mapAround(60, warm(30, 0), warm(100, 0));
+      next.fadeFrom(before, 0);
+      const full = next.map.data[texelAt(next.map, 30, 0).index];
+      for (const seconds of [0, 1]) {
+        next.fade(seconds);
+        // A texel of one map may fall between two of the other's.
+        expect(Math.abs(at(next, 30, 0) - full)).toBeLessThan(full * 0.06);
+        expect(at(next, 100, 0)).toBeLessThan(full * 0.6);
+      }
+    });
+
+    it('shows what goes out meanwhile, and gives the whole map up to a clock set back', () => {
+      const binding = mapAround(0, warm(0, 0, { id: 'lamp' }));
+      binding.fadeFrom(null, 10);
+      binding.fade(11);
+      expect(at(binding, 0, 0)).toBeGreaterThan(0);
+      binding.extinguish('lamp');
+      binding.fade(11.5);
+      expect(at(binding, 0, 0)).toBe(0);
+      binding.fade(3);
+      expect(dataOf(binding)).toBe(binding.map.data);
+    });
   });
 
   const failing: FlickerSpec = { seed: 0.37, tier: 3 };

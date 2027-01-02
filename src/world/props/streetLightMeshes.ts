@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
-import { createLampHaloMesh, setLampHaloInstanceLit, setLampHaloLevel, setLampHaloTime } from './lampHalos';
+import { createLampHaloMesh, setLampHaloArrivals, setLampHaloInstanceLit, setLampHaloLevel, setLampHaloTime } from './lampHalos';
 import { lampStrike } from './lampLightMap';
 import { LAMP_SHAPES, lampLensPosition, type LampPlacement, type LampStyle } from './streetLights';
 import { flickerSpecForPosition, GLSL_LIGHT_FLICKER, packFlickerAttributes } from '@/world/render/lightFlicker';
@@ -29,6 +29,8 @@ export interface StreetLightBatch {
   setTime(timeSeconds: number): void;
   /** Switches one lamp instance (lens and halo) on or off. */
   setLit(index: number, lit: boolean): void;
+  /** When each lamp comes in, in the batch's order: its glow comes up from then. */
+  setArrivals(times: readonly number[]): void;
 }
 
 /** Lens colour with the lamps off and full on. A sodium lamp is a dull grey-brown lump
@@ -200,7 +202,7 @@ export function createStreetLightInstances(
 ): StreetLightBatch {
   const group = new THREE.Group();
   group.name = 'world:street-lights';
-  if (!lights.length) return { group, setNight: () => {}, setTime: () => {}, setLit: () => {} };
+  if (!lights.length) return { group, setNight: () => {}, setTime: () => {}, setLit: () => {}, setArrivals: () => {} };
   const count = lights.length;
 
   const baseGeometry = new THREE.CylinderGeometry(BASE_RADIUS * 0.9, BASE_RADIUS, 1, 6);
@@ -349,6 +351,9 @@ export function createStreetLightInstances(
     setTime(timeSeconds: number) {
       time.value = timeSeconds;
       if (haloMesh) setLampHaloTime(haloMesh, timeSeconds);
+    },
+    setArrivals(times: readonly number[]) {
+      if (haloMesh) setLampHaloArrivals(haloMesh, times);
     },
     setLit(index: number, isLit: boolean) {
       if (index < 0 || index >= count) return;

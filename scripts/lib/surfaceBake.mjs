@@ -44,7 +44,7 @@ export async function shippedWorld(load, area, center) {
     data: applyWorldGeneration(grounded, settings.world),
     createScene() {
       const scene = new THREE.Scene();
-      scene.fog = new THREE.FogExp2(0, options.fogDensityFor(quality.skylineDistance, quality.retro));
+      scene.fog = new THREE.FogExp2(0, quality.fogDensity);
       return scene;
     },
   };
