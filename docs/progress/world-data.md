@@ -3,7 +3,8 @@
 Part of the [progress folder](README.md). 
 
 - Real ground elevation (2026-11-07): every snapshot carries a grid resampled from
-  Mapterhorn's terrain tiles (z13, Terrarium WebP, Lantmäteriet's 1m model over Sweden) onto
+  Mapterhorn's terrain tiles (z13, or z12 with its buildings taken off where the world has no finer survey; Terrarium
+  WebP, Lantmäteriet's 1m model over Sweden) onto
   8m lattice nodes in the local frame (`terrain/elevation.ts`, `providers/elevationSource.ts`),
   loaded beside the vector tiles and shipped for the teleport areas under
   `vendor/worldcache/elevation/`. The `TerrainIndex` adds it under the landuse relief, so

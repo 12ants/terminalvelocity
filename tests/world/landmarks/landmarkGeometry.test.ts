@@ -162,7 +162,19 @@ describe('world/landmarks/landmarkGeometry', () => {
     }
   });
 
-  it('gives windows a metal material and leaves the rest, lamps included, alone', () => {
+  it('greys the glass and leaves the walls their colour', () => {
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 100, 0, 0, 0, 100, 25]), 3));
+    // The same blue on a wall (1) and on two windows (4).
+    geom.setAttribute('_feature_id_rgba4444', new THREE.BufferAttribute(new Float32Array([1, 4, 4].map((part) => featureWord(part, 0x58af))), 1));
+    transformLandmarkGeometry(geom, new THREE.Matrix4(), STOCKHOLM_TILE, STOCKHOLM_ORIGIN);
+    const colors = geom.getAttribute('color');
+    const blueness = (vertex: number) => colors.getZ(vertex) - colors.getX(vertex);
+    expect(blueness(0)).toBeGreaterThan(0.2);
+    expect(blueness(1)).toBeCloseTo(blueness(0) / 4, 3);
+  });
+
+  it('gives windows a half metal material and leaves the rest, lamps included, alone', () => {
     const scene = new THREE.Group();
     scene.add(partedBuilding([1, 4, 5]));
     const [record] = parseLandmarkScene(scene, STOCKHOLM_TILE, STOCKHOLM_ORIGIN);
@@ -171,7 +183,8 @@ describe('world/landmarks/landmarkGeometry', () => {
     const [base, window] = materials;
     expect(base.metalness).toBe(0);
     expect(base.emissive.getHex()).toBe(0);
-    expect(window.metalness).toBe(1);
+    expect(window.metalness).toBeGreaterThan(0.3);
+    expect(window.metalness).toBeLessThan(0.6);
     expect(window.roughness).toBe(LANDMARK_WINDOW_ROUGHNESS);
     expect(window.vertexColors).toBe(true);
     expect(window.color.getHex()).toBe(0xffffff);
@@ -186,7 +199,7 @@ describe('world/landmarks/landmarkGeometry', () => {
     const [record] = parseLandmarkScene(scene, STOCKHOLM_TILE, STOCKHOLM_ORIGIN);
     const mesh = record.group.children[0] as THREE.Mesh;
     expect(Array.isArray(mesh.material)).toBe(false);
-    expect((mesh.material as THREE.MeshStandardMaterial).metalness).toBe(1);
+    expect((mesh.material as THREE.MeshStandardMaterial).metalness).toBeGreaterThan(0.3);
   });
 
   it('transforms Z-up tile geometry into Y-up local meters and fixes mirrored winding', () => {
