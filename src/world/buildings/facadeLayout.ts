@@ -150,36 +150,6 @@ export const WINDOW_ARCHETYPES: Record<WindowArchetype, WindowModule> = {
   tower: { windowWidth: 1.3, windowHeight: 1.75, windowSpacingX: 2.2 },
 };
 
-/** What else each kind is built with. A street of one kind was one window repeated. */
-const OTHER_MODULES: Record<WindowArchetype, readonly WindowModule[]> = {
-  villa: [
-    { windowWidth: 1, windowHeight: 1.35, windowSpacingX: 2.5 },
-    { windowWidth: 1.6, windowHeight: 1.2, windowSpacingX: 3.3 },
-  ],
-  classic: [
-    { windowWidth: 1.1, windowHeight: 1.75, windowSpacingX: 2.35 },
-    { windowWidth: 1.3, windowHeight: 1.5, windowSpacingX: 2.6 },
-  ],
-  slab: [
-    { windowWidth: 1.35, windowHeight: 1.35, windowSpacingX: 2.4 },
-    { windowWidth: 2.1, windowHeight: 1.3, windowSpacingX: 3 },
-  ],
-  tower: [
-    { windowWidth: 1.7, windowHeight: 1.6, windowSpacingX: 2.5 },
-    { windowWidth: 0.95, windowHeight: 1.85, windowSpacingX: 1.8 },
-  ],
-};
-
-/** Every module a kind of building may have, the commonest first. */
-export const windowModulesOf = (archetype: WindowArchetype): readonly WindowModule[] =>
-  [WINDOW_ARCHETYPES[archetype], ...OTHER_MODULES[archetype]];
-
-/** One building's module by a stable 0..1 `roll`: half take the commonest. */
-export function pickWindowModule(archetype: WindowArchetype, roll: number): WindowModule {
-  if (roll < 0.5) return WINDOW_ARCHETYPES[archetype];
-  return OTHER_MODULES[archetype][roll < 0.75 ? 0 : 1];
-}
-
 /** A wall longer than this belongs to a slab block (lamellhus), whatever its height. */
 const SLAB_MIN_WALL_LENGTH = 40;
 /** Above this a compact block is a tower. */

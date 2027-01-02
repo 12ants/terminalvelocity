@@ -21,7 +21,6 @@ import {
   type DoorstepSurface,
 } from './doorstep';
 import { doorSwatchIndex } from './doorStyle';
-import { packFinish } from './facadeFinish';
 import { ORNAMENT_BITS, packOrnament, SIGN_PALETTE } from './facadeOrnament';
 import { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP } from './facadeQuad';
 import type { TerminalVelocityFacadeBuilding, TerminalVelocityFacadeWall } from './facadeRecords';
@@ -489,7 +488,7 @@ function createBatchMesh(
       wall.door ? 1 : 0,
       // The lit column plus one, 0 for none: see LIT_WINDOW_BUILDING_SHARE.
       wall.litWindow === undefined ? 0 : wall.litWindow + 1,
-      packFinish(wall.finish, wall.seed * 4),
+      Math.floor(wall.seed * 4),
     );
     const facadeColor = parsedColor(wall.profile.wallColor);
     facadeColors.setXYZW(index, facadeColor.r, facadeColor.g, facadeColor.b, wall.ground?.start ?? 0);
