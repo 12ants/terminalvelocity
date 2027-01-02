@@ -28,8 +28,8 @@ a `logs/` entry.
   - Where two decks part at different heights the parapets still end in a blunt nose between
     the lanes (Liljeholmen, local -8964, 576): there is no asphalt between them to hatch
     (`docs/logs/2026-12-24-every-bridge-connection.md`).
-  - Two small openings to the sky at the kerb where the street goes down under the bridge at
-    Liljeholmen (local -8511, -54).
+  - A hair's width of dark line in the pavement where a cutting's wall begins at a street's corner,
+    seen from the street at Liljeholmen (local -8510, -52).
   - Tram ballast in the lanes of service ways, at Hammarby (-4064, 592) and Tegelbacken (-6722, -2158).
   - A pavement on the ground meets a deck's sidewalk with a seam of 1 to 4 cm (Skanstull).
   - A slit of 3 cm, 2 m long, in the asphalt of a deck at local -10059, -2643, and one of 1 cm, 3 m
