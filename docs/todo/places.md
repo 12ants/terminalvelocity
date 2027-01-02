@@ -15,7 +15,8 @@ The abandoned filling stations, shops and diners off the map (`world/places/`,
 - Of the 34 stations on the shipped tiles, 9 are not places: 2 stand in tall buildings, 7
   have no room for a canopy and a shop by the planner's rules (`ADDED_SHOP_SPOTS`).
 - Interiors have no real light: emissive tubes and additive pools, as the bus fakes its
-  saloon's. A torch-lit room at night is the ambient light and the torch.
+  saloon's, and lanterns whose light is baked over the fittings (`lootLights.ts`). Neither
+  lands on the player. A torch-lit room at night is the ambient light and the torch.
 - Past 500 m a place is not drawn at all: the skyline leaves its building out, and the
   place layer builds only within 420 m. Past 80 m its fittings are not drawn, so a lit
   shop seen from further looks empty through its windows.

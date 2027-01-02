@@ -34,12 +34,11 @@ export const CABIN_WALKABLE: readonly Rect[] = [
 
 /** The boards on the roof, over the ground the cabin's floor is. */
 export const ROOF_Y = 2.38;
-/** The same for the roof: round the open hatch, the sun's panels and the chairs. */
+/** The same for the roof: round the open hatch and the chairs, and over the sun's panels. */
 export const ROOF_WALKABLE: readonly Rect[] = [
   { minX: -0.05, maxX: 0.9, minZ: -3.45, maxZ: 2.15 },
   { minX: -0.9, maxX: 0.9, minZ: -3.45, maxZ: -2.95 },
-  { minX: -0.9, maxX: 0.9, minZ: -1.65, maxZ: -1.1 },
-  { minX: -0.9, maxX: 0.9, minZ: 1.92, maxZ: 2.15 },
+  { minX: -0.9, maxX: 0.9, minZ: -1.65, maxZ: 2.15 },
 ];
 
 function nearestOn(rects: readonly Rect[], x: number, z: number): { x: number; z: number } {

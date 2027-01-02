@@ -536,7 +536,9 @@ export interface TerminalVelocityRuntime {
   /** A look drag, in pixels: the mouse over the view or the touch look pad. It swings the
    * view off the body's heading and comes back behind it a moment after the drag stops;
    * on foot, walking forward turns the walker toward the view (lookControls.ts). */
-  addLookDelta(dx: number, dy: number): void;
+  /** `touch` for the touch look pad, whose drag turns a walker as it does with a weapon
+   * drawn, rather than swinging the camera off them. */
+  addLookDelta(dx: number, dy: number, touch?: boolean): void;
   /** Swaps between 'foot' and 'blob' at the same spot, facing the same way. A no-op in
    * any other mode, and a no-op if the blob's GLB has not finished loading yet — see
    * blobModel.ts. */
@@ -1270,6 +1272,8 @@ interface RuntimeControl {
    * through SceneApi.applyCharacter. */
   character: CharacterId;
   input: ReturnType<typeof createPlayerInputController>;
+  /** The last drag came from the touch look pad. */
+  touchLook: boolean;
   /** Look drag not yet spent, pixels; see addLookDelta. Summed between frames and taken
    * whole by the next one, so a fast drag between two slow frames is not lost. */
   lookDelta: { x: number; y: number };
@@ -6668,7 +6672,8 @@ function WorldScene({
       // Getting in or out, the script has placed the body itself: nothing held at all.
       // Weapon drawn, a drag turns the walker itself rather than swinging the camera off
       // it, so the shot goes where the view looks (combat/weapons.ts aims along the body).
-      if (combatRef.current?.weapon.drawn && !approaching && !scriptHolds && !ball.active) {
+      // A touch drag does the same with empty hands.
+      if ((combatRef.current?.weapon.drawn || control.touchLook) && !approaching && !scriptHolds && !ball.active) {
         personHeadingRef.current = wrapAngle(personHeadingRef.current + lookRef.current.yaw);
         lookRef.current.yaw = 0;
       }
@@ -7525,6 +7530,11 @@ function WorldScene({
         cabin.previousPosition.copy(occupant.position);
         cabinRotation(occupant, cabin.previousRotation);
         if (occupant.phase === 'walking' && control.cameraMode !== 'freecam') {
+          // A drag turns the walker as it does on the ground (see there).
+          if (control.touchLook || (occupant.onRoof && combatRef.current?.weapon.drawn)) {
+            occupant.heading = wrapAngle(occupant.heading + lookRef.current.yaw);
+            lookRef.current.yaw = 0;
+          }
           // Steered in the camper's frame, as the rider is in the bus's: 0 faces its nose.
           const move = steerWalker(
             occupant.heading, lookRef.current, input.brake ? 0 : input.forward, input.brake ? 0 : input.turn,
@@ -7903,6 +7913,7 @@ function WorldScene({
         player: { x: around.x, y: around.y, z: around.z },
         groundAt: (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndexRef.current),
         terrain: terrainIndexRef.current,
+        night: nightFactorRef.current,
       });
     }
     // What the ENTER button floats over this frame, if anything — set below alongside the
@@ -8540,7 +8551,10 @@ function WorldScene({
     const scoped = combatRef.current?.weapon;
     if (scoped?.scoped && !viewStill) {
       const mounted = control.mode === 'horse';
-      const heading = mounted ? horseStateRef.current.heading : personHeadingRef.current;
+      const deck = camperCabinRef.current;
+      // On an RV's roof the walker's heading is kept in the RV's frame.
+      const heading = mounted ? horseStateRef.current.heading
+        : deck ? bodyHeading(deck.vehicle.body) + deck.occupant.heading : personHeadingRef.current;
       const forward = aimDirection(heading + lookRef.current.yaw, aimPitchFromLook(lookRef.current.pitchDeg), _scopeForward);
       state.camera.position.copy(mounted ? active.position : person.position);
       state.camera.position.y += mounted ? MOUNTED_SCOPE_HEIGHT : SCOPE_HEIGHT;
@@ -9382,6 +9396,7 @@ export function createTerminalVelocityRuntime({
     titleShown: false,
     initialStamina: initialStamina ?? null,
     trigger: false,
+    touchLook: false,
     enemies: false,
     weaponRequests: [],
     inventoryRequests: [],
@@ -9557,7 +9572,8 @@ export function createTerminalVelocityRuntime({
     clearVehicles() {
       return sceneApi?.applyClearVehicles() ?? 0;
     },
-    addLookDelta(dx, dy) {
+    addLookDelta(dx, dy, touch = false) {
+      control.touchLook = touch;
       control.lookDelta.x += dx;
       control.lookDelta.y += dy;
     },
