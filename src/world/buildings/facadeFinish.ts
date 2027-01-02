@@ -122,7 +122,7 @@ const JOINERY_CHANCE: Readonly<Record<OrnamentStyle, number>> = {
 /** Chance of shutters on an ordinary house. Hardly any in the north, where there is no sun
  * to keep out. */
 const SHUTTER_CHANCE: Readonly<Record<Region, number>> = {
-  nordic: 0, temperate: 0.3, alpine: 0.65, mediterranean: 0.65, desert: 0.25, tropical: 0.4,
+  nordic: 0, temperate: 0.3, paris: 0.3, alpine: 0.65, mediterranean: 0.65, desert: 0.25, tropical: 0.4,
   eastAsia: 0, northAmerica: 0.25,
 };
 /** What of that chance a period keeps: a southern block of any decade has them. */
