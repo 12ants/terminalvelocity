@@ -7890,6 +7890,7 @@ function WorldScene({
         player: { x: around.x, y: around.y, z: around.z },
         groundAt: (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndexRef.current),
         terrain: terrainIndexRef.current,
+        night: nightFactorRef.current,
       });
     }
     // What the ENTER button floats over this frame, if anything — set below alongside the

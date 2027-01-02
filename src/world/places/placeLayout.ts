@@ -85,6 +85,20 @@ export interface PlaceSpot {
    * all but the door, are used from inside only (placeLayer's spotAt), so a reach this long
    * does not carry through a wall. */
   reach: number;
+  /** Where its lantern stands while it is unsearched (lootLights.ts), `y` from the same base:
+   * on the till, the fridge, the shelves or the pump. None at a door or a switch. */
+  lamp?: { x: number; y: number; z: number };
+}
+
+/** A pane or a smashed-out window the room's light shows through. */
+export interface PlaceWindow {
+  /** The middle of the opening, `y` over the floor. */
+  x: number;
+  y: number;
+  z: number;
+  width: number;
+  height: number;
+  side: 'front' | 'left' | 'right';
 }
 
 /** A fluorescent fitting: in the ceiling, or under the canopy. */
@@ -125,6 +139,8 @@ export interface PlaceLayout {
   solids: PlaceSolid[];
   spots: PlaceSpot[];
   tubes: PlaceTube[];
+  /** The openings that are not boarded over. */
+  windows: PlaceWindow[];
   /** The colour the place's signs and canopy band are painted, as 0xRRGGBB. Picked from
    * the id among plain colours, never a brand's. */
   accent: number;
@@ -227,6 +243,7 @@ class Builder {
   readonly solids: PlaceSolid[] = [];
   readonly spots: PlaceSpot[] = [];
   readonly tubes: PlaceTube[] = [];
+  readonly windows: PlaceWindow[] = [];
   /** Floor taken by fittings, which the litter keeps out of. */
   readonly occupied: Occupied[] = [];
 
@@ -337,6 +354,10 @@ function wall(
       const frame = place(along, y, length, h, 0.06, frameOut);
       b.box('shell', 'trim', frame.x, frame.y, frame.z, frame.w, frame.h, frame.d);
     }
+    if (opening.fill === 'glass' || opening.fill === 'broken') {
+      const pane = place(along, opening.sill + tall / 2, length, tall, 0, inward * 0.05);
+      b.windows.push({ x: pane.x, y: pane.y, z: pane.z, width: length, height: tall, side: axis === 'x' ? 'front' : inward < 0 ? 'right' : 'left' });
+    }
     if (opening.fill === 'glass') {
       const pane = place(along, opening.sill + tall / 2, length - 0.04, tall - 0.04, 0.03, 0);
       b.box('glass', 'trim', pane.x, pane.y, pane.z, pane.w, pane.h, pane.d);
@@ -382,7 +403,7 @@ function windowFill(b: Builder): Opening['fill'] {
 }
 
 /** The shell: floor, walls with the door and windows, the ceiling, the roof, the sign. */
-function shell(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, 'boxes' | 'solids' | 'spots' | 'tubes'>): void {
+function shell(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, 'boxes' | 'solids' | 'spots' | 'tubes' | 'windows'>): void {
   const hw = place.shop.halfWidth;
   const hd = place.shop.halfDepth;
   const { height, ceiling } = layout;
@@ -619,7 +640,7 @@ function litter(b: Builder, ix: number, iz: number): void {
 
 /** A filling station's shop, or any shop: the till by the door, fridges at the back, gondolas
  * between, and for a station the coffee machine and the hot dog grill. */
-function shopInterior(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, 'boxes' | 'solids' | 'spots' | 'tubes'>): void {
+function shopInterior(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, 'boxes' | 'solids' | 'spots' | 'tubes' | 'windows'>): void {
   const ix = layout.room.halfWidth;
   const iz = layout.room.halfDepth;
   const door = layout.door;
@@ -631,8 +652,8 @@ function shopInterior(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, '
     const counterZ = Math.max(-iz + 1.2, iz - 1.9);
     tillCounter(b, 0, counterZ, ix * 2 - 1.2, false, null);
     wallShelving(b, 0, -iz + 0.25, ix * 2 - 0.4, false, 1);
-    b.spots.push({ id: 'till', kind: 'till', x: 0, z: counterZ + 0.8, base: 'floor', reach: 1.8 });
-    b.spots.push({ id: 'shelves', kind: 'shelves', x: 0, z: counterZ - 0.7, base: 'floor', reach: 2 });
+    b.spots.push({ id: 'till', kind: 'till', x: 0, z: counterZ + 0.8, base: 'floor', reach: 1.8, lamp: { x: 0.3, y: COUNTER.height + 0.15, z: counterZ } });
+    b.spots.push({ id: 'shelves', kind: 'shelves', x: 0, z: counterZ - 0.7, base: 'floor', reach: 2, lamp: { x: 0, y: 2.01, z: -iz + 0.25 } });
     litter(b, ix, iz);
     return;
   }
@@ -644,7 +665,7 @@ function shopInterior(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, '
   if (tillLength > 1.2) {
     tillCounter(b, tillX, tillZ, tillLength, true, tillSide * (ix - 0.2));
     b.occupy(tillSide * (ix - 0.6), tillZ, 1.2, tillLength);
-    b.spots.push({ id: 'till', kind: 'till', x: tillX - tillSide * 0.75, z: tillZ, base: 'floor', reach: 1.8 });
+    b.spots.push({ id: 'till', kind: 'till', x: tillX - tillSide * 0.75, z: tillZ, base: 'floor', reach: 1.8, lamp: { x: tillX, y: COUNTER.height + 0.15, z: tillZ + tillLength * 0.2 } });
   }
   // Fridges along the back, clear of the back door (shell's backDoorX).
   const backDoorSide = door.x <= 0 ? 1 : -1;
@@ -652,7 +673,7 @@ function shopInterior(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, '
   const fridgeTo = backDoorSide > 0 && ix > 2 ? ix - 1.9 : ix - 0.1;
   if (fridgeTo - fridgeFrom >= FRIDGE.w && iz * 2 > 4) {
     const middle = fridges(b, fridgeFrom, fridgeTo, -iz + FRIDGE.d / 2 + 0.02);
-    b.spots.push({ id: 'fridge', kind: 'fridge', x: middle, z: -iz + FRIDGE.d + 0.6, base: 'floor', reach: 1.8 });
+    b.spots.push({ id: 'fridge', kind: 'fridge', x: middle, z: -iz + FRIDGE.d + 0.6, base: 'floor', reach: 1.8, lamp: { x: middle, y: FRIDGE.h + 0.11, z: -iz + FRIDGE.d - 0.15 } });
   }
   // The station's corner: coffee and a grill on a low counter by the other wall.
   if (place.kind === 'fuel' && iz * 2 > 5) {
@@ -682,14 +703,14 @@ function shopInterior(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, '
       const x = count > 1 ? from + GONDOLA.depth / 2 + index * pitch : (from + to) / 2;
       const z = (back + front) / 2;
       gondola(b, x, z, length, index === fallen, layout.room);
-      if (index !== fallen) b.spots.push({ id: `shelves:${index}`, kind: 'shelves', x, z: front + 0.6, base: 'floor', reach: 1.6 });
+      if (index !== fallen) b.spots.push({ id: `shelves:${index}`, kind: 'shelves', x, z: front + 0.6, base: 'floor', reach: 1.6, lamp: { x, y: GONDOLA.height + 0.27, z: front - 0.15 } });
     }
   }
   litter(b, ix, iz);
 }
 
 /** Somewhere to eat: the counter and kitchen across the back, tables and chairs, some over. */
-function dinerInterior(b: Builder, layout: Omit<PlaceLayout, 'boxes' | 'solids' | 'spots' | 'tubes'>): void {
+function dinerInterior(b: Builder, layout: Omit<PlaceLayout, 'boxes' | 'solids' | 'spots' | 'tubes' | 'windows'>): void {
   const ix = layout.room.halfWidth;
   const iz = layout.room.halfDepth;
   const door = layout.door;
@@ -706,7 +727,7 @@ function dinerInterior(b: Builder, layout: Omit<PlaceLayout, 'boxes' | 'solids' 
     b.solid('fixture', x, 0.525, counterZ, length, 1.05, COUNTER.depth);
     b.occupy(x, counterZ, length + 0.3, COUNTER.depth + 0.3);
     b.box('inside', 'dark', counterFrom + 0.6, 1.2, counterZ, 0.4, 0.24, 0.35, { yaw: 0.2 });
-    b.spots.push({ id: 'till', kind: 'till', x: counterFrom + 0.6, z: counterZ + 0.9, base: 'floor', reach: 1.8 });
+    b.spots.push({ id: 'till', kind: 'till', x: counterFrom + 0.6, z: counterZ + 0.9, base: 'floor', reach: 1.8, lamp: { x: counterFrom + Math.min(1.1, length - 0.15), y: 1.2, z: counterZ } });
     if (deep) {
       // The kitchen: a steel worktop along the back wall, a dark grill in it, a hood over.
       b.box('inside', 'steel', 0, 0.45, -iz + 0.4, ix * 2 - 0.9, 0.9, 0.7, { shade: b.shade(0.25) });
@@ -716,7 +737,7 @@ function dinerInterior(b: Builder, layout: Omit<PlaceLayout, 'boxes' | 'solids' 
       b.occupy(0, -iz + 0.4, ix * 2, 1);
       // The menu over the counter, its lights long out.
       b.box('inside', 'dark', 0, Math.min(2.5, layout.ceiling - 0.45), -iz + 0.82, Math.min(ix * 2 - 1, 5), 0.7, 0.05);
-      b.spots.push({ id: 'kitchen', kind: 'kitchen', x: ix - 0.65, z: -iz + 1.4, base: 'floor', reach: 1.8 });
+      b.spots.push({ id: 'kitchen', kind: 'kitchen', x: ix - 0.65, z: -iz + 1.4, base: 'floor', reach: 1.8, lamp: { x: ix - 0.8, y: 1.01, z: -iz + 0.4 } });
     }
   }
   // Tables in the front of the room, with their chairs, a few kicked over.
@@ -808,7 +829,7 @@ function forecourt(b: Builder, canopy: NonNullable<PlaceLayout['canopy']>): void
         }
         b.solid('fixture', px, y + PUMP.h / 2, cz, PUMP.w, PUMP.h, PUMP.d, { base: 'ground' });
       }
-      b.spots.push({ id: `pump:${islandIndex}:${at}`, kind: 'pump', x: px, z: cz + ISLAND.depth / 2 + 0.7, base: 'ground', reach: 2 });
+      b.spots.push({ id: `pump:${islandIndex}:${at}`, kind: 'pump', x: px, z: cz + ISLAND.depth / 2 + 0.7, base: 'ground', reach: 2, lamp: { x: px, y: ISLAND.height + (over ? 0.13 : PUMP.h + 0.12), z: cz } });
     }
     // A bin and a bucket for the windscreens, both empty.
     b.box('forecourt', 'steel', ix, ISLAND.height + 0.4, cz - 0.3, 0.35, 0.8, 0.35, { base: 'ground', shade: 0.7 });
@@ -855,5 +876,5 @@ export function placeLayout(place: WorldPlace): PlaceLayout {
   if (place.kind === 'diner') dinerInterior(b, base);
   else shopInterior(b, place, base);
   if (canopy) forecourt(b, canopy);
-  return { ...base, boxes: b.boxes, solids: b.solids, spots: b.spots, tubes: b.tubes };
+  return { ...base, boxes: b.boxes, solids: b.solids, spots: b.spots, tubes: b.tubes, windows: b.windows };
 }

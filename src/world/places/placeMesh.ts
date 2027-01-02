@@ -18,6 +18,7 @@ import {
 } from '@/world/buildings/doorstep';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 import type { WorldPlace } from '@/world/types';
+import { buildLootLightsJob } from './lootLights';
 import { rectCorners, rectFront, rectToWorld } from './placeRect';
 import type { PlaceBase, PlaceBox, PlaceLayer, PlaceLayout, PlaceTone } from './placeLayout';
 
@@ -382,6 +383,11 @@ export interface PlaceModel {
   /** The door's two leaves, in the place's frame; `closedX` is where each stands shut, and
    * each slides away from the middle by `slide` times the opening. */
   leaves: Array<{ object: THREE.Object3D; closedX: number; slide: number }>;
+  /** Puts out the lanterns of the spots searched, and every light outside with the last. */
+  setSearched(searched: ReadonlySet<string>): void;
+  /** Sets the lanterns, the door's lamp, the sign and the windows for the hour (0 day to 1
+   * night) and for how far off the player is. */
+  setLootView(night: number, distance: number): void;
   /** Hides the roof and the ceiling from the camera while keeping their shadow, so a player
    * inside is seen from over the walls. */
   setCutaway(cut: boolean): void;
@@ -463,10 +469,15 @@ export function* buildPlaceModelJob(place: WorldPlace, layout: PlaceLayout, grou
   const roofMaterial = sharedOpaque().clone();
   owned.push(roofMaterial);
   const roof = yield* meshOf('roof', roofMaterial, group, true);
-  yield* meshOf('forecourt', sharedOpaque(), group, true);
+  const forecourt = yield* meshOf('forecourt', sharedOpaque(), group, true);
   // Under the roof's shadow already, cut away or not, so the fittings are not drawn into the map.
-  yield* meshOf('inside', sharedOpaque(), inside, true, false);
+  const fittings = yield* meshOf('inside', sharedOpaque(), inside, true, false);
   yield* meshOf('glass', sharedGlass(), group, false);
+  const loot = yield* buildLootLightsJob(place, layout, ground, resolve, {
+    shell: shell?.geometry ?? null, inside: fittings?.geometry ?? null, forecourt: forecourt?.geometry ?? null,
+  });
+  if (loot.inside.length) inside.add(...loot.inside);
+  group.add(...loot.outside);
 
   const record: WorldInspectionRecord = {
     id: place.id,
@@ -573,8 +584,10 @@ export function* buildPlaceModelJob(place: WorldPlace, layout: PlaceLayout, grou
   // The name on the fascia over the door, and on the canopy's front.
   const text = place.name ?? USE_LABELS[place.use] ?? '';
   const texture = text ? signTexture(text, accent, random) : null;
+  let signFace: THREE.MeshStandardMaterial | null = null;
   if (texture) {
-    const signMaterial = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.7 });
+    const signMaterial = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.7, emissive: 0xffffff, emissiveMap: texture, emissiveIntensity: 0 });
+    signFace = signMaterial;
     owned.push(signMaterial);
     const fascia = layout.boxes.find((box) => box.layer === 'shell' && box.tone === 'accent');
     if (fascia) {
@@ -618,6 +631,11 @@ export function* buildPlaceModelJob(place: WorldPlace, layout: PlaceLayout, grou
         if (pools.instanceColor) pools.instanceColor.needsUpdate = true;
       }
     },
+    setSearched: loot.setSearched,
+    setLootView(night, distance) {
+      loot.setView(night, distance);
+      if (signFace) signFace.emissiveIntensity = loot.signGlow;
+    },
     setCutaway(cut) {
       // Not hidden: hidden, it would stop casting its shadow, and the sun would pour in.
       roofMaterial.colorWrite = !cut;
@@ -626,6 +644,7 @@ export function* buildPlaceModelJob(place: WorldPlace, layout: PlaceLayout, grou
       if (ceilingTubes) ceilingTubes.visible = !cut;
     },
     dispose() {
+      loot.dispose();
       for (const geometry of geometries) geometry.dispose();
       for (const material of owned) {
         if ('map' in material && material.map instanceof THREE.Texture) material.map.dispose();
