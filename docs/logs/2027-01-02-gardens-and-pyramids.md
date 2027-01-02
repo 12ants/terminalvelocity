@@ -72,4 +72,9 @@ eslint           # 0 errors
 tsc --noEmit     # clean
 vitest run       # 498 files, 5,389 passed, 3 skipped
 playwright @lean # 13 passed, 7.3 min
+
+# again with main merged in (PR 306's quieter fronts)
+eslint, tsc      # 0 errors
+vitest run       # 498 files, 5,388 passed, 3 skipped
+app-smoke @lean  # 1 passed; the other twelve were not run again
 ```
