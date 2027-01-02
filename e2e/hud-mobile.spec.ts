@@ -60,6 +60,11 @@ test.describe('touch layouts', () => {
       await expect(controls).toBeVisible();
       await expect(page.getByRole('slider', { name: 'Movement joystick' })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Boost' })).toBeVisible();
+      // A thumb's worth of room between the stick and the buttons, however narrow the phone.
+      const stick = (await page.getByRole('slider', { name: 'Movement joystick' }).boundingBox())!;
+      const buttons = (await controls.locator('.touch-buttons').boundingBox())!;
+      expect(stick.width).toBeGreaterThanOrEqual(136);
+      expect(buttons.x - (stick.x + stick.width)).toBeGreaterThanOrEqual(16);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow).toBeLessThanOrEqual(0);
       const buttonSizes = await controls.evaluate((element) =>

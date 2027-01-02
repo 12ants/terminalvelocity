@@ -4,6 +4,7 @@ import { PLAYER_FORMS } from '@/game/gameplayConfig';
 import type { BlobControlScheme, PlayerInputState } from '@/game/player/playerInput';
 import { GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import { scopeFov, WEAPONS, type WeaponKind } from '@/game/combat/weapons';
+import { readStick } from '@/ui/joystick';
 import { isTap } from '@/ui/tap';
 import './touch-controls.css';
 
@@ -77,9 +78,6 @@ function interactName(prompt: string): string {
   const lower = prompt.toLowerCase();
   return lower.charAt(0).toUpperCase() + lower.slice(1);
 }
-/** gta11's stick: how far the knob travels, and the dead zone at its centre. */
-const JOYSTICK_RADIUS = 46;
-const JOYSTICK_DEADZONE = JOYSTICK_RADIUS * 0.15;
 /** gta11 doubles the look pad's drag into its mouse delta; the same feel here. */
 const LOOK_GAIN = 2;
 
@@ -120,24 +118,16 @@ function Joystick({ onChange }: { onChange: (forward: number, turn: number) => v
   const baseRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLSpanElement>(null);
   const pointerRef = useRef<number | null>(null);
-  const centreRef = useRef({ x: 0, y: 0 });
+  const centreRef = useRef({ x: 0, y: 0, width: 0 });
   const onChangeRef = useRef(onChange);
   useEffect(() => { onChangeRef.current = onChange; }, [onChange]);
 
   const move = (event: ReactPointerEvent<HTMLDivElement>) => {
     const dx = event.clientX - centreRef.current.x;
     const dy = event.clientY - centreRef.current.y;
-    const distance = Math.hypot(dx, dy);
-    const reach = Math.min(distance, JOYSTICK_RADIUS);
-    const x = distance > 0 ? (dx / distance) * reach : 0;
-    const y = distance > 0 ? (dy / distance) * reach : 0;
-    if (knobRef.current) knobRef.current.style.transform = `translate(${x}px, ${y}px)`;
-    if (reach <= JOYSTICK_DEADZONE) {
-      onChangeRef.current(0, 0);
-      return;
-    }
-    // Up the screen is forward; left is +turn, as A is.
-    onChangeRef.current(-y / JOYSTICK_RADIUS, -x / JOYSTICK_RADIUS);
+    const stick = readStick(dx, dy, centreRef.current.width);
+    if (knobRef.current) knobRef.current.style.transform = `translate(${stick.x}px, ${stick.y}px)`;
+    onChangeRef.current(stick.forward, stick.turn);
   };
   const release = () => {
     if (pointerRef.current === null) return;
@@ -166,8 +156,8 @@ function Joystick({ onChange }: { onChange: (forward: number, turn: number) => v
         // steers if it lands off centre. A ring with no size (not laid out) has no centre,
         // so the touch itself stands in for one.
         centreRef.current = rect.width > 0
-          ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-          : { x: event.clientX, y: event.clientY };
+          ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width }
+          : { x: event.clientX, y: event.clientY, width: 0 };
         move(event);
       }}
       onPointerMove={(event) => {

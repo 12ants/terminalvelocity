@@ -790,6 +790,7 @@ button:focus-visible,
 
 @media (pointer: coarse) {
   .control-hint { display: none; }
+  .hud-speech { bottom: calc(124px + var(--touch-lift, 0px)); }
   /* The clock alone, under the speed. The bottom of the screen is the touch controls', and a
      slider beside the stick changes the hour under a thumb; a tap on the clock opens one. */
   .time-bar { top: calc(max(10px, env(safe-area-inset-top)) + 36px); bottom: auto; left: max(14px, env(safe-area-inset-left)); width: auto; }
@@ -807,6 +808,8 @@ button:focus-visible,
 
 @media (pointer: coarse) and (orientation: landscape) {
   .action-hint { bottom: max(12px, env(safe-area-inset-bottom)); }
+  /* Between the stick and the buttons. */
+  .hud-speech { width: min(620px, calc(100vw - 340px)); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1003,7 +1006,7 @@ button:focus-visible,
     margin: -16px calc(-1 * max(14px, env(safe-area-inset-right))) 0 calc(-1 * max(14px, env(safe-area-inset-left)));
     padding: 12px max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
   }
-  .action-hint { bottom: max(96px, calc(env(safe-area-inset-bottom) + 84px)); }
+  .action-hint { bottom: calc(max(96px, calc(env(safe-area-inset-bottom) + 84px)) + var(--touch-lift, 0px)); }
   .teleport-presets, .bus-route-bar { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 }
 
@@ -1026,7 +1029,7 @@ button:focus-visible,
     left: auto;
     max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   }
-  .world-panel, .inventory-panel { width: min(400px, calc(100vw - 300px - env(safe-area-inset-left) - env(safe-area-inset-right))); transform: none; }
+  .world-panel, .inventory-panel { width: min(400px, calc(100vw - 320px - env(safe-area-inset-left) - env(safe-area-inset-right))); transform: none; }
   .world-panel { border-width: 1px; }
 }
 
