@@ -22,7 +22,7 @@ function weaponLine(reading: CombatReading): string {
 export function CombatHud({ reading }: { reading: CombatReading | null }) {
   if (!reading) return null;
   const hurt = reading.hp < reading.maxHp;
-  if (!reading.weapon && !reading.enemiesOn && !hurt) return null;
+  if (!reading.weapon && !reading.enemiesOn && !reading.hordeOn && !hurt) return null;
   const share = reading.maxHp > 0 ? reading.hp / reading.maxHp : 0;
   return (
     <>
@@ -40,7 +40,8 @@ export function CombatHud({ reading }: { reading: CombatReading | null }) {
           <div className="combat-fill" style={{ width: `${share * 100}%` }} />
         </div>
         <span className={reading.ammo === 0 ? 'combat-weapon is-empty' : 'combat-weapon'}>{weaponLine(reading)}</span>
-        {reading.enemiesOn || reading.kills > 0 ? <span className="combat-tally">KILLS {reading.kills}</span> : null}
+        {reading.enemiesOn || reading.hordeOn || reading.kills > 0
+          ? <span className="combat-tally">{`${reading.hordeOn ? 'HORDE · ' : ''}KILLS ${reading.kills}`}</span> : null}
       </div>
     </>
   );

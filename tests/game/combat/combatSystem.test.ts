@@ -859,3 +859,66 @@ describe('the heavy weapons', () => {
     expect(combat.reading(false).ammo).toBeNull();
   });
 });
+
+describe('the horde', () => {
+  const scattered = () => {
+    let seed = 1;
+    return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  };
+
+  it('comes with the other enemies off, by day, and is gone when switched off', () => {
+    const { combat, run } = setup();
+    run(4, { hordeOn: true, random: scattered() });
+    expect(combat.horde.alive()).toBeGreaterThan(50);
+    expect(combat.director.enemies).toHaveLength(0);
+    expect(combat.reading(false, true).hordeOn).toBe(true);
+    run(DT);
+    expect(combat.horde.zombies).toHaveLength(0);
+  });
+
+  it('dies to what the player carries, and counts as kills', () => {
+    for (const [kind, seconds] of [['rifle', 1.5], ['crowbar', 2], ['launcher', 1]] as const) {
+      const { combat, run, now } = setup();
+      run(1, { hordeOn: true, onFoot: false });
+      const near = kind === 'crowbar' ? 1.6 : 12;
+      for (let k = 0; k < 6; k += 1) combat.horde.add(k * 0.6 - 1.5, 0, near, now(), 0.5);
+      combat.selectWeapon(kind);
+      run(seconds, { hordeOn: true, trigger: true });
+      expect(combat.reading(false).kills, kind).toBeGreaterThanOrEqual(kind === 'launcher' ? 4 : 1);
+    }
+  });
+
+  it('knocks the player down in the end, and is off for a while then', () => {
+    const { combat, run } = setup();
+    const random = scattered();
+    for (let k = 0; k < 40 && combat.health.downs === 0; k += 1) run(1, { hordeOn: true, random });
+    expect(combat.health.downs).toBe(1);
+    run(3, { hordeOn: true, random });
+    expect(combat.horde.zombies).toHaveLength(0);
+  });
+
+  it('is run down by a fast car, which it slows, and beats on one that stands still until it is a wreck', () => {
+    const body = createBody({
+      id: 'car', mass: 1_400, colliders: [collider(box(0.9, 0.7, 2.2), new THREE.Vector3(0, 0.7, 0))],
+      userData: { kind: 'gta-traffic', category: CATEGORY_CAR }, neverSleep: true,
+    });
+    const car: CombatVehicle = { id: 'car', kind: 'traffic', body, wrecked: false };
+    const { combat, run, now, wreck } = setup({ vehicles: [car], driven: body });
+    run(1, { hordeOn: true, onFoot: false, random: () => 0.999 });
+    combat.horde.clear(now());
+    combat.horde.add(0, 0, 4, now(), 0.5);
+    body.linearVelocity.set(0, 0, 15);
+    run(0.3, { hordeOn: true, onFoot: false });
+    expect(combat.reading(false).kills).toBe(1);
+    expect(combat.health.hp).toBe(PLAYER_HEALTH.max);
+
+    const random = scattered();
+    for (let k = 0; k < 60 && !car.wrecked; k += 1) {
+      body.position.set(0, 0, 0);
+      body.linearVelocity.set(0, 0, 0);
+      run(1, { hordeOn: true, onFoot: false, random });
+    }
+    expect(wreck).toHaveBeenCalledWith(car);
+    expect(combat.health.downs).toBe(0);
+  });
+});

@@ -40,9 +40,21 @@ export function makeEyes(parts: readonly AnimalPart[], { aside, y, z, size, colo
   return b.done();
 }
 
-function make(build: (b: Builder, which: Which, solid: (draw: () => void) => () => void) => void): NightShape {
+/** The same shape with about a third of the corners: every other ring, half the sides, and
+ * without what is only three-sided to begin with. Its joints are the same. */
+function thinned(b: Builder): Builder {
+  return {
+    ...b,
+    loft(rings, sides) {
+      if (sides <= 3) return;
+      b.loft(rings.filter((_, k) => k % 2 === 0 || k === rings.length - 1), Math.max(3, Math.ceil(sides / 2)));
+    },
+  };
+}
+
+function make(build: (b: Builder, which: Which, solid: (draw: () => void) => () => void) => void, lean = false): NightShape {
   const one = (which: Which) => {
-    const b = createBuilder();
+    const b = lean ? thinned(createBuilder()) : createBuilder();
     build(b, which, (draw) => (which === 'body' ? draw : () => {}));
     return b.done();
   };
@@ -54,7 +66,7 @@ interface Clothes { skin: number; shirt: number; trousers: number; hair: number;
 const GORE = 0x3f0f0c;
 
 /** The dead: a person's build in what they were buried or last at work in, one sleeve gone. */
-const buildZombie = ({ skin, shirt, trousers, hair, shoe }: Clothes) => make((b, which, solid) => {
+const buildZombie = ({ skin, shirt, trousers, hair, shoe }: Clothes, lean = false) => make((b, which, solid) => {
   b.part('body', null, [0, 0.92, 0], solid(() => {
     // Neck, then the shirt with a stain down its front, then what holds the trousers up.
     b.loft([
@@ -136,7 +148,7 @@ const buildZombie = ({ skin, shirt, trousers, hair, shoe }: Clothes) => make((b,
       ], 6);
     }));
   }
-});
+}, lean);
 
 /** Too tall, too thin, arms to its knees and a face like bone. */
 const buildStalker = () => make((b, which, solid) => {
@@ -280,6 +292,25 @@ const buildWolf = () => make((b, which, solid) => {
 
 /** The kinds made here. The hazmat man comes from a file (hazmatShape.ts). */
 export type BuiltKind = Exclude<NightKind, 'hazmat'>;
+
+/** What the horde wears, more kinds of it than the few at night: hundreds are seen at once. */
+const HORDE_CLOTHES: readonly Clothes[] = [
+  { skin: 0x84917a, shirt: 0x5b6874, trousers: 0x2d3038, hair: 0x27221d, shoe: 0x17161a },
+  { skin: 0x9a9c86, shirt: 0x7d5a35, trousers: 0x3c4250, hair: 0x6a6258, shoe: 0x33261d },
+  { skin: 0x71836f, shirt: 0x9a988c, trousers: 0x262523, hair: 0x15130f, shoe: 0x1f1d1c },
+  { skin: 0x8b8f7c, shirt: 0x6b2e28, trousers: 0x34363c, hair: 0x3a2a1c, shoe: 0x201c1a },
+  { skin: 0x7c8a78, shirt: 0x3f5138, trousers: 0x4a4234, hair: 0x1c1916, shoe: 0x2b241f },
+  { skin: 0x93957f, shirt: 0x2f3a52, trousers: 0x5a5548, hair: 0x7b7166, shoe: 0x191919 },
+  { skin: 0x6f7d6e, shirt: 0x8c7d4e, trousers: 0x2a2f2b, hair: 0x221d19, shoe: 0x3a2c20 },
+  { skin: 0x888c80, shirt: 0x54505a, trousers: 0x3a3030, hair: 0x4b3b2c, shoe: 0x151417 },
+];
+
+/** One zombie as a shape, and its colours in each set of clothes: what the horde is baked from
+ * (horde/hordeBake.ts). `lean` for those further off. */
+export function buildHordeZombie(lean: boolean): { shape: NightShape; coats: Float32Array[] } {
+  const dressed = HORDE_CLOTHES.map((clothes) => buildZombie(clothes, lean));
+  return { shape: dressed[0], coats: dressed.map(({ body }) => body.colors) };
+}
 
 /** Each kind's shapes: the zombies' differ in their clothes alone, picked by the enemy's id. */
 export const buildNightShapes = (): Record<BuiltKind, NightShape[]> => ({
