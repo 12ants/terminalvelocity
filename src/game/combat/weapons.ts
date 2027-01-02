@@ -10,11 +10,16 @@
  */
 
 import { wrapAngle } from '@/world/angle';
+import type { CombatSound } from '@/game/audio/combatSounds';
 
-export type WeaponKind = 'crowbar' | 'pistol' | 'shotgun';
+/** Letters only: a hit on another player names its weapon, and protocol.ts drops a name with
+ * anything else in it. */
+export type WeaponKind = 'crowbar' | 'pistol' | 'shotgun' | 'rifle' | 'sniper' | 'launcher' | 'grenade' | 'chainsaw';
 
 /** The order the number keys and the touch button walk through. */
-export const WEAPON_ORDER: readonly WeaponKind[] = ['crowbar', 'pistol', 'shotgun'];
+export const WEAPON_ORDER: readonly WeaponKind[] = [
+  'crowbar', 'pistol', 'shotgun', 'rifle', 'sniper', 'launcher', 'grenade', 'chainsaw',
+];
 
 interface WeaponBase {
   label: string;
@@ -26,6 +31,8 @@ interface WeaponBase {
   knockback: number;
   /** N·s a loose body (a vehicle, a prop already knocked over) is shoved by one hit. */
   push: number;
+  /** Heard on every use of it. */
+  sound: CombatSound;
 }
 
 export interface MeleeWeapon extends WeaponBase {
@@ -34,34 +41,91 @@ export interface MeleeWeapon extends WeaponBase {
   reach: number;
   /** Radians either side of the aim the swing sweeps. */
   halfArc: number;
+  /** Heard when it meets something. */
+  strikes: CombatSound;
 }
 
-export interface GunWeapon extends WeaponBase {
-  kind: 'gun';
+/** What is aimed from a distance, whatever comes out of it. */
+interface AimedWeapon extends WeaponBase {
   range: number;
-  pellets: number;
-  /** Radians of scatter at the edge of the pattern. */
-  spread: number;
   /** Radians either side of the aim within which a shot bends onto an enemy. The view
    * is a chase camera with no crosshair to line up, so without this an enemy a few degrees
    * off the walker's facing could not be hit at all. */
   assistCone: number;
+  /** Radians the muzzle kicks up on a shot. */
+  kick: number;
 }
 
-export type WeaponSpec = MeleeWeapon | GunWeapon;
+export interface GunWeapon extends AimedWeapon {
+  kind: 'gun';
+  pellets: number;
+  /** Radians of scatter at the edge of the pattern. */
+  spread: number;
+  /** Degrees of view through its scope, for a gun with one. */
+  scopeFov?: number;
+}
+
+/** What goes off: `damage` is what the middle of the blast does. */
+interface Blast {
+  /** Metres from the middle at which the blast does nothing any more. */
+  blastRadius: number;
+}
+
+/** Fires something that flies straight and goes off on the first thing it meets. */
+export interface LauncherWeapon extends AimedWeapon, Blast {
+  kind: 'launcher';
+  /** m/s. */
+  speed: number;
+}
+
+/** Thrown in an arc, and goes off when its fuse has burnt down. */
+export interface ThrownWeapon extends AimedWeapon, Blast {
+  kind: 'thrown';
+  /** m/s of a throw at nothing in particular; one at an enemy is thrown to land by it. */
+  speed: number;
+  /** Seconds from the hand to the bang. */
+  fuse: number;
+}
+
+export type RangedWeapon = GunWeapon | LauncherWeapon | ThrownWeapon;
+export type WeaponSpec = MeleeWeapon | RangedWeapon;
 
 export const WEAPONS: Record<WeaponKind, WeaponSpec> = {
   // Two hits to drop an enemy, and a swing a little slower than a pistol's trigger.
-  crowbar: { kind: 'melee', label: 'CROWBAR', damage: 34, cooldown: 0.5, knockback: 5, push: 600, reach: 2.1, halfArc: 0.9 },
+  crowbar: { kind: 'melee', label: 'CROWBAR', damage: 34, cooldown: 0.5, knockback: 5, push: 600, reach: 2.1, halfArc: 0.9, sound: 'swing', strikes: 'thud' },
   pistol: {
     kind: 'gun', label: 'PISTOL', damage: 25, cooldown: 0.28, knockback: 1.5, push: 400,
-    range: 80, pellets: 1, spread: 0.006, assistCone: 0.1,
+    range: 80, pellets: 1, spread: 0.006, assistCone: 0.1, kick: 0.2, sound: 'pistol',
   },
   // Most of its pellets land at close range and drop an enemy in one; at twenty metres
   // the pattern is wider than a zombie and it takes two.
   shotgun: {
     kind: 'gun', label: 'SHOTGUN', damage: 11, cooldown: 0.9, knockback: 0.8, push: 140,
-    range: 35, pellets: 8, spread: 0.075, assistCone: 0.14,
+    range: 35, pellets: 8, spread: 0.075, assistCone: 0.14, kick: 0.35, sound: 'shotgun',
+  },
+  // Ten a second. Each does less than a pistol's, and they scatter: it wins by the number.
+  rifle: {
+    kind: 'gun', label: 'AK-47', damage: 18, cooldown: 0.1, knockback: 0.7, push: 260,
+    range: 120, pellets: 1, spread: 0.02, assistCone: 0.08, kick: 0.09, sound: 'rifle',
+  },
+  // One shot drops anything but a bearman, from as far as the scope can find it.
+  sniper: {
+    kind: 'gun', label: 'SNIPER', damage: 140, cooldown: 1.4, knockback: 7, push: 1_500,
+    range: 400, pellets: 1, spread: 0.003, assistCone: 0.05, kick: 0.3, sound: 'sniper', scopeFov: 11,
+  },
+  // A direct hit wrecks any vehicle there is (health.ts); a near miss, most of them.
+  launcher: {
+    kind: 'launcher', label: 'RPG', damage: 280, cooldown: 1.8, knockback: 12, push: 9_000,
+    range: 200, speed: 48, blastRadius: 7.5, assistCone: 0.08, kick: 0.25, sound: 'rocket',
+  },
+  grenade: {
+    kind: 'thrown', label: 'GRENADE', damage: 190, cooldown: 0.9, knockback: 10, push: 7_000,
+    range: 28, speed: 14, blastRadius: 6.5, fuse: 2.4, assistCone: 0.2, kick: 0, sound: 'swing',
+  },
+  // Held against something: a tree is through in a second and a half.
+  chainsaw: {
+    kind: 'melee', label: 'CHAINSAW', damage: 12, cooldown: 0.1, knockback: 0.6, push: 120,
+    reach: 1.9, halfArc: 0.5, sound: 'chainsaw', strikes: 'grind',
   },
 };
 
@@ -74,21 +138,43 @@ export interface WeaponState {
   lastAttackAt: number;
   /** Attacks made so far; seeds each shot's scatter so a pattern is never repeated. */
   shots: number;
+  /** Looking through the scope of the gun in hand. */
+  scoped: boolean;
 }
 
 export function createWeaponState(): WeaponState {
-  return { drawn: null, readyAt: 0, lastAttackAt: Number.NEGATIVE_INFINITY, shots: 0 };
+  return { drawn: null, readyAt: 0, lastAttackAt: Number.NEGATIVE_INFINITY, shots: 0, scoped: false };
 }
 
 /** A number key: draws that weapon, or puts it away if it is the one already in hand. */
 export function selectWeapon(state: WeaponState, kind: WeaponKind): void {
-  state.drawn = state.drawn === kind ? null : kind;
+  takeInHand(state, state.drawn === kind ? null : kind);
 }
 
-/** The touch button: holstered, then each weapon in WEAPON_ORDER, then holstered again. */
-export function cycleWeapon(state: WeaponState): void {
-  const index = state.drawn === null ? -1 : WEAPON_ORDER.indexOf(state.drawn);
-  state.drawn = index + 1 < WEAPON_ORDER.length ? WEAPON_ORDER[index + 1] : null;
+/** The touch button: holstered, then each weapon of `carried` in turn, then holstered again. */
+export function cycleWeapon(state: WeaponState, carried: readonly WeaponKind[] = WEAPON_ORDER): void {
+  const index = state.drawn === null ? -1 : carried.indexOf(state.drawn);
+  takeInHand(state, index + 1 < carried.length ? carried[index + 1] : null);
+}
+
+/** Every change of what is in hand goes through here, so that no weapon is taken up already
+ * looking through the last one's scope. */
+export function takeInHand(state: WeaponState, kind: WeaponKind | null): void {
+  state.drawn = kind;
+  state.scoped = false;
+}
+
+/** Up to the scope of the gun in hand or down from it: whether it has one. */
+export function toggleScope(state: WeaponState): boolean {
+  if (scopeFov(state.drawn) === null) return false;
+  state.scoped = !state.scoped;
+  return true;
+}
+
+/** Degrees of view through a weapon's scope, or null for one with none. */
+export function scopeFov(kind: WeaponKind | null): number | null {
+  const spec = kind ? WEAPONS[kind] : null;
+  return spec?.kind === 'gun' ? spec.scopeFov ?? null : null;
 }
 
 /** Attacks if a weapon is drawn and ready, and says whether it did. A held trigger calls

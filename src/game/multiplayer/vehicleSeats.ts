@@ -25,7 +25,7 @@ const SIDE_GAP = 0.9;
  * ambient cars (kind 'traffic') and the boats vary in. */
 export function seatCapacity(kind: string | null, length = 4.2): number {
   switch (kind) {
-    case 'winnebago': return 6;
+    case 'rv': return 6;
     case 'helicopter': return 4;
     case 'airplane': return 2;
     case 'traffic':

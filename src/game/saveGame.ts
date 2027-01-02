@@ -32,6 +32,7 @@ import {
 } from '@/game/player/staminaSave';
 import { normalizePlaceSave, placeSaveScope, savePlaceSave, type StoredPlaceSave } from '@/game/places/placeSave';
 import { normalizeInventory, saveInventory } from '@/game/inventory/inventorySave';
+import { newRvStore, normalizeRvStore, saveRvStore } from '@/game/inventory/rvStore';
 import { newGameInventory, type Inventory } from '@/game/inventory/inventory';
 
 /** Registered with TERMINALVELOCITY_STORAGE_KEYS in resetGame.ts. NEW GAME keeps it: a slot is what
@@ -68,6 +69,9 @@ export interface SavedGame {
   /** What was carried (inventorySave.ts). A slot saved before inventories loads with the
    * new-game inventory, the crowbar, rather than keeping whatever the game being left had. */
   inventory: Inventory;
+  /** What was in the RV's locker (rvStore.ts). A slot saved before there was one loads with
+   * the locker as it is found. */
+  rvStore: Inventory;
 }
 
 export interface Resume {
@@ -130,6 +134,7 @@ export function normalizeSavedGame(raw: unknown, scope: StaminaSaveScope): Saved
     stamina: { ...normalizeStaminaSave(raw.stamina, scope), ...scope },
     places: { origin: scope.origin, places: normalizePlaceSave(raw.places, placeSaveScope(scope.origin)) },
     inventory: raw.inventory === undefined ? newGameInventory() : normalizeInventory(raw.inventory),
+    rvStore: raw.rvStore === undefined ? newRvStore() : normalizeRvStore(raw.rvStore),
   };
 }
 
@@ -207,6 +212,7 @@ export function prepareLoad(storage: Pick<Storage, 'setItem'>, scope: StaminaSav
   saveStaminaSave(storage, scope, { max: game.stamina.max, collected: game.stamina.collected });
   savePlaceSave(storage, placeSaveScope(scope.origin), game.places.places);
   saveInventory(storage, game.inventory);
+  saveRvStore(storage, game.rvStore);
   return true;
 }
 

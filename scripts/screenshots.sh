@@ -7,7 +7,7 @@
 #   sc1  Gamla Stan      on foot        noon      chase
 #   sc2  Sergels Torg    90s car        dusk      chase
 #   sc3  Djurgården      helicopter     morning   cinematic (C once)
-#   sc4  Sickla          winnebago      night     freecam (C twice)
+#   sc4  Sickla          rv      night     freecam (C twice)
 #
 # Software WebGL (swiftshader) so no GPU is needed; slow, a few minutes per shot.
 # A dev server is started if none answers at $TERMINALVELOCITY_URL and stopped on exit.
@@ -48,7 +48,7 @@ const SHOTS = {
   1: { file: 'sc1', place: { lng: 18.0717, lat: 59.3257 }, timeOfDay: 12, cameraPresses: 0 },
   2: { file: 'sc2', place: { lng: 18.064672, lat: 59.332438 }, timeOfDay: 18.5, vehicle: 'traffic', cameraPresses: 0 },
   3: { file: 'sc3', place: { lng: 18.1356, lat: 59.3266 }, timeOfDay: 8, vehicle: 'helicopter', cameraPresses: 1 },
-  4: { file: 'sc4', place: { lng: 18.1268, lat: 59.3062 }, timeOfDay: 22, vehicle: 'winnebago', cameraPresses: 2 },
+  4: { file: 'sc4', place: { lng: 18.1268, lat: 59.3062 }, timeOfDay: 22, vehicle: 'rv', cameraPresses: 2 },
 };
 const shot = SHOTS[process.env.SHOT];
 if (!shot) { console.error(`No shot ${process.env.SHOT}; use 1-4`); process.exit(1); }

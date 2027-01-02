@@ -157,6 +157,7 @@ uniform sampler2D tBloom;
 uniform float uBloom;
 uniform float uGrain;
 uniform float uGrainFrame;
+uniform float uOutlines;
 uniform float uGraded;
 uniform float uGradeExposure;
 uniform vec3 uWhiteBalance;
@@ -177,6 +178,23 @@ float postHash(vec3 p) {
 float fxaaLuma(vec3 c) {
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   return sqrt(l / (1.0 + l));
+}
+
+// Compressed linear colour for ink edge detection, so bright sky/lamps and dark silhouettes
+// register on the same perceptual scale without ringing around glowing lights.
+vec3 inkTone(vec3 c) {
+  return sqrt(max(c, 0.0) / (1.0 + max(c, 0.0)));
+}
+
+// Four-tap Roberts cross over the diagonal neighbours: catches building edges, window trim,
+// faceted crowns and character silhouettes inside the existing composite pass for no extra target.
+float inkEdge(vec2 uv) {
+  vec3 nw = inkTone(texture2D(tScene, uv + vec2(-1.0, -1.0) * uSceneTexel).rgb);
+  vec3 ne = inkTone(texture2D(tScene, uv + vec2(1.0, -1.0) * uSceneTexel).rgb);
+  vec3 sw = inkTone(texture2D(tScene, uv + vec2(-1.0, 1.0) * uSceneTexel).rgb);
+  vec3 se = inkTone(texture2D(tScene, uv + vec2(1.0, 1.0) * uSceneTexel).rgb);
+  float edge = length(nw - se) + length(ne - sw);
+  return smoothstep(0.11, 0.3, edge);
 }
 
 // The single-pass FXAA (Lottes' console variant): five taps, and four more only on an edge.
@@ -208,6 +226,10 @@ vec3 fxaa(vec2 uv) {
 
 void main() {
   vec3 color = uFxaa > 0.0 ? fxaa(vUv) : texture2D(tScene, vUv).rgb;
+  if (uOutlines > 0.0) {
+    float ink = clamp(inkEdge(vUv) * 0.34 * uOutlines, 0.0, 0.78);
+    color = mix(color, vec3(0.015, 0.019, 0.028), ink);
+  }
   if (uBloom > 0.0) color += texture2D(tBloom, vUv).rgb * uBloom;
 
   // The neutral grade, the default, is no change at all.
@@ -335,6 +357,7 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
     uBloom: { value: 0 },
     uGrain: { value: 0 },
     uGrainFrame: { value: 0 },
+    uOutlines: { value: 0 },
     uGraded: { value: 0 },
     uGradeExposure: { value: 1 },
     uWhiteBalance: { value: new THREE.Vector3(1, 1, 1) },
@@ -420,6 +443,7 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
       u.uBloom.value = effects.bloom ? effects.bloomStrength * BLOOM_STRENGTH / BLOOM_LEVELS : 0;
       lens.uniforms.uAberration.value = effects.chromaticAberration ? effects.chromaticAberrationStrength * ABERRATION_AMOUNT * 4 : 0;
       u.uGrain.value = effects.filmGrain ? effects.filmGrainStrength * GRAIN_AMOUNT : 0;
+      u.uOutlines.value = effects.outlines ? effects.outlinesStrength : 0;
       u.uGraded.value = isGraded(effects) ? 1 : 0;
       u.uGradeExposure.value = grade.exposure * effects.brightness;
       (u.uWhiteBalance.value as THREE.Vector3).fromArray(grade.whiteBalance);

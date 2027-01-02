@@ -13,8 +13,9 @@
  */
 
 import { afterHitting, afterHurt, thinkAtNight, type EnemyMood } from './nightMinds';
+import { afterHittingDay, afterHurtDay, isDayKind, onBlockedDay, thinkByDay } from './dayMinds';
 
-export type EnemyKind = 'bearman' | 'zombie' | 'stalker' | 'wolf' | 'hazmat';
+export type EnemyKind = 'bearman' | 'zombie' | 'stalker' | 'wolf' | 'hazmat' | 'office_rat' | 'power_walker' | 'man_baby';
 
 export type EnemyMoveState = 'idle' | 'walk' | 'sprint';
 
@@ -48,6 +49,8 @@ export interface EnemySpec {
   knockbackScale: number;
   /** Minimum centre-to-centre separation from other enemies, metres. */
   separation: number;
+  /** Street boss: immune to instant car run-over and gated by a long respawn cooldown. */
+  boss?: boolean;
 }
 
 export const ENEMY_SPECS: Record<EnemyKind, EnemySpec> = {
@@ -141,6 +144,61 @@ export const ENEMY_SPECS: Record<EnemyKind, EnemySpec> = {
     knockbackScale: 0.6,
     separation: 1.2,
   },
+  // Human office worker: never punches, kills through his proximity boredom aura.
+  office_rat: {
+    radius: 0.42,
+    height: 1.74,
+    hitCenterY: 0.98,
+    hitRadius: 0.68,
+    maxHp: 85,
+    speed: 1.7,
+    sprintSpeed: 3.4,
+    sprintRange: 0,
+    turnRate: 3.0,
+    contactGap: 0.45,
+    contactDamage: 0,
+    attackInterval: 1.2,
+    contactHeight: 1.8,
+    knockbackScale: 0.9,
+    separation: 1.1,
+  },
+  // Nordic walker with trekking poles: extra reach and a strong horizontal shove.
+  power_walker: {
+    radius: 0.42,
+    height: 1.78,
+    hitCenterY: 1.02,
+    hitRadius: 0.68,
+    maxHp: 95,
+    speed: 3.1,
+    sprintSpeed: 5.2,
+    sprintRange: 0,
+    turnRate: 2.6,
+    contactGap: 0.85,
+    contactDamage: 16,
+    attackInterval: 1.0,
+    contactHeight: 1.8,
+    knockbackScale: 0.75,
+    separation: 1.05,
+  },
+  // Pathetic, towering 4.8 m street boss: car-proof, two-phase tantrums.
+  man_baby: {
+    radius: 1.35,
+    height: 4.8,
+    hitCenterY: 2.4,
+    hitRadius: 1.65,
+    maxHp: 850,
+    speed: 2.0,
+    sprintSpeed: 5.6,
+    sprintRange: 0,
+    turnRate: 1.8,
+    contactGap: 1.5,
+    contactDamage: 36,
+    attackInterval: 1.7,
+    contactHeight: 3.2,
+    knockbackScale: 0.05,
+    separation: 2.8,
+    boss: true,
+  },
 };
 
 export const ENEMY = {
@@ -155,6 +213,8 @@ export const ENEMY = {
   bearmanSpawnInterval: 7,
   /** Bearmen alive at once. */
   maxBearmen: 2,
+  /** Seconds before another Man Baby boss can spawn after one dies or despawns. */
+  bossCooldown: 180,
   /** Further than this from the walker an enemy is dropped: left behind by a car, or the
    * walker teleported away. */
   despawnRadius: 110,
@@ -200,13 +260,61 @@ export interface Enemy {
   detourSide: 1 | -1;
   /** Metres walked, for its stride to be drawn from. */
   walked: number;
-  /** The rest is nightMinds.ts's; a bearman only ever hunts. */
+  /** The rest is nightMinds.ts's and dayMinds.ts's; a bearman only ever hunts. */
   mood: EnemyMood;
   moodUntil: number;
   /** Seconds a stalker has been stared at since it last did anything about it. */
   watched: number;
   roamHeading: number;
   choices: number;
+  /** Clock seconds before a boss can trigger its next stomp or wail. */
+  nextSpecialAt: number;
+}
+
+/** Side-effects accumulated during one stepEnemies tick for combatSystem/runtime. */
+export interface EnemyStepEffects {
+  staminaDrain: number;
+  boredomSlow: number;
+  auraDamage: number;
+  stompDamage: number;
+  shoveX: number;
+  shoveZ: number;
+  stompAt: { x: number; z: number; radius: number } | null;
+  mumbling: boolean;
+  wailing: boolean;
+  stomped: boolean;
+  poleJab: boolean;
+}
+
+export function createEnemyStepEffects(): EnemyStepEffects {
+  return {
+    staminaDrain: 0,
+    boredomSlow: 1,
+    auraDamage: 0,
+    stompDamage: 0,
+    shoveX: 0,
+    shoveZ: 0,
+    stompAt: null,
+    mumbling: false,
+    wailing: false,
+    stomped: false,
+    poleJab: false,
+  };
+}
+
+export function resetEnemyStepEffects(effects: EnemyStepEffects): EnemyStepEffects {
+  effects.staminaDrain = 0;
+  effects.boredomSlow = 1;
+  effects.auraDamage = 0;
+  effects.stompDamage = 0;
+  effects.shoveX = 0;
+  effects.shoveZ = 0;
+  effects.stompAt = null;
+  effects.mumbling = false;
+  effects.wailing = false;
+  effects.stomped = false;
+  effects.poleJab = false;
+  return effects;
 }
 
 /** What an enemy needs of the world to move through it. */
@@ -226,6 +334,10 @@ export interface EnemyTarget {
   radius: number;
   /** Which way it looks, which a stalker minds. */
   facing?: number;
+  /** Walker's current stamina, read by the office rat's boredom aura. */
+  stamina?: number;
+  /** Whether the walker is on the ground, read by the man baby's stomp shockwave. */
+  grounded?: boolean;
 }
 
 export interface EnemyDirector {
@@ -234,11 +346,13 @@ export interface EnemyDirector {
   nextSpawnAt: number;
   /** Clock seconds before which nothing spawns: after the walker goes down. */
   pausedUntil: number;
+  /** Clock seconds before another street boss may spawn. */
+  nextBossAt: number;
   kills: number;
 }
 
 export function createEnemyDirector(): EnemyDirector {
-  return { enemies: [], nextId: 1, nextSpawnAt: 0, pausedUntil: 0, kills: 0 };
+  return { enemies: [], nextId: 1, nextSpawnAt: 0, pausedUntil: 0, nextBossAt: 0, kills: 0 };
 }
 
 export function isAlive(enemy: Enemy): boolean {
@@ -288,6 +402,9 @@ export function addEnemy(
 ): Enemy {
   const spec = ENEMY_SPECS[kind];
   const heading = Math.atan2(faceX - x, faceZ - z);
+  const initialMood: EnemyMood = kind === 'wolf' || kind === 'hazmat' || kind === 'office_rat' || kind === 'power_walker'
+    ? 'roam'
+    : kind === 'stalker' ? 'stalk' : 'hunt';
   const enemy: Enemy = {
     id: director.nextId,
     kind,
@@ -309,15 +426,16 @@ export function addEnemy(
     // Alternating by id, so two enemies stopped by the same wall go round it both ways.
     detourSide: director.nextId % 2 === 0 ? 1 : -1,
     walked: 0,
-    mood: kind === 'wolf' || kind === 'hazmat' ? 'roam' : kind === 'stalker' ? 'stalk' : 'hunt',
+    mood: initialMood,
     moodUntil: now,
     watched: 0,
     roamHeading: heading,
     choices: 0,
+    nextSpecialAt: now + 3.5,
   };
   director.nextId += 1;
   director.enemies.push(enemy);
-  director.nextSpawnAt = now + (kind === 'bearman' ? ENEMY.bearmanSpawnInterval : ENEMY.spawnInterval);
+  director.nextSpawnAt = now + (kind === 'bearman' || spec.boss ? ENEMY.bearmanSpawnInterval : ENEMY.spawnInterval);
   return enemy;
 }
 
@@ -345,11 +463,13 @@ export function damageEnemy(
     enemy.knockZ += (dirZ / length) * scaled;
   }
   if (enemy.hp > 0) {
-    afterHurt(enemy, now);
+    if (isDayKind(enemy.kind)) afterHurtDay(enemy, now);
+    else afterHurt(enemy, now);
     return false;
   }
   enemy.diedAt = now;
   director.kills += 1;
+  if (ENEMY_SPECS[enemy.kind].boss) director.nextBossAt = now + ENEMY.bossCooldown;
   return true;
 }
 
@@ -364,24 +484,31 @@ export function stepEnemies(
   now: number,
   dt: number,
   world: EnemyWorld,
+  effects?: EnemyStepEffects,
 ): number {
   const decay = Math.exp(-ENEMY.knockDecay * dt);
+  if (effects) resetEnemyStepEffects(effects);
   let damage = 0;
 
   for (const enemy of director.enemies) {
     if (!isAlive(enemy)) continue;
     const spec = ENEMY_SPECS[enemy.kind];
+    const day = isDayKind(enemy.kind);
     const reach = spec.radius + target.radius + spec.contactGap;
     const dx = target.x - enemy.x;
     const dz = target.z - enemy.z;
     const distance = Math.hypot(dx, dz);
 
     const bearing = Math.atan2(dx, dz);
-    const intent = enemy.kind === 'bearman' ? null : thinkAtNight(enemy, target, bearing, distance, now, dt);
+    const intent = enemy.kind === 'bearman'
+      ? null
+      : day
+        ? thinkByDay(enemy, target, bearing, distance, now, dt, effects)
+        : thinkAtNight(enemy, target, bearing, distance, now, dt);
     const detouring = now < enemy.detourUntil;
     const wanted = (intent ? intent.heading : bearing) + (detouring ? enemy.detourSide * Math.PI / 2 : 0);
     const turn = wrap(wanted - enemy.heading);
-    const maxTurn = spec.turnRate * dt;
+    const maxTurn = (enemy.kind === 'man_baby' && enemy.mood === 'rush' ? 0.8 : spec.turnRate) * dt;
     enemy.heading = wrap(enemy.heading + Math.max(-maxTurn, Math.min(maxTurn, turn)));
 
     // Stops at arm's length rather than pressing into the walker: it is there to hit, not
@@ -406,7 +533,9 @@ export function stepEnemies(
       // round as well, a corner: the other way. Not in its first half, which is mostly the
       // enemy still turning off the wall it was stopped by, making no headway either.
       if (chase > 0 && progress < moveSpeed * dt * ENEMY.blockedProgress) {
-        if (!detouring) {
+        if (day && onBlockedDay(enemy, now)) {
+          enemy.detourUntil = Number.NEGATIVE_INFINITY;
+        } else if (!detouring) {
           enemy.detourStartedAt = now;
           enemy.detourUntil = now + ENEMY.detourSeconds;
         } else if (now - enemy.detourStartedAt > ENEMY.detourSeconds / 2) {
@@ -417,13 +546,16 @@ export function stepEnemies(
       }
     }
 
-    if (enemy.mood !== 'away' && distance <= reach && Math.abs(target.y - enemy.y) <= spec.contactHeight && now >= enemy.nextAttackAt) {
+    const canStrike = enemy.mood !== 'away' && enemy.mood !== 'stunned' && enemy.mood !== 'stomp' && enemy.mood !== 'wail';
+    if (canStrike && spec.contactDamage > 0 && distance <= reach && Math.abs(target.y - enemy.y) <= spec.contactHeight && now >= enemy.nextAttackAt) {
       damage += spec.contactDamage;
       enemy.nextAttackAt = now + spec.attackInterval;
-      afterHitting(enemy, now);
+      if (day) afterHittingDay(enemy, now, effects);
+      else afterHitting(enemy, now);
     }
   }
 
+  if (effects) damage += effects.auraDamage + effects.stompDamage;
   separate(director.enemies);
   return damage;
 }
@@ -460,7 +592,9 @@ export function pruneEnemies(director: EnemyDirector, now: number, cx: number, c
     if (enemy.diedAt !== null) return now - enemy.diedAt < ENEMY.dyingSeconds;
     const dx = enemy.x - cx;
     const dz = enemy.z - cz;
-    return dx * dx + dz * dz <= far;
+    const keep = dx * dx + dz * dz <= far;
+    if (!keep && ENEMY_SPECS[enemy.kind].boss) director.nextBossAt = now + ENEMY.bossCooldown;
+    return keep;
   });
 }
 
@@ -471,6 +605,17 @@ export function endNight(director: EnemyDirector, now: number): void {
     if (!isAlive(enemy)) continue;
     if (enemy.kind === 'zombie' || enemy.kind === 'stalker') enemy.diedAt = now;
     else if (enemy.kind === 'wolf' || enemy.kind === 'hazmat') {
+      enemy.mood = 'away';
+      enemy.moodUntil = Infinity;
+    }
+  }
+}
+
+/** Night has fallen: the daytime commuters head home; the man baby stays out. */
+export function endDay(director: EnemyDirector): void {
+  for (const enemy of director.enemies) {
+    if (!isAlive(enemy)) continue;
+    if (enemy.kind === 'office_rat' || enemy.kind === 'power_walker') {
       enemy.mood = 'away';
       enemy.moodUntil = Infinity;
     }

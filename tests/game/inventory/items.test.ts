@@ -9,7 +9,7 @@ describe('the item catalogue', () => {
   it('stacks consumables to 5, rounds and shells to 200, and the rest singly', () => {
     for (const def of Object.values(ITEMS)) {
       if (def.kind === 'consumable') expect(def.stack, def.id).toBe(5);
-      if (def.kind === 'weapon' || def.kind === 'key') expect(def.stack, def.id).toBe(1);
+      if ((def.kind === 'weapon' && def.id !== 'grenade') || def.kind === 'key') expect(def.stack, def.id).toBe(1);
     }
     expect(ITEMS['pistol-rounds'].stack).toBe(200);
     expect(ITEMS['shotgun-shells'].stack).toBe(200);
@@ -38,7 +38,14 @@ describe('the item catalogue', () => {
   });
 
   it('pairs each weapon with its item, and each gun with its ammunition', () => {
-    expect(WEAPON_ITEM).toEqual({ crowbar: 'crowbar', pistol: 'pistol', shotgun: 'shotgun' });
+    for (const [weapon, item] of Object.entries(WEAPON_ITEM)) {
+      expect(ITEMS[item].kind).toBe('weapon');
+      expect(ITEMS[item].weapon).toBe(weapon);
+    }
+    for (const [weapon, item] of Object.entries(AMMO_ITEM)) expect(ITEMS[item].ammoFor).toBe(weapon);
+    // What needs no feeding, and what is its own ammunition.
+    expect(AMMO_ITEM.chainsaw).toBeUndefined();
+    expect(AMMO_ITEM.grenade).toBe(WEAPON_ITEM.grenade);
     expect(AMMO_ITEM.pistol).toBe('pistol-rounds');
     expect(AMMO_ITEM.shotgun).toBe('shotgun-shells');
     expect(AMMO_ITEM.crowbar).toBeUndefined();

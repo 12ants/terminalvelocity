@@ -25,7 +25,7 @@ const CAR_TANK: Tank = { litres: 45, idle: 0.006, throttle: 0.07 };
 export const TANKS: Readonly<Record<FuelKind, Tank>> = {
   car: CAR_TANK,
   traffic: CAR_TANK,
-  winnebago: { litres: 100, idle: 0.012, throttle: 0.15 },
+  rv: { litres: 100, idle: 0.012, throttle: 0.15 },
   // Always working to stay up, so most of what it burns it burns hovering.
   helicopter: { litres: 120, idle: 0.12, throttle: 0.08 },
   airplane: { litres: 90, idle: 0.01, throttle: 0.14 },

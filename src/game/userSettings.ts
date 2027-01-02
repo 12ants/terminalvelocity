@@ -18,7 +18,7 @@ import { DEFAULT_CHARACTER, isCharacterId, type CharacterId } from '@/game/playe
 import { isBlobControlScheme, type BlobControlScheme } from '@/game/player/playerInput';
 import { DEFAULT_RADIO_VOLUME } from '@/game/audio/radio';
 import { isRadioStationId, OPENING_STATION, type RadioStationId } from '@/game/audio/radioStations';
-import { DEFAULT_QUICK_MENU, normalizeQuickMenu, type QuickMenuId } from '@/game/quickMenu';
+import { DEFAULT_QUICK_MENU, normalizeQuickMenu, withQuickMenuEntry, type QuickMenuId } from '@/game/quickMenu';
 import { GPS_SPANS, type GpsSpan } from '@/game/gps/gpsScreen';
 import { DEFAULT_TIME_OF_DAY } from '@/world/render/timeOfDay';
 import { WEATHER_CHOICES, type WeatherChoice } from '@/world/render/weather';
@@ -112,8 +112,9 @@ export const USER_SETTINGS_STORAGE_KEY = 'terminalvelocity:user-settings';
  *   this.
  * - Before 3: the inventory and dev tools buttons are taken off the screen, where they stood
  *   by default. The others were the player's own choice and stay.
+ * - Before 4: the objectives button is put on the screen, where it stands by default since.
  */
-export const USER_SETTINGS_REVISION = 3;
+export const USER_SETTINGS_REVISION = 4;
 
 export function normalizeUserSettings(raw: unknown): UserSettings {
   if (typeof raw !== 'object' || raw === null) return { ...DEFAULT_USER_SETTINGS };
@@ -155,6 +156,7 @@ export function loadUserSettings(storage: Pick<Storage, 'getItem'>): UserSetting
     if (revision < 1) settings.autoTimeOfDay = DEFAULT_USER_SETTINGS.autoTimeOfDay;
     if (revision < 2) settings.showNearby = DEFAULT_USER_SETTINGS.showNearby;
     if (revision < 3) settings.quickMenu = settings.quickMenu.filter((id) => id !== 'inventory' && id !== 'devtools');
+    if (revision < 4) settings.quickMenu = withQuickMenuEntry(settings.quickMenu, 'objectives', true);
     return settings;
   } catch {
     return { ...DEFAULT_USER_SETTINGS };

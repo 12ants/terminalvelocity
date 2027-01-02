@@ -22,7 +22,7 @@ import { GTA_VEHICLE_SCALE, GTA_VEHICLES, type GtaVehicleKind } from './gtaVehic
 import { trafficModelLabel } from './trafficVehicles';
 import { readGtaVehicleMetadata, type GtaVehicleMetadata } from './gtaVehicleModel';
 import { TRAFFIC_WHEEL_RADIUS, type VisualWheel } from './trafficVehicles';
-import { prepareWinnebagoScene, stepCamperParts, type CamperState } from './winnebagoModel';
+import { prepareRvScene, stepCamperParts, type CamperState } from './rvModel';
 import {
   createFlightState, NO_CONTROLS, stepAirplane, stepHelicopter, type FlightState, type GtaVehicleControls,
 } from './gtaFlight';
@@ -58,10 +58,10 @@ const GEAR: Partial<Record<GtaVehicleKind, GearSetup>> = {
   // The radius is the model's tyre. Mounted a rest length less the sag over the hub, so
   // that standing on its springs the hubs are exactly where the model has them and the
   // body sits at the model's own ride height.
-  winnebago: { radius: 0.46, rest: 0.5, travel: 0.26, grip: 1.5, mount: 0.5 - REST_SAG },
+  rv: { radius: 0.46, rest: 0.5, travel: 0.26, grip: 1.5, mount: 0.5 - REST_SAG },
   // The library models' wheels are synthesized from the model's bounding box (most carry
   // no wheel nodes of their own), so the gear is a generic saloon's, mounted as the
-  // Winnebago's is: at rest the hub is where prepareTrafficScene put it, a tyre's radius
+  // RV's is: at rest the hub is where prepareTrafficScene put it, a tyre's radius
   // over the model's floor. With the airplane's mount a tall model's hubs stood that much
   // higher than the springs could reach, and a bus rested on its hull.
   traffic: { radius: TRAFFIC_WHEEL_RADIUS, rest: 0.35, travel: 0.28, grip: 1.6, mount: 0.35 - REST_SAG, roll: 0.8 },
@@ -71,23 +71,24 @@ const GEAR: Partial<Record<GtaVehicleKind, GearSetup>> = {
 const PARKED_BRAKE = 22_000;
 
 /**
- * The Winnebago through the sedan's transmission (gtaSedanPhysics.ts): four times the
+ * The RV through the sedan's transmission (gtaSedanPhysics.ts): four times the
  * mass, so every force is scaled up with it, but geared short and steered slow, so it
  * pulls away like a loaded motorhome and tops out at a little under 80 km/h.
  */
-const WINNEBAGO_TUNE: SedanTune = {
+const RV_TUNE: SedanTune = {
   tops: [0, 5, 9, 13, 17, 21],
   engine: 16_000,
   reverseEngine: 9_000,
   reverseTop: 5,
   brake: 70_000,
   coast: 3_200,
-  steerMax: 0.5,
+  // Its axles are six metres apart: at the sedan's lock it could not turn into a side street.
+  steerMax: 0.6,
   steerSpring: 60,
   steerDamping: 14,
   drag: 1.4,
 };
-const TUNES: Partial<Record<GtaVehicleKind, SedanTune>> = { winnebago: WINNEBAGO_TUNE };
+const TUNES: Partial<Record<GtaVehicleKind, SedanTune>> = { rv: RV_TUNE };
 
 export interface GtaVehicle {
   id: string;
@@ -109,7 +110,7 @@ export interface GtaVehicle {
   restHeight: number;
   /** Control surface deflections, eased so they swing rather than snap. */
   surfaces: { aileron: number; elevator: number; rudder: number };
-  /** The Winnebago's steering wheel and doors; null for everything else. */
+  /** The RV's steering wheel, door, hatch and television; null for everything else. */
   camper: CamperState | null;
   /** How a boat lies in the water; null for everything else. */
   boat: BoatState | null;
@@ -169,9 +170,9 @@ export function createGtaVehicle(kind: GtaVehicleKind, scene: THREE.Object3D, id
   const scale = GTA_VEHICLES[kind].scale;
   let metadata: GtaVehicleMetadata;
   let camper: CamperState | null = null;
-  if (kind === 'winnebago') {
-    // No markers to read: its metadata is declared, and its scene rebuilt in metres.
-    const prepared = prepareWinnebagoScene(scene);
+  if (kind === 'rv') {
+    // No markers to read: its metadata is declared.
+    const prepared = prepareRvScene(scene);
     ({ scene, metadata, camper } = prepared);
   } else {
     metadata = readGtaVehicleMetadata(scene, scale);
@@ -265,7 +266,7 @@ function buildGtaVehicle(
     // Damping is per unit of mass, so the figure that costs the sedan a few hundred
     // newtons at speed is a two-kilonewton brake on five tonnes, more than top gear pulls.
     // A boat's drag is its own, by the way it points (boatMotion.ts).
-    linearDamping: boat ? 0 : kind === 'winnebago' ? 0.01 : 0.03,
+    linearDamping: boat ? 0 : kind === 'rv' ? 0.01 : 0.03,
     angularDamping: definition.handling === 'car' ? 1.2 : 0.6,
     neverSleep: !!boat,
     // `carried` spares a boat the ground, which runs on under the water at its level.

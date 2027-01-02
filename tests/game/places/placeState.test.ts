@@ -139,7 +139,8 @@ describe('searching', () => {
     expect(layout.spots.some((spot) => spot.kind === 'kitchen')).toBe(false);
     const till = layout.spots.find((spot) => spot.kind === 'till')!;
     const state = initialPlaceState(subject.id, layout);
-    expect(pressSpot(subject.id, 'diner', till, layout, state, 0, take).took).toEqual([{ item: 'glucose', count: 1 }]);
+    // First of what it holds: a till may have ammunition under the find.
+    expect(pressSpot(subject.id, 'diner', till, layout, state, 0, take).took[0]).toEqual({ item: 'glucose', count: 1 });
   });
 
   it('has gas at every filling station, once: two cans at one pump, and one at some of the others', () => {

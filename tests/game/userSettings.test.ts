@@ -44,8 +44,8 @@ describe('user settings', () => {
   });
 
   it('keeps the chosen quick buttons, less any it has no button for', () => {
-    expect(normalizeUserSettings({}).quickMenu).toEqual([]);
-    expect(normalizeUserSettings({ quickMenu: 'map' }).quickMenu).toEqual([]);
+    expect(normalizeUserSettings({}).quickMenu).toEqual(['objectives']);
+    expect(normalizeUserSettings({ quickMenu: 'map' }).quickMenu).toEqual(['objectives']);
     // None at all is a choice, not a missing one.
     expect(normalizeUserSettings({ quickMenu: [] }).quickMenu).toEqual([]);
     expect(normalizeUserSettings({ quickMenu: ['radio', 'jetpack', 'map', 'map'] }).quickMenu).toEqual(['map', 'radio']);
@@ -76,8 +76,10 @@ describe('user settings', () => {
     expect(load({ showNearby: true, revision: 1 }).showNearby).toBe(false);
     expect(load({ showNearby: true, revision: 2 }).showNearby).toBe(true);
     // The player's own buttons stay.
-    expect(load({ quickMenu: ['inventory', 'radio', 'devtools'], revision: 2 }).quickMenu).toEqual(['radio']);
-    expect(load({ quickMenu: ['inventory', 'radio', 'devtools'], revision: 3 }).quickMenu).toEqual(['inventory', 'radio', 'devtools']);
+    expect(load({ quickMenu: ['inventory', 'radio', 'devtools'], revision: 2 }).quickMenu).toEqual(['objectives', 'radio']);
+    expect(load({ quickMenu: ['inventory', 'radio', 'devtools'], revision: 3 }).quickMenu).toEqual(['objectives', 'inventory', 'radio', 'devtools']);
+    // Taken off since, it stays off.
+    expect(load({ quickMenu: ['radio'], revision: 4 }).quickMenu).toEqual(['radio']);
   });
 
   it('falls back to defaults for absent, unparseable or wrongly typed values', () => {

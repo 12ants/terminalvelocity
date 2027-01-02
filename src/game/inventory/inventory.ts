@@ -1,5 +1,5 @@
 /**
- * What the player carries: twelve slots, each one stack of one item.
+ * What the player carries: twenty-four slots, each one stack of one item.
  *
  * Every operation returns a new array and leaves its input alone. The runtime keeps the
  * current inventory in one ref and is its only writer (places, combat and the HUD all go
@@ -8,7 +8,7 @@
  */
 import { ITEMS, type ItemId } from './items';
 
-export const INVENTORY_SLOTS = 12;
+export const INVENTORY_SLOTS = 24;
 
 export interface ItemStack {
   item: ItemId;
@@ -22,9 +22,22 @@ export function emptyInventory(): Inventory {
   return Array.from({ length: INVENTORY_SLOTS }, () => null);
 }
 
-/** What a new game starts with: every weapon, 100 rounds and slugs, and one of each item. */
+/** What came with the slots past the first twelve (2026-12-28). A save from before is given
+ * them once, as it is widened (inventorySave.ts). */
+export const HEAVY_WEAPONS: readonly ItemStack[] = [
+  { item: 'rifle', count: 1 },
+  { item: 'sniper-rifle', count: 1 },
+  { item: 'rpg', count: 1 },
+  { item: 'grenade', count: 10 },
+  { item: 'chainsaw', count: 1 },
+  { item: 'rifle-rounds', count: 200 },
+  { item: 'sniper-rounds', count: 30 },
+  { item: 'rocket', count: 10 },
+];
+
+/** What a new game starts with: every weapon, plenty for each, and one of each item. */
 export function newGameInventory(): Inventory {
-  return [
+  const slots: Array<ItemStack | null> = [
     { item: 'crowbar', count: 1 },
     { item: 'pistol', count: 1 },
     { item: 'shotgun', count: 1 },
@@ -35,9 +48,10 @@ export function newGameInventory(): Inventory {
     { item: 'water', count: 1 },
     { item: 'chocolate', count: 1 },
     { item: 'glucose', count: 1 },
-    null,
-    null,
+    ...HEAVY_WEAPONS.map((stack) => ({ ...stack })),
   ];
+  while (slots.length < INVENTORY_SLOTS) slots.push(null);
+  return slots;
 }
 
 export function countOf(inventory: Inventory, item: ItemId): number {

@@ -10,7 +10,7 @@ import { useDialogFocus } from '@/ui/hooks/useDialogFocus';
 const HOW_TO: Record<GtaVehicleKind, string> = {
   helicopter: 'Space up, X down, W/S lean, A/D turn, Shift dash, L lights',
   airplane: 'Shift throttle, W/S pitch, A/D roll, Space brake, L lights',
-  winnebago: 'E at its side door to step in, E at the wheel to drive',
+  rv: 'E at its side door to step in, and at the wheel to drive. A locker, a stove, a workbench, a TV and a hatch to the roof inside',
   traffic: 'WASD drive, Shift boost, Space handbrake, L lights',
   boat: 'On the nearest water: WASD steer, Shift boost, Space slow down',
 };

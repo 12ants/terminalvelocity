@@ -25,20 +25,23 @@ export function CombatHud({ reading }: { reading: CombatReading | null }) {
   if (!reading.weapon && !reading.enemiesOn && !hurt) return null;
   const share = reading.maxHp > 0 ? reading.hp / reading.maxHp : 0;
   return (
-    <div className="combat-hud" aria-label="Combat">
-      <span className="combat-label" aria-hidden="true">HEALTH</span>
-      <div
-        className={share < 0.3 ? 'combat-track is-low' : 'combat-track'}
-        role="meter"
-        aria-label="Health"
-        aria-valuemin={0}
-        aria-valuemax={reading.maxHp}
-        aria-valuenow={reading.hp}
-      >
-        <div className="combat-fill" style={{ width: `${share * 100}%` }} />
+    <>
+      {reading.scoped ? <div className="combat-scope" data-testid="scope" aria-hidden="true" /> : null}
+      <div className="combat-hud" aria-label="Combat">
+        <span className="combat-label" aria-hidden="true">HEALTH</span>
+        <div
+          className={share < 0.3 ? 'combat-track is-low' : 'combat-track'}
+          role="meter"
+          aria-label="Health"
+          aria-valuemin={0}
+          aria-valuemax={reading.maxHp}
+          aria-valuenow={reading.hp}
+        >
+          <div className="combat-fill" style={{ width: `${share * 100}%` }} />
+        </div>
+        <span className={reading.ammo === 0 ? 'combat-weapon is-empty' : 'combat-weapon'}>{weaponLine(reading)}</span>
+        {reading.enemiesOn || reading.kills > 0 ? <span className="combat-tally">KILLS {reading.kills}</span> : null}
       </div>
-      <span className={reading.ammo === 0 ? 'combat-weapon is-empty' : 'combat-weapon'}>{weaponLine(reading)}</span>
-      {reading.enemiesOn || reading.kills > 0 ? <span className="combat-tally">KILLS {reading.kills}</span> : null}
-    </div>
+    </>
   );
 }

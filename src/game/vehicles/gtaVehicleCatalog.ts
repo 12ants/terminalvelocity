@@ -4,11 +4,11 @@
  * Pure data. Two GLBs are gta11's own (Sketchbook's helicopter and airplane) and
  * still carry the metadata Sketchbook reads off them: which nodes are wheels, rotors and
  * control surfaces, and which hidden boxes and spheres make up the collision hull. See
- * gtaVehicleModel.ts for how that metadata becomes this game's physics. The Winnebago is
- * a plain model with no such markers; winnebagoModel.ts declares the same things for it.
+ * gtaVehicleModel.ts for how that metadata becomes this game's physics. The RV is
+ * the game's own (scripts/build-rv.mjs) and has no markers; rvModel.ts declares the same things for it.
  */
 
-export const GTA_VEHICLE_KINDS = ['helicopter', 'airplane', 'winnebago'] as const;
+export const GTA_VEHICLE_KINDS = ['helicopter', 'airplane', 'rv'] as const;
 /** The three the spawn menu lists by hand, plus 'traffic': the ambient parked cars drawn
  * from the model library (trafficVehicles.ts) and streamed along the roads, and 'boat': the
  * boats of boatCatalog.ts, moored along the shores. */
@@ -32,8 +32,8 @@ export const GTA_VEHICLE_LAYOUT: Record<GtaVehicleKind, {
 }> = {
   helicopter: { side: 2.3, back: 0, reach: 4.2, spawnAhead: 7, buttonLift: 2 },
   airplane: { side: 1.4, back: -2.6, reach: 4.4, spawnAhead: 8, buttonLift: 2.5 },
-  // Parked far enough off that its four-metre nose is clear of the player.
-  winnebago: { side: 2.2, back: 0, reach: 3.4, spawnAhead: 8, buttonLift: 3.2 },
+  // Parked far enough off that its near end, half its length away, is clear of the player.
+  rv: { side: 2.2, back: 0, reach: 3.4, spawnAhead: 9.5, buttonLift: 3.2 },
   // The library models, ambient or spawned from the garage. The spawn-ahead is a floor:
   // a longer model is parked further off (applySpawnVehicle). Reach and button height are
   // a saloon's.
@@ -57,9 +57,9 @@ interface GtaVehicleDefinition {
 export const GTA_VEHICLES: Record<GtaVehicleKind, GtaVehicleDefinition> = {
   helicopter: { kind: 'helicopter', label: 'Helicopter', mass: 1400, handling: 'helicopter', scale: GTA_VEHICLE_SCALE },
   airplane: { kind: 'airplane', label: 'Airplane', mass: 700, handling: 'airplane', scale: GTA_VEHICLE_SCALE },
-  // A loaded Chieftain is about five tonnes. Its scene arrives in metres already
-  // (winnebagoModel.ts), so nothing is left to scale.
-  winnebago: { kind: 'winnebago', label: 'Winnebago', mass: 5000, handling: 'car', scale: 1 },
+  // A loaded motorhome of its length is five tonnes and more. Its scene arrives in metres already
+  // (rvModel.ts), so nothing is left to scale.
+  rv: { kind: 'rv', label: 'RV', mass: 5000, handling: 'car', scale: 1 },
   // The ambient parked cars: an ordinary saloon's mass, driven through
   // gtaSedanPhysics.ts's transmission. Their scenes are normalized to metres by trafficVehicles.ts, so the
   // scale is 1. Not in GTA_VEHICLE_KINDS, so the spawn menu never lists it.
