@@ -1,7 +1,7 @@
 # Multiplayer
 
 Players in the same room see each other: on foot as the character each chose, in a sedan, helicopter,
-airplane or winnebago as that model, in anything else as a box the size of what they ride,
+airplane or RV as that model, in anything else as a box the size of what they ride,
 each with their name over them. They can chat, find each other on the teleport map and
 go to one another. Nothing else is shared: no collisions between players, no shared
 vehicles, traffic, enemies or quests. What is left open is in [`todo/multiplayer.md`](todo/multiplayer.md).
@@ -47,7 +47,7 @@ own `WORLD_ORIGIN`, and two players in one room can have booted onto different o
 Everything below rides the one `client-state` frame, so the 8-a-second budget does not grow.
 
 - **Seats.** One player drives; the others sit in seats numbered from 1, a pair to a row behind
-  the driver (`vehicleSeats.ts`). Capacity follows the vehicle: sedan 4, winnebago 6,
+  the driver (`vehicleSeats.ts`). Capacity follows the vehicle: sedan 4, RV 6,
   helicopter 4, airplane 2, and the scattered cars by length (under 5 m 4, under 9 m 6,
   longer 10). A passenger walks up to a driven vehicle and presses E; the claim is `s: {o, i}`
   (driver's id, seat) on its own state. Nobody decides a contested seat: every page applies

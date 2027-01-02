@@ -144,7 +144,7 @@ const BUILT_LANDUSE: ReadonlySet<string> = new Set([
 
 /** How far a built landuse polygon's colour goes toward the city's grey, at the density
  * where it stands. Not the whole way: a block's yard still reads apart from the street. */
-const BUILT_LANDUSE_GREYING = 0.7;
+const BUILT_LANDUSE_GREYING = 0.55;
 
 /** How much of the city the ground takes on at a density, 0..1. */
 export function cityShare(density: number): number {

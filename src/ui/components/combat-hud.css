@@ -38,3 +38,22 @@
 }
 /* Out of ammunition: the one other thing in the strip that takes a colour. */
 .combat-weapon.is-empty { color: #ff6a5a; border-color: #d8322a; }
+
+/* Through the scope: a round of clear glass in the middle of the screen, black round it, and
+   a cross. Under the rest of the HUD, whose buttons have to be seen to be pressed. */
+.combat-scope {
+  --scope-r: min(44vw, 44vh);
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background:
+    linear-gradient(#0a0a0a, #0a0a0a) center / 1px calc(var(--scope-r) * 2) no-repeat,
+    linear-gradient(#0a0a0a, #0a0a0a) center / calc(var(--scope-r) * 2) 1px no-repeat,
+    linear-gradient(#0a0a0a, #0a0a0a) center calc(50% + var(--scope-r) * .72) / 5px calc(var(--scope-r) * .56) no-repeat,
+    linear-gradient(#0a0a0a, #0a0a0a) calc(50% - var(--scope-r) * .72) center / calc(var(--scope-r) * .56) 5px no-repeat,
+    linear-gradient(#0a0a0a, #0a0a0a) calc(50% + var(--scope-r) * .72) center / calc(var(--scope-r) * .56) 5px no-repeat,
+    radial-gradient(circle at center, transparent calc(var(--scope-r) * .9), rgba(4, 5, 6, .55) calc(var(--scope-r) * .97), #040506 var(--scope-r));
+}
+/* A phone on its side is so low that the strip would lie across the cross. */
+.combat-scope + .combat-hud { bottom: max(10px, env(safe-area-inset-bottom)); }

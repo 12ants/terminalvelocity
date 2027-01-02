@@ -12,6 +12,7 @@ const ACTION: Record<ItemKind, string | null> = {
   weapon: 'Draw',
   ammo: null,
   fuel: 'Pour',
+  material: null,
   key: null,
 };
 
@@ -24,7 +25,7 @@ function formatGps(lngLat: LngLat): string {
 }
 
 /**
- * Bottom-docked inventory tray: twelve slots, weapon ammo counters, click-to-draw weapons,
+ * Bottom-docked inventory tray: every slot, weapon ammo counters, click-to-draw weapons,
  * phone shortcut, live GPS coordinates, and the building info toggle.
  */
 export function InventoryPanel({

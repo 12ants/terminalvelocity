@@ -5,14 +5,16 @@
  * - a stalker creeps up behind and stands stock still while looked at, until it is near, or
  *   has been stared at long enough, and rushes; it slips away after a hit;
  * - a wolf wanders on its own business, goes for a walker who comes near or hurts it, backs
- *   off after a bite, and runs for good once badly hurt.
+ *   off after a bite, and runs for good once badly hurt;
+ * - a hazmat man walks his round, and once he has seen the walker, or been hurt, comes on
+ *   without a pause until he is left well behind.
  *
  * Each says which way it wants to go and how fast; enemies.ts does the moving. Chance comes
  * from the enemy's id and its count of choices, so a tick needs no random source.
  */
 import type { Enemy, EnemyTarget } from './enemies';
 
-export type EnemyMood = 'hunt' | 'stalk' | 'watched' | 'rush' | 'roam' | 'away';
+export type EnemyMood = 'hunt' | 'stalk' | 'watched' | 'rush' | 'roam' | 'away' | 'stomp' | 'wail' | 'stunned';
 
 export const STALKER = {
   creep: 3.4,
@@ -41,6 +43,15 @@ export const WOLF = {
   flees: 0.45,
   /** Metres from the walker past which its wandering leans back, to be met at all. */
   strays: 45,
+} as const;
+
+export const HAZMAT = {
+  walk: 1.3,
+  /** Faster than a walk, and outrun at a run. */
+  run: 3.6,
+  notice: 17,
+  loseRange: 38,
+  strays: 40,
 } as const;
 
 /** Radians a zombie weaves either side of its way. */
@@ -84,11 +95,12 @@ export function thinkAtNight(enemy: Enemy, target: EnemyTarget, bearing: number,
     if (!near) out.heading += Math.sin(now * 0.9 + enemy.id * 2.1) * WEAVE;
     return out;
   }
+  const ways = enemy.kind === 'hazmat' ? HAZMAT : WOLF;
   if (enemy.mood === 'away') {
     out.heading = bearing + Math.PI + (enemy.id % 2 ? 0.5 : -0.5);
     out.closing = false;
-    out.speed = enemy.kind === 'wolf' ? WOLF.run : STALKER.away;
-    if (now >= enemy.moodUntil) turnTo(enemy, enemy.kind === 'wolf' ? 'roam' : 'stalk', now);
+    out.speed = enemy.kind === 'stalker' ? STALKER.away : ways.run;
+    if (now >= enemy.moodUntil) turnTo(enemy, enemy.kind === 'stalker' ? 'stalk' : 'roam', now);
     return out;
   }
   if (enemy.kind === 'stalker') {
@@ -105,20 +117,20 @@ export function thinkAtNight(enemy: Enemy, target: EnemyTarget, bearing: number,
     return out;
   }
   if (enemy.mood === 'rush') {
-    if (distance > WOLF.loseRange) turnTo(enemy, 'roam', now);
-    out.speed = WOLF.run;
+    if (distance > ways.loseRange) turnTo(enemy, 'roam', now);
+    out.speed = ways.run;
     return out;
   }
-  if (distance < WOLF.notice) turnTo(enemy, 'rush', now);
+  if (distance < ways.notice) turnTo(enemy, 'rush', now);
   else if (now >= enemy.moodUntil) {
     enemy.choices += 1;
     enemy.moodUntil = now + 3 + roll(enemy, 1) * 6;
-    enemy.roamHeading = distance > WOLF.strays ? bearing + (roll(enemy, 2) - 0.5) * 2 : roll(enemy, 2) * Math.PI * 2;
+    enemy.roamHeading = distance > ways.strays ? bearing + (roll(enemy, 2) - 0.5) * 2 : roll(enemy, 2) * Math.PI * 2;
   }
   // Every third choice or so is to stand and look about.
   const standing = roll(enemy, 3) < 0.3;
   out.heading = standing ? enemy.heading : enemy.roamHeading;
-  out.speed = standing ? 0 : WOLF.walk;
+  out.speed = standing ? 0 : ways.walk;
   out.closing = false;
   return out;
 }
@@ -132,5 +144,5 @@ export function afterHitting(enemy: Enemy, now: number): void {
 /** After taking one and living. */
 export function afterHurt(enemy: Enemy, now: number): void {
   if (enemy.kind === 'wolf' && enemy.hp <= enemy.maxHp * WOLF.flees) turnTo(enemy, 'away', Infinity);
-  else if ((enemy.kind === 'stalker' || enemy.kind === 'wolf') && enemy.mood !== 'away') turnTo(enemy, 'rush', now);
+  else if (enemy.kind !== 'zombie' && enemy.kind !== 'bearman' && enemy.mood !== 'away') turnTo(enemy, 'rush', now);
 }

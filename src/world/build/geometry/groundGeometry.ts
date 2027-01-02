@@ -116,31 +116,31 @@ export function groundMaterial(
  * meadow before it at the same tone.
  */
 const LANDUSE_COLORS: Record<string, number> = {
-  park: 0x799360, garden: 0x778e63, grass: 0x7f9362, meadow: 0x829562, grassland: 0x859460,
-  flowerbed: 0x768f5b, shrubbery: 0x617e57,
-  forest: 0x587759, wood: 0x5a785a, scrub: 0x657e5b, heath: 0x7f826a,
-  recreation_ground: 0x7a9062, village_green: 0x7c9364, dog_park: 0x7b9163,
-  cemetery: 0x727e70, grave_yard: 0x727e70, allotments: 0x808d63,
-  orchard: 0x798f58, vineyard: 0x828f5b, farmland: 0x918f67, farmyard: 0x878273,
-  pitch: 0x6b846b, track: 0x837668, golf_course: 0x75915e, playground: 0xb8a57e,
+  park: 0x739656, garden: 0x70915a, grass: 0x7c985a, meadow: 0x829b59, grassland: 0x869859,
+  flowerbed: 0x6f9352, shrubbery: 0x577e4d,
+  forest: 0x4c7350, wood: 0x4e7552, scrub: 0x5e7d54, heath: 0x7d8364,
+  recreation_ground: 0x76945a, village_green: 0x78965c, dog_park: 0x77935b,
+  cemetery: 0x6b7e68, grave_yard: 0x6b7e68, allotments: 0x7f915d,
+  orchard: 0x749152, vineyard: 0x809255, farmland: 0x959160, farmyard: 0x8c826e,
+  pitch: 0x628862, track: 0x917460, golf_course: 0x6e9456, playground: 0xc2ab7e,
   swimming_pool: 0x3b9ab2,
-  stadium: 0x778073, sports_centre: 0x778073,
-  wetland: 0x66796c, marsh: 0x66796c, sand: 0xa39a79, beach: 0xa69d7d,
-  bare_rock: 0x84837e, rock: 0x84837e, scree: 0x83817c, quarry: 0x847f77, brownfield: 0x838076,
-  bog: 0x66796c, swamp: 0x66796c,
-  residential: 0x85867d, suburb: 0x85867d, neighbourhood: 0x85867d, quarter: 0x85867d,
-  commercial: 0x84807b, retail: 0x86807b,
-  industrial: 0x807f7b, railway: 0x797a77, military: 0x808073,
-  school: 0x85867d, kindergarten: 0x85867d, university: 0x85867d, college: 0x85867d,
-  education: 0x85867d, hospital: 0x888480,
-  cemetery_wall: 0x727e70, ice: 0xb6c1c4, glacier: 0xb6c1c4,
+  stadium: 0x72806e, sports_centre: 0x72806e,
+  wetland: 0x5d7867, marsh: 0x5d7867, sand: 0xb0a27a, beach: 0xb4a67f,
+  bare_rock: 0x83827d, rock: 0x83827d, scree: 0x817f7a, quarry: 0x877f73, brownfield: 0x857f72,
+  bog: 0x5d7867, swamp: 0x5d7867,
+  residential: 0x87877c, suburb: 0x87877c, neighbourhood: 0x87877c, quarter: 0x87877c,
+  commercial: 0x8a8278, retail: 0x8e8378,
+  industrial: 0x7b7c7a, railway: 0x737574, military: 0x7d7f71,
+  school: 0x88877a, kindergarten: 0x88877a, university: 0x88877a, college: 0x88877a,
+  education: 0x88877a, hospital: 0x8b8680,
+  cemetery_wall: 0x6b7e68, ice: 0xb6c1c4, glacier: 0xb6c1c4,
 };
 
-const NEUTRAL_LANDUSE_COLOR = 0x7a886f;
+const NEUTRAL_LANDUSE_COLOR = 0x788a6a;
 
-/** Very small deterministic shade drift per polygon so adjacent parcels stay unified
- * rather than breaking into sharp quilt seams. */
-const LANDUSE_TINT_RANGE = 0.015;
+/** Small deterministic shade drift per polygon so adjacent parcels stay unified
+ * while still reading as distinct yards and clearings. */
+const LANDUSE_TINT_RANGE = 0.025;
 
 export function landuseColor(area: WorldArea): THREE.Color {
   const named = area.cover !== undefined && LANDUSE_COLORS[area.cover] !== undefined ? area.cover : area.kind;

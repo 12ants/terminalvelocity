@@ -107,11 +107,14 @@ export const USER_SETTINGS_STORAGE_KEY = 'terminalvelocity:user-settings';
  * - Before 1: a stopped clock is read as running. Setting the hour stops the clock, so one
  *   touch of the slider had left every later session standing at midnight. One stopped since
  *   stays stopped.
- * - Before 2: the names over nearby places are read as off and the dev tools button as on
- *   screen, the defaults since. Every save holds every setting, so a changed default reaches
- *   nobody who has played before without this.
+ * - Before 2: the names over nearby places are read as off, the default since. Every save
+ *   holds every setting, so a changed default reaches nobody who has played before without
+ *   this.
+ * - Before 3: the inventory and dev tools buttons are taken off the screen, where they stood
+ *   by default. The others were the player's own choice and stay.
+ * - Before 4: the objectives button is put on the screen, where it stands by default since.
  */
-export const USER_SETTINGS_REVISION = 2;
+export const USER_SETTINGS_REVISION = 4;
 
 export function normalizeUserSettings(raw: unknown): UserSettings {
   if (typeof raw !== 'object' || raw === null) return { ...DEFAULT_USER_SETTINGS };
@@ -151,10 +154,9 @@ export function loadUserSettings(storage: Pick<Storage, 'getItem'>): UserSetting
     const stamp = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>).revision : undefined;
     const revision = typeof stamp === 'number' && Number.isFinite(stamp) ? stamp : 0;
     if (revision < 1) settings.autoTimeOfDay = DEFAULT_USER_SETTINGS.autoTimeOfDay;
-    if (revision < 2) {
-      settings.showNearby = DEFAULT_USER_SETTINGS.showNearby;
-      settings.quickMenu = withQuickMenuEntry(settings.quickMenu, 'devtools', true);
-    }
+    if (revision < 2) settings.showNearby = DEFAULT_USER_SETTINGS.showNearby;
+    if (revision < 3) settings.quickMenu = settings.quickMenu.filter((id) => id !== 'inventory' && id !== 'devtools');
+    if (revision < 4) settings.quickMenu = withQuickMenuEntry(settings.quickMenu, 'objectives', true);
     return settings;
   } catch {
     return { ...DEFAULT_USER_SETTINGS };

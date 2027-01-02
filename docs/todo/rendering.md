@@ -223,8 +223,11 @@ a `logs/` entry.
   - **Stripes and plots follow a smallest enclosing rectangle**, arbitrary for an L-shaped
     golf course; allotment plots are a grid, not the mapped plots.
   - **Trees go by class, not cover**: scrub could have bushes, a meadow taller tufts.
-- Grass (2026-12-27, `logs/2026-12-27-grass-that-costs-what-is-seen.md`). Open from it:
-  - **Not timed on a phone**, the wide areas least of all.
+- Grass (2026-12-27, `logs/2026-12-27-grass-that-costs-what-is-seen.md`; 2026-12-28,
+  `logs/2026-12-28-grass-like-breath-of-the-wild.md`). Open from it:
+  - **Not timed on a phone**, and the field costs far more than the small circle did.
+  - **The field ends 16 m out**: the ground past it is muted on purpose, so its edge shows in
+    open country.
   - **Only the player parts it**: horses and animals stand in it as it is.
   - **Trees stand still in the wind.** The crowns could sway with the same uniforms.
   - **A new street layer asks every patch again** for its pavements; only those near a pavement

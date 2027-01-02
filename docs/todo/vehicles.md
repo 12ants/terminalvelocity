@@ -41,18 +41,18 @@ a `logs/` entry.
 - Ambient cars are seeded deterministically per 80 m cell, so no persistence is needed; a
   street refills with the same cars after a reload.
 
-## Winnebago
+## RV
 
-- Walking the cabin while it moves. Needs someone, or something, at the wheel.
-- The cupboards, the wardrobe and the bed are furniture, not places: nothing in the cabin
-  can be used or sat on but the driver's seat.
-- The control legend reads DRIVE while the cabin is walked; it wants a cabin row.
+- Walking the cabin or the roof while it moves. Needs someone, or something, at the wheel.
+- The bed, the sofa and the roof's chairs are furniture: nothing can be sat or slept on but
+  the driver's seat.
+- Weapons are not drawn aboard, so nothing can be shot from the roof.
+- The locker is one for all RVs, and is not shared between players.
+- The starting stock, the recipes and how often scrap and cloth turn up are first guesses.
 - A spawn does not look for street furniture under where it lands, so a long vehicle can
   be parked onto a lamp post and tipped by it. True of all four; worst for this one.
 - The bus's lifecycle puts the player back on foot as it reaches `waiting`, which takes
   them out of any spawned vehicle entered in the seconds before.
-- `1974WinnebagoChieftainRV2.glb` in `12ants/models` is a second motorhome, not wired in.
-
 
 ## Auto drive (2026-12-12)
 

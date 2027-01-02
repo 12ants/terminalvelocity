@@ -13,8 +13,11 @@
   pointer-events: none;
 }
 .quick-button { position: relative; pointer-events: auto; filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); }
-.quick-button, .quick-button:hover, .quick-button:focus-visible { color: var(--game-ui-text); }
-.quick-button[aria-pressed="true"] { color: #5ce0ff; }
+/* Under .quick-menu to win over .corner-button's dimmer colour, whichever sheet loads last. */
+.quick-menu .quick-button { color: var(--game-ui-text); }
+.quick-menu .quick-button[aria-pressed="true"] { color: #5ce0ff; }
+
+.quick-button .hud-badge { position: absolute; top: 3px; right: 3px; margin: 0; }
 
 /* What opens at the right edge stands beside the column, so its buttons still work, and
    show what is being switched on in the menu. */

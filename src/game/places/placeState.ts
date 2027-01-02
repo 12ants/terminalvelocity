@@ -194,10 +194,12 @@ const GUN_CHANCE: Partial<Record<PlaceKind, Partial<Record<PlaceSpotKind, { item
   shop: { till: { item: 'pistol', chance: 0.15 } },
   diner: { kitchen: { item: 'shotgun', chance: 0.25 } },
 };
-/** Spots that can hold ammunition, and the chances of rounds, and else of shells. */
+/** Spots that can hold ammunition, and the chances of rounds, and else of shells, and else of
+ * something for the AK-47. */
 const AMMO_SPOTS: ReadonlySet<PlaceSpotKind> = new Set(['till', 'kitchen', 'shelves']);
 const ROUNDS_CHANCE = 0.3;
 const SHELLS_CHANCE = 0.2;
+const RIFLE_ROUNDS_CHANCE = 0.1;
 
 const GUN_LOOT = {
   pistol: {
@@ -229,6 +231,9 @@ export function spotLoot(id: string, kind: PlaceKind, spot: PlaceSpot): { stacks
   }
   if (ammo < ROUNDS_CHANCE + SHELLS_CHANCE) {
     return { stacks: [{ item: 'shotgun-shells', count: 4 + Math.floor(count * 5) }], line: 'A handful of shotgun shells.' };
+  }
+  if (ammo < ROUNDS_CHANCE + SHELLS_CHANCE + RIFLE_ROUNDS_CHANCE) {
+    return { stacks: [{ item: 'rifle-rounds', count: 15 + Math.floor(count * 16) }], line: 'A magazine, taped to the underside. For an AK-47.' };
   }
   return null;
 }
@@ -264,12 +269,28 @@ export function gasLoot(id: string, kind: PlaceKind, spot: PlaceSpot, layout: Pl
   return { stacks: [{ item: 'gas-can', count: 1 }], line: 'A gas can on the bottom shelf. It sloshes.' };
 }
 
+/** The chance of something for an RV's workbench on the shelves, a station's being half
+ * workshop, and of cloth in a kitchen. */
+const SCRAP_CHANCE: Record<PlaceKind, number> = { fuel: 0.6, shop: 0.25, diner: 0.15 };
+const CLOTH_CHANCE = 0.3;
+
+/** What there is to make things of in a spot, as fixed as the rest. */
+export function partsLoot(id: string, kind: PlaceKind, spot: PlaceSpot): { stacks: ItemStack[]; line: string } | null {
+  const roll = hash(`${id}:${spot.id}`, 13);
+  const count = hash(`${id}:${spot.id}`, 14);
+  if (spot.kind === 'shelves' && roll < SCRAP_CHANCE[kind]) {
+    return { stacks: [{ item: 'scrap', count: 2 + Math.floor(count * 3) }], line: 'Pipe, brackets, a tin of screws. Worth keeping.' };
+  }
+  if ((spot.kind === 'shelves' || spot.kind === 'kitchen') && roll > 1 - CLOTH_CHANCE) {
+    return { stacks: [{ item: 'cloth', count: 1 + Math.floor(count * 3) }], line: 'Clean towels, still folded.' };
+  }
+  return null;
+}
+
 /** Everything a spot holds besides its place's find. */
 function spotHoldings(id: string, kind: PlaceKind, spot: PlaceSpot, layout: PlaceLayout) {
-  const gas = gasLoot(id, kind, spot, layout);
-  const loot = spotLoot(id, kind, spot);
-  if (!gas || !loot) return gas ?? loot;
-  return { stacks: [...gas.stacks, ...loot.stacks], line: `${gas.line} ${loot.line}` };
+  const held = [gasLoot(id, kind, spot, layout), spotLoot(id, kind, spot), partsLoot(id, kind, spot)].filter((loot) => loot !== null);
+  return held.length ? { stacks: held.flatMap(({ stacks }) => stacks), line: held.map(({ line }) => line).join(' ') } : null;
 }
 
 /** Puts what was found in the player's pockets, all of it or none: whether it went in. */

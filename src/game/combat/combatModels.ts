@@ -17,7 +17,10 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import { gltfLoader } from '@/game/gltfLoaders';
 import { ENEMY, ENEMY_SPECS, type Enemy, type EnemyMoveState } from './enemies';
 import { createNightModels } from './nightModels';
-import type { WeaponKind } from './weapons';
+import { createBlastModels } from './blastModels';
+import type { Projectile } from './explosives';
+import { WARHEAD_AT, weaponGeometry, type ShapeName } from './weaponShapes';
+import { WEAPONS, type WeaponKind } from './weapons';
 
 const FLASH_COLOUR = new THREE.Color(1, 1, 1);
 /** Subtle self-lit lift on Bearman's lit material so it reads on an unlit night street
@@ -155,8 +158,56 @@ const GUN_HAND = new THREE.Vector3(-0.42, 1.22, 0.3);
 const WEAPON_SCALE = 1.35;
 /** Radians a gun is turned out to the right of straight ahead. */
 const GUN_TURN_OUT = -0.3;
+/** Where the ones not held at GUN_HAND are: the launcher lies along the shoulder, the saw
+ * hangs from both hands. */
+const HELD_AT: Partial<Record<WeaponKind, THREE.Vector3>> = {
+  rifle: new THREE.Vector3(-0.32, 1.2, 0.24),
+  sniper: new THREE.Vector3(-0.32, 1.22, 0.24),
+  launcher: new THREE.Vector3(-0.3, 1.42, 0.12),
+  grenade: new THREE.Vector3(-0.36, 1.16, 0.32),
+  chainsaw: new THREE.Vector3(-0.32, 0.98, 0.34),
+};
+/** Where the hands go on each, in its own frame before it is drawn a size up. One without a
+ * left is held in the right alone. */
+const GRIPS: Record<WeaponKind, { right: Triple; left?: Triple }> = {
+  crowbar: { right: [0, 0, 0] },
+  pistol: { right: [0, -0.05, -0.02] },
+  shotgun: { right: [0, -0.03, -0.06], left: [0, -0.05, 0.2] },
+  rifle: { right: [0, -0.06, -0.03], left: [0, -0.03, 0.27] },
+  sniper: { right: [0, -0.06, -0.08], left: [0, -0.04, 0.22] },
+  launcher: { right: [0, -0.03, 0.08], left: [0, 0.02, 0.26] },
+  grenade: { right: [0, -0.045, -0.02] },
+  chainsaw: { right: [0, 0.04, -0.2], left: [0.03, 0.14, 0.05] },
+};
+type Triple = readonly [number, number, number];
+/** Seconds a throw's arm takes to come over, and before the next grenade is in the hand. */
+const THROW_SECONDS = 0.22;
+const NEXT_GRENADE_SECONDS = 0.6;
+/** The saw shakes: metres, and radians a second. Still for longer than its cooldown is long
+ * and it has been let go. */
+const SAW_SHAKE = 0.007;
+const SAW_SHAKE_RATE = 190;
+const SAW_RUNNING_SECONDS = 0.14;
+/** Seconds after a shot that the next rocket is in the tube. */
+const RELOAD_SECONDS = 1.1;
+/** Rockets, and grenades, drawn in the air at once: more than their cooldowns allow. */
+const FLYING = 5;
+/** Seconds a rocket or a grenade takes to come from the muzzle it is drawn leaving onto the
+ * line it really flies. */
+const LEAVING_TAU = 0.12;
+/** From the muzzle to the back of the tube, as seconds of the rocket's flight. */
+const BACK_OF_TUBE = 0.03;
+/** Radians a second a grenade tumbles. */
+const TUMBLE = 11;
 /** Seconds a crowbar swing takes from over the shoulder to the follow-through. */
 export const SWING_SECONDS = 0.28;
+
+export interface WeaponGrips {
+  right: THREE.Vector3;
+  left: THREE.Vector3;
+  /** Whether the left hand is on it. */
+  both: boolean;
+}
 
 export interface CombatModels {
   /** Everything drawn in the world: added to the scene once. */
@@ -169,12 +220,24 @@ export interface CombatModels {
   /** Holds the weapon at `at` in the walker's frame, pointed `yaw` left and `pitch` up, for
    * a body whose arm has gone somewhere (a rider's); null puts it back at the walker's side. */
   hold(at: { x: number; y: number; z: number } | null, yaw?: number, pitch?: number): void;
-  /** The weapon in hand, mid-swing or flashing if it has just been used. */
-  drawWeapon(kind: WeaponKind | null, now: number, lastAttackAt: number): void;
+  /** The weapon in hand, mid-swing or flashing if it has just been used. `loaded` is whether
+   * there is anything left to fire from it. */
+  drawWeapon(kind: WeaponKind | null, now: number, lastAttackAt: number, loaded?: boolean): void;
+  /** Where the hands are on what `drawWeapon` last drew, in the walker's frame: false with
+   * nothing in them. `left` is null for a weapon held in one. */
+  grips(out: WeaponGrips): boolean;
   addTracer(from: THREE.Vector3, to: THREE.Vector3, now: number): void;
   addPuff(at: THREE.Vector3, colour: THREE.ColorRepresentation, now: number): void;
-  /** Tracers and puffs at `now`. */
-  drawEffects(now: number): void;
+  /** An explosion that reaches `radius` metres. */
+  addBlast(at: THREE.Vector3, radius: number, now: number): void;
+  /** The smoke a rocket in flight leaves this tick. */
+  addTrail(rocket: Projectile, now: number): void;
+  /** What comes out of the back of the launcher, fired from `muzzle` along `velocity`. */
+  addBackblast(muzzle: THREE.Vector3, velocity: THREE.Vector3, now: number): void;
+  /** Tracers, puffs and blasts at `now`. */
+  drawEffects(now: number, camera: THREE.Camera): void;
+  /** Rockets and grenades on their way. */
+  drawProjectiles(projectiles: readonly Projectile[], now: number): void;
   /** Ammunition lying where enemies died, bobbing and turning on the clock. */
   drawPickups(pickups: readonly { x: number; y: number; z: number; droppedAt: number }[], now: number): void;
   /** The ring where a shot would land, facing the camera; `lockColour` when it is on an
@@ -237,12 +300,34 @@ export function createCombatModels(): CombatModels {
   shotgun.add(part(0.05, 0.07, 0.32, wood, 0, -0.02, -0.2));
   shotgun.add(part(0.045, 0.05, 0.62, gunmetal, 0, 0.03, 0.25));
   shotgun.add(part(0.05, 0.05, 0.18, wood, 0, -0.02, 0.2));
+  const painted = own(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.25 }));
+  const shapes = new Map<ShapeName, THREE.BufferGeometry>();
+  const shaped = (name: ShapeName) => {
+    let geometry = shapes.get(name);
+    if (!geometry) shapes.set(name, geometry = own(weaponGeometry(name)));
+    const mesh = new THREE.Mesh(geometry, painted);
+    mesh.castShadow = true;
+    return mesh;
+  };
+  const inHand = (name: ShapeName) => new THREE.Group().add(shaped(name));
+  const launcher = inHand('launcher');
+  const warhead = shaped('rocket');
+  warhead.position.copy(WARHEAD_AT);
+  launcher.add(warhead);
   const muzzles: Record<WeaponKind, THREE.Vector3> = {
+    rifle: new THREE.Vector3(0, 0.024, 0.76),
+    sniper: new THREE.Vector3(0, 0.042, 0.99),
+    launcher: new THREE.Vector3(0, 0.06, 0.6),
+    grenade: new THREE.Vector3(0, 0, 0),
+    chainsaw: new THREE.Vector3(0, 0, 0.66),
     crowbar: new THREE.Vector3(0, 0.7, 0),
     pistol: new THREE.Vector3(0, 0.02, 0.16),
     shotgun: new THREE.Vector3(0, 0.03, 0.57),
   };
-  const pivots: Record<WeaponKind, THREE.Group> = { crowbar, pistol, shotgun };
+  const pivots: Record<WeaponKind, THREE.Group> = {
+    crowbar, pistol, shotgun, launcher,
+    rifle: inHand('rifle'), sniper: inHand('sniper'), grenade: inHand('grenade'), chainsaw: inHand('chainsaw'),
+  };
   for (const pivot of Object.values(pivots)) {
     pivot.visible = false;
     pivot.scale.setScalar(WEAPON_SCALE);
@@ -255,6 +340,20 @@ export function createCombatModels(): CombatModels {
   const flash = new THREE.Mesh(own(new THREE.OctahedronGeometry(0.09)), flashMaterial);
   flash.visible = false;
   hand.add(flash);
+
+  const flying = (name: ShapeName) => Array.from({ length: FLYING }, () => {
+    const mesh = shaped(name);
+    mesh.scale.setScalar(WEAPON_SCALE);
+    mesh.visible = false;
+    group.add(mesh);
+    return mesh;
+  });
+  const inTheAir = { rocket: flying('rocket'), grenade: flying('grenade') };
+  const blasts = createBlastModels();
+  group.add(blasts.mesh);
+  /** Where one is drawn: on its line, or still on its way there from the muzzle. */
+  const seenAt = ({ position: at, drawnFrom, bornAt }: Projectile, now: number, out: THREE.Vector3) => out
+    .copy(at).addScaledVector(drawnFrom, Math.exp(-Math.max(0, now - bornAt) / LEAVING_TAU));
 
   // --- Tracers: one line-segment buffer, two vertices per tracer. ------------------------
   const tracerPositions = new Float32Array(TRACERS * 2 * 3);
@@ -316,6 +415,7 @@ export function createCombatModels(): CombatModels {
   const scale = new THREE.Vector3();
   const euler = new THREE.Euler();
   const colour = new THREE.Color();
+  let inHands: WeaponKind | null = null;
   let held = false;
   const heldAt = new THREE.Vector3();
   let heldYaw = 0;
@@ -392,12 +492,14 @@ export function createCombatModels(): CombatModels {
       heldPitch = pitch;
     },
 
-    drawWeapon(kind, now, lastAttackAt) {
+    drawWeapon(kind, now, lastAttackAt, loaded = true) {
       for (const [name, pivot] of Object.entries(pivots) as Array<[WeaponKind, THREE.Group]>) {
         pivot.visible = name === kind;
       }
       flash.visible = false;
+      inHands = kind;
       if (!kind) return;
+      const spec = WEAPONS[kind];
       const pivot = pivots[kind];
       const since = now - lastAttackAt;
       if (kind === 'crowbar') {
@@ -414,20 +516,51 @@ export function createCombatModels(): CombatModels {
         );
         return;
       }
-      pivot.position.copy(held ? heldAt : GUN_HAND);
+      pivot.position.copy(held ? heldAt : HELD_AT[kind] ?? GUN_HAND);
+      if (kind === 'grenade') {
+        // Over the shoulder and gone; the next one is in the hand a moment later.
+        const over = since >= 0 && since < THROW_SECONDS ? since / THROW_SECONDS : 0;
+        pivot.visible = loaded && !(since >= THROW_SECONDS * 0.6 && since < NEXT_GRENADE_SECONDS);
+        pivot.position.y += Math.sin(over * Math.PI) * 0.45;
+        pivot.position.z += over * 0.35;
+        pivot.rotation.set(over * 2, held ? heldYaw : 0, 0, 'YXZ');
+        return;
+      }
+      if (kind === 'chainsaw') {
+        const running = since >= 0 && since < SAW_RUNNING_SECONDS;
+        if (running) {
+          pivot.position.x += Math.sin(now * SAW_SHAKE_RATE) * SAW_SHAKE;
+          pivot.position.y += Math.sin(now * SAW_SHAKE_RATE * 1.31) * SAW_SHAKE;
+        }
+        // Held out level while it cuts, hung nose down while it does not.
+        pivot.rotation.set(running ? -heldPitch * Number(held) : 0.4, held ? heldYaw : GUN_TURN_OUT * 0.4, 0, 'YXZ');
+        return;
+      }
+      if (kind === 'launcher') warhead.visible = loaded && !(since >= 0 && since < RELOAD_SECONDS);
       // A kick up on firing that settles in a tenth of a second. Turned a little out to
       // the right: pointed straight away from a camera behind the walker, a gun is only its
       // own back end.
-      const kick = since >= 0 && since < 0.1 ? (1 - since / 0.1) * (kind === 'shotgun' ? 0.35 : 0.2) : 0;
+      const kick = since >= 0 && since < 0.1 ? (1 - since / 0.1) * (spec.kind === 'melee' ? 0 : spec.kick) : 0;
       if (held) pivot.rotation.set(-kick - heldPitch, heldYaw, 0, 'YXZ');
       else pivot.rotation.set(-kick, GUN_TURN_OUT, 0, 'YXZ');
       if (since >= 0 && since < MUZZLE_FLASH_SECONDS) {
         pivot.updateMatrix();
         flash.position.copy(muzzles[kind]).applyMatrix4(pivot.matrix);
         flash.rotation.set(since * 40, since * 25, 0);
-        flash.scale.setScalar(kind === 'shotgun' ? 1.6 : 1);
+        flash.scale.setScalar(kind === 'pistol' ? 1 : kind === 'rifle' ? 1.2 : 1.6);
         flash.visible = true;
       }
+    },
+
+    grips(out) {
+      if (!inHands) return false;
+      const { right, left } = GRIPS[inHands];
+      const pivot = pivots[inHands];
+      pivot.updateMatrix();
+      out.right.set(...right).applyMatrix4(pivot.matrix);
+      out.both = left !== undefined;
+      if (left) out.left.set(...left).applyMatrix4(pivot.matrix);
+      return true;
     },
 
     addTracer(from, to, now) {
@@ -442,7 +575,46 @@ export function createCombatModels(): CombatModels {
       puffs[slot] = { bornAt: now, at: at.clone(), colour: new THREE.Color(puffColour) };
     },
 
-    drawEffects(now) {
+    addBlast: (at, radius, now) => blasts.addBlast(at, radius, now),
+
+    addTrail(rocket, now) {
+      seenAt(rocket, now, position);
+      // Behind its tail, and carried on a little by what it came out of.
+      scale.copy(rocket.velocity).multiplyScalar(0.03);
+      blasts.addTrail(position, scale, 0.45, now);
+    },
+
+    addBackblast(muzzle, velocity, now) {
+      // Kept near the tube: the camera is behind the walker, and is not to be smoked out.
+      for (let i = 1; i <= 3; i += 1) {
+        position.copy(muzzle).addScaledVector(velocity, -BACK_OF_TUBE);
+        scale.copy(velocity).multiplyScalar(-0.012 * i);
+        blasts.addTrail(position, scale, 0.22 + i * 0.05, now);
+      }
+    },
+
+    drawProjectiles(projectiles, now) {
+      const drawn = { rocket: 0, grenade: 0 };
+      for (const projectile of projectiles) {
+        const mesh = inTheAir[projectile.kind][drawn[projectile.kind]];
+        if (!mesh) continue;
+        drawn[projectile.kind] += 1;
+        mesh.visible = true;
+        seenAt(projectile, now, mesh.position);
+        const { x, y, z } = projectile.velocity;
+        const flat = Math.hypot(x, z);
+        const age = now - projectile.bornAt;
+        if (projectile.kind === 'rocket') mesh.rotation.set(-Math.atan2(y, flat), Math.atan2(x, z), age * 9, 'YXZ');
+        // Lying still it has stopped tumbling, wherever that left it.
+        else if (flat + Math.abs(y) > 0) mesh.rotation.set(age * TUMBLE, Math.atan2(x, z), age * TUMBLE * 0.4, 'YXZ');
+      }
+      for (const kind of ['rocket', 'grenade'] as const) {
+        for (let i = drawn[kind]; i < FLYING; i += 1) inTheAir[kind][i].visible = false;
+      }
+    },
+
+    drawEffects(now, camera) {
+      blasts.draw(now, camera);
       let streaks = 0;
       for (let i = 0; i < TRACERS; i += 1) {
         const tracer = tracers[i];
@@ -518,6 +690,7 @@ export function createCombatModels(): CombatModels {
       }
       bearmanSlots.length = 0;
       night.dispose();
+      blasts.dispose();
       group.removeFromParent();
       hand.removeFromParent();
       puffMeshes.dispose();

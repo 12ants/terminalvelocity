@@ -472,8 +472,8 @@ const TREE_RAIN_SHINE = 0.12;
  * for the renderer to change between where there are four. */
 export function createTreeMaterials(): TreeMaterials {
   return {
-    crown: rainedOn(new THREE.MeshStandardMaterial({ roughness: 0.92, vertexColors: true }), TREE_RAIN_SHINE),
-    trunk: rainedOn(new THREE.MeshStandardMaterial({ roughness: 0.95 }), TREE_RAIN_SHINE),
+    crown: rainedOn(new THREE.MeshStandardMaterial({ roughness: 0.92, vertexColors: true, flatShading: true }), TREE_RAIN_SHINE),
+    trunk: rainedOn(new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true }), TREE_RAIN_SHINE),
     // Unlit: it only takes light away, by day and under a lamp alike.
     roots: applyGroundShadePull(new THREE.MeshBasicMaterial({
       color: 0x0c0a06, vertexColors: true, transparent: true, opacity: 0.34, depthWrite: false,
@@ -481,9 +481,9 @@ export function createTreeMaterials(): TreeMaterials {
     woodShade: stretchedFromLight(applyGroundShadePull(new THREE.MeshBasicMaterial({
       color: 0x0c0a06, vertexColors: true, transparent: true, opacity: 0.44, depthWrite: false,
     }))),
-    undergrowth: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true }), TREE_RAIN_SHINE),
-    far: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true }), TREE_RAIN_SHINE),
-    farFading: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true }), TREE_RAIN_SHINE),
+    undergrowth: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), TREE_RAIN_SHINE),
+    far: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), TREE_RAIN_SHINE),
+    farFading: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), TREE_RAIN_SHINE),
     // Both sides: the model has no underside, and one can stand beneath these.
     low: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), TREE_RAIN_SHINE),
   };

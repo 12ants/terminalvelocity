@@ -35,6 +35,9 @@ export interface RiderRig {
   release(): void;
   /** Bends the body to `pose`, in the group's own frame. */
   apply(pose: RiderPose, weight: number): void;
+  /** Puts the hands on what is held, in the group's own frame, and leaves the rest of the body
+   * to its clip: a null left hand stays with the clip too. */
+  reach(right: Point, left: Point | null, weight: number): void;
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -153,6 +156,18 @@ export function createRiderRig(group: THREE.Object3D): RiderRig | null {
     }
   };
 
+  const keepClip = () => {
+    applied = true;
+    for (const name of BONES) {
+      joints[name].clipPosition.copy(joints[name].bone.position);
+      joints[name].clipQuaternion.copy(joints[name].bone.quaternion);
+    }
+    group.updateWorldMatrix(true, true);
+    inverse.copy(group.matrixWorld).invert();
+  };
+  const shoulder = new THREE.Vector3();
+  const elbowOut = new THREE.Vector3();
+
   return {
     release() {
       if (!applied) return;
@@ -165,14 +180,8 @@ export function createRiderRig(group: THREE.Object3D): RiderRig | null {
     apply(pose, weight) {
       if (weight <= 0) return;
       this.release();
-      applied = true;
-      for (const name of BONES) {
-        joints[name].clipPosition.copy(joints[name].bone.position);
-        joints[name].clipQuaternion.copy(joints[name].bone.quaternion);
-      }
+      keepClip();
       solve(pose);
-      group.updateWorldMatrix(true, true);
-      inverse.copy(group.matrixWorld).invert();
       // Parents before children (BONES is in that order), each against its parent as posed.
       for (const name of BONES) {
         const { bone, worldPosition, worldQuaternion, clipPosition, clipQuaternion } = joints[name];
@@ -183,6 +192,26 @@ export function createRiderRig(group: THREE.Object3D): RiderRig | null {
         quaternion.multiplyQuaternions(parentQuaternion, worldQuaternion);
         bone.position.lerpVectors(clipPosition, position, weight);
         bone.quaternion.slerpQuaternions(clipQuaternion, quaternion, weight);
+      }
+    },
+    reach(right, left, weight) {
+      if (weight <= 0) return;
+      this.release();
+      keepClip();
+      for (const side of ['R', 'L'] as const) {
+        const hand = side === 'R' ? right : left;
+        if (!hand) continue;
+        const upper = joints[`arm_upper${side}`];
+        // From where the clip has the shoulder, so the arms go with a stride.
+        shoulder.setFromMatrixPosition(upper.bone.matrixWorld).applyMatrix4(inverse);
+        elbowOut.set(side === 'L' ? 0.5 : -0.5, -0.8, -0.3);
+        limb(side, 'arm', shoulder, hand, elbowOut, arm, arm);
+        for (const { bone, worldQuaternion, clipQuaternion } of [upper, joints[`arm_lower${side}`]]) {
+          bone.parent!.updateWorldMatrix(true, false);
+          parentMatrix.multiplyMatrices(inverse, bone.parent!.matrixWorld).decompose(parentPosition, parentQuaternion, parentScale);
+          quaternion.multiplyQuaternions(parentQuaternion.invert(), worldQuaternion);
+          bone.quaternion.slerpQuaternions(clipQuaternion, quaternion, weight);
+        }
       }
     },
   };

@@ -51,4 +51,21 @@ test('the pistol, given and loaded, kills an enemy, and the HUD and the inventor
   await expect(panel).toBeVisible();
   await expect(panel.getByRole('button', { name: `Slot 2: PISTOL, ${left}, in hand` })).toBeVisible();
   await expect(panel.getByRole('button', { name: `Slot 4: PISTOL ROUNDS, ${left}` })).toBeVisible();
+  await page.keyboard.press('i');
+  await expect(panel).toHaveCount(0);
+
+  // The scope goes up over the view and comes down with the weapon; and a rocket is fired.
+  await page.keyboard.press('5');
+  await expect.poll(async () => (await combat()).weapon, { timeout: 30_000 }).toBe('sniper');
+  await page.keyboard.press('q');
+  await expect(page.getByTestId('scope')).toBeVisible();
+  await page.keyboard.press('6');
+  await expect(page.getByTestId('scope')).toHaveCount(0);
+  await expect(page.getByText('RPG 10', { exact: true })).toBeVisible();
+  await page.keyboard.down('r');
+  try {
+    await expect.poll(async () => (await combat()).ammo, { timeout: 60_000 }).toBeLessThan(10);
+  } finally {
+    await page.keyboard.up('r');
+  }
 });

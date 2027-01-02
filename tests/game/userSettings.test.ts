@@ -44,8 +44,8 @@ describe('user settings', () => {
   });
 
   it('keeps the chosen quick buttons, less any it has no button for', () => {
-    expect(normalizeUserSettings({}).quickMenu).toEqual(['inventory', 'devtools']);
-    expect(normalizeUserSettings({ quickMenu: 'map' }).quickMenu).toEqual(['inventory', 'devtools']);
+    expect(normalizeUserSettings({}).quickMenu).toEqual(['objectives']);
+    expect(normalizeUserSettings({ quickMenu: 'map' }).quickMenu).toEqual(['objectives']);
     // None at all is a choice, not a missing one.
     expect(normalizeUserSettings({ quickMenu: [] }).quickMenu).toEqual([]);
     expect(normalizeUserSettings({ quickMenu: ['radio', 'jetpack', 'map', 'map'] }).quickMenu).toEqual(['map', 'radio']);
@@ -71,14 +71,15 @@ describe('user settings', () => {
     expect(load({ autoTimeOfDay: false, revision: 1 }).autoTimeOfDay).toBe(false);
   });
 
-  it('brings the names over places and the dev tools button to their new defaults, once', () => {
+  it('brings the names over places and the buttons on screen to their new defaults, once', () => {
     const load = (stored: object) => loadUserSettings({ getItem: () => JSON.stringify(stored) });
-    const before = load({ showNearby: true, quickMenu: ['radio'], revision: 1 });
-    expect(before.showNearby).toBe(false);
-    expect(before.quickMenu).toEqual(['radio', 'devtools']);
-    const since = load({ showNearby: true, quickMenu: ['radio'], revision: 2 });
-    expect(since.showNearby).toBe(true);
-    expect(since.quickMenu).toEqual(['radio']);
+    expect(load({ showNearby: true, revision: 1 }).showNearby).toBe(false);
+    expect(load({ showNearby: true, revision: 2 }).showNearby).toBe(true);
+    // The player's own buttons stay.
+    expect(load({ quickMenu: ['inventory', 'radio', 'devtools'], revision: 2 }).quickMenu).toEqual(['objectives', 'radio']);
+    expect(load({ quickMenu: ['inventory', 'radio', 'devtools'], revision: 3 }).quickMenu).toEqual(['objectives', 'inventory', 'radio', 'devtools']);
+    // Taken off since, it stays off.
+    expect(load({ quickMenu: ['radio'], revision: 4 }).quickMenu).toEqual(['radio']);
   });
 
   it('falls back to defaults for absent, unparseable or wrongly typed values', () => {

@@ -171,7 +171,7 @@ const MODEL_URLS: Record<FileVehicleKind, string> = {
   sedan: new URL('../../assets/models/gta/car.glb', import.meta.url).href,
   helicopter: new URL('../../assets/models/gta/heli.glb', import.meta.url).href,
   airplane: new URL('../../assets/models/gta/airplane.glb', import.meta.url).href,
-  winnebago: new URL('../../assets/models/vehicles/winnebago.glb', import.meta.url).href,
+  rv: new URL('../../assets/models/vehicles/rv.glb', import.meta.url).href,
   // The ambient cars load through trafficVehicles.ts, never here; this only satisfies the
   // record. instantiateGtaVehicleScene is never called with 'traffic'.
   traffic: new URL('../../assets/models/vehicles/car_toyota_ae86.glb', import.meta.url).href,
@@ -188,12 +188,9 @@ function loadTemplate(kind: FileVehicleKind): Promise<GLTF> {
         if (!(object instanceof THREE.Mesh)) return;
         object.castShadow = true;
         object.receiveShadow = true;
-        // Not the camper: its cabin is lived in, and is the same model.
-        if (kind !== 'winnebago') for (const material of [object.material].flat()) rainedOn(material);
+        // Not the RV's cabin, which has a roof over it.
+        for (const material of [object.material].flat()) if (kind !== 'rv' || material.name !== 'cabin') rainedOn(material);
       });
-      // Carried on the scene, which `clone` copies them with: the Winnebago's moving
-      // parts are posed from its clip (winnebagoClipParts.ts). The gta11 GLBs have none.
-      gltf.scene.animations = gltf.animations;
       return gltf;
     });
     // A failed fetch is not cached: the next spawn tries again.

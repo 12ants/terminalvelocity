@@ -19,7 +19,7 @@ import { boatMetadata, createBoatScene } from '@/game/vehicles/boatModel';
 import { instantiateGtaVehicleScene, readGtaVehicleMetadata, type FileVehicleKind } from '@/game/vehicles/gtaVehicleModel';
 import { instantiateTrafficScene, prepareTrafficModel, trafficOfVariant } from '@/game/vehicles/trafficVehicles';
 import { attachGtaVehicleLights, type GtaVehicleLights } from '@/game/vehicles/vehicleLightRig';
-import { prepareWinnebagoScene } from '@/game/vehicles/winnebagoModel';
+import { prepareRvScene, RV_LENGTH } from '@/game/vehicles/rvModel';
 import type { RemotePeer } from './multiplayerClient';
 import type { SeatClaim } from './protocol';
 import type { Snapshot } from './snapshotBuffer';
@@ -28,7 +28,7 @@ import { seatCapacity, seatPosition, standingClaims, type SeatClaimOf, type Seat
 
 /** The vehicles with a real model a peer can show. The rest (train, horse, the walking-pace
  * car) are boxes: their models come with the local player's physics. */
-const MODEL_KINDS = new Set(['bus', 'sedan', 'helicopter', 'airplane', 'winnebago', 'traffic', 'boat']);
+const MODEL_KINDS = new Set(['bus', 'sedan', 'helicopter', 'airplane', 'rv', 'traffic', 'boat']);
 
 /** A vehicle's scene in metres with its origin where the local player's body is, and where
  * its driver sits in that frame. */
@@ -89,10 +89,10 @@ export async function loadVehicleScene(kind: string, variant: number | null = nu
   }
   const gtaKind = kind as FileVehicleKind;
   const scene = await instantiateGtaVehicleScene(gtaKind);
-  if (kind === 'winnebago') {
-    const prepared = prepareWinnebagoScene(scene);
-    const lights = attachGtaVehicleLights(prepared.scene, 'winnebago', prepared.metadata, true);
-    return { scene: prepared.scene, driver: driverOf(prepared.metadata), length: 7.9, lights };
+  if (kind === 'rv') {
+    const prepared = prepareRvScene(scene);
+    const lights = attachGtaVehicleLights(prepared.scene, 'rv', prepared.metadata, true);
+    return { scene: prepared.scene, driver: driverOf(prepared.metadata), length: RV_LENGTH, lights };
   }
   const scale = GTA_VEHICLES[gtaKind].scale;
   // The GLB carries its physics hull as opaque boxes and spheres in the scene. The local
@@ -114,7 +114,7 @@ const RIDE_BOXES: Record<string, [number, number, number]> = {
   horse: [0.7, 1.7, 2.2],
   train: [3, 3.8, 20],
   sedan: [1.8, 1.4, 4.2],
-  winnebago: [2.5, 3.2, 8],
+  rv: [2.6, 3.2, 9.6],
   helicopter: [2.4, 2.8, 9],
   airplane: [10, 2.4, 8],
   traffic: [1.8, 1.4, 4.2],

@@ -76,7 +76,7 @@ export const VEHICLE_HEALTH: Record<GtaVehicleKind, number> = {
   sedan: 150,
   helicopter: 120,
   airplane: 100,
-  winnebago: 260,
+  rv: 260,
   // The ambient cars are ordinary saloons.
   traffic: 150,
   boat: 160,

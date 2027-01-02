@@ -90,7 +90,7 @@ Part of the [progress folder](README.md).
   faces back down the bus at the seats; the front blind shows where the service
   terminates and faces the street from outside the windscreen. Both hold their last
   resolved value between label points rather than blanking.
-- Vehicle lighting and handbrake: all active vehicles (the procedural car, the bus, spawned GTA sedans, Winnebago, all 15 library/traffic models, helicopters, airplanes,
+- Vehicle lighting and handbrake: all active vehicles (the procedural car, the bus, spawned GTA sedans, RV, all 15 library/traffic models, helicopters, airplanes,
   and trains) run headlights on by default day and night, toggleable while driving or piloting
   with `L` (plus the legend chip and touch `LIGHTS` button); ambient roadside parked cars
   start dark and switch their headlights on once entered. Road vehicles carry rear tail,

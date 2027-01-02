@@ -173,7 +173,7 @@ export function createWildlife(): Wildlife {
   geometry.setDrawRange(0, 0);
   const bounds = new THREE.Sphere();
   geometry.boundingSphere = bounds;
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.04 });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.04, flatShading: true });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'wildlife';
   // Its bounds are the animals', kept for the inspector's ray; spread round the player on

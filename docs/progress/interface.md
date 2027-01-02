@@ -14,7 +14,9 @@ Part of the [progress folder](README.md).
   `game/placeTagLayer.ts`, `HudPlaceTags`): at most three tags, each with what the place is
   and how far, a line down to the place, and room made when two would overlap. DOM elements
   moved by the runtime, so nothing is added to the scene. They are off until the
-  "Nearby areas & POIs" switch turns them on (since 2026-12-27). The top line names only the street you are on.
+  "Nearby areas & POIs" switch turns them on (since 2026-12-27). The tag at the
+  top names the street you are on, or off any street the part of town
+  (`src/game/currentArea.ts`), and shows nothing where neither is near.
 - E reaches further, and its floating buttons stay on screen (2026-11-29). Every press-E
   interaction has a longer reach: the car 6 m (was 4.5), a spawned vehicle's door 3.5 m
   (2.4, and the walker is carried there at no more than a run), the camper's door 2.6 m,
@@ -92,7 +94,8 @@ Part of the [progress folder](README.md).
   top-right corner holds the menu button (2026-12-27, `GameMenu.tsx`): it opens every button
   there is (`src/game/quickMenu.ts`) in one block under it, each doing its thing or opening its
   own panel. The ones picked in the settings' Screen tab stay on screen while the menu is
-  closed (`QuickMenu.tsx`), the inventory and dev tools to begin with. Touch controls show only what does
+  closed (`QuickMenu.tsx`), Objectives to begin with
+  (since 2026-12-28), with the number still open on it (`QuickAction.open`). Touch controls show only what does
   something now: the interact button only while E would, named by its prompt. The look
   pad covers the whole screen under every other piece of HUD; it was the right half, on
   top of the action bar, and swallowed its taps. See

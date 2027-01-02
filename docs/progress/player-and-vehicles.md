@@ -5,7 +5,7 @@ Part of the [progress folder](README.md).
 - **New vehicles, rigged Dude, and Bearman enemy** (2026-12-07): replaced the three removed
   traffic library vehicles with Muscle car, Peugeot 504 (stripping `KHR_materials_transmission`
   in `fixTrafficMaterial` so glass stays single-pass), and Volkswagen Golf II, and updated
-  moved asset paths (`animals/horse.glb`, `vehicles/winnebago.glb`). Baked
+  moved asset paths (`animals/horse.glb`, `vehicles/rv.glb`). Baked
   `src/assets/models/player/dude.glb` onto the boxman's 14-bone skeleton with all 34 clips
   (`rigged/dude.glb`) and added Dude to `characterCatalog.ts`. Added Bearman
   (`src/assets/models/npc/bearman.glb`) as a heavy bruiser enemy type mixed into normal
@@ -41,12 +41,14 @@ Part of the [progress folder](README.md).
   vehicle momentum. The sedan has five automatic gears, spring steering and a rear-wheel
   handbrake.
 
-- A 1973 Winnebago Chieftain is the fourth spawnable vehicle (2026-11-11). E at its side
-  door steps the player in on foot; the cabin is walked, with its interior doors opening
-  at the walker, and drawn cut away so the camera sees in; E behind the driver's seat sits
-  down and drives; E at the wheel, at a stand, gets up again. Its steering wheel and doors
-  are posed from the model's own clip, track by track (`winnebagoClipParts.ts`), and it
-  drives on the sedan's transmission with its own tune.
+- A road trip RV is in the garage (2026-12-28, in place of the 1973 Winnebago), built from
+  nothing by `scripts/build-rv.mjs`. E at its side door steps the player in on foot, and
+  the cabin is drawn cut away so the camera sees in. Inside:
+  - a locker of 24 slots, shared by every RV and saved with the game
+  - a stove and a workbench (`inventory/recipes.ts`): meals, ammunition, first aid, a crowbar
+  - the CRT television, on while someone is aboard; E switches it
+  - a ladder and a hatch to a roof deck that is walked like the cabin
+  - the driver's seat; E at the wheel, at a stand, gets up again
 
 - A small low-poly CRT television stands beside the newest sedan (2026-11-29), on its
   passenger side, playing a clip muted on repeat behind a scanline screen shader. One TV,

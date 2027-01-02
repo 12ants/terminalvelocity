@@ -270,6 +270,9 @@ export interface WorldData {
    * short list the HUD ranks several times a second and a city centre fills many times
    * over. Absent on older fixtures and cached areas: ask `labels` instead. */
   names?: WorldLabel[];
+  /** The parts of town and the places near, each a point with its kind (suburb, island) in
+   * `detail`. Absent is none: every older fixture and cached area. */
+  districts?: WorldLabel[];
   objects: WorldObject[];
   /** Linear waterways (WorldWaterway). Absent is none: every older fixture and cached area. */
   waterways?: WorldWaterway[];

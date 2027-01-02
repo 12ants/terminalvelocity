@@ -246,6 +246,7 @@ import {
 import type { StaminaSave } from '@/game/player/staminaSave';
 import { climbWalker, noteClimbFace, TOP_OUT_REACH, topsOut, walkerMayClimb } from '@/game/player/walkerClimb';
 import { resolveCurrentStreet } from './currentStreet';
+import { createAreaTracker } from './currentArea';
 import { applyNightGlow, collectNightGlowMaterials } from './nightGlow';
 import { CAR_HALF_TRACK, CAR_HALF_WHEELBASE, createCarModel, isCarBraking, setCarLights, setCarShown, type CarModel } from '@/game/vehicles/carModel';
 import { createPhysicsWorld, type PhysicsWorld } from '@/physics/world';
@@ -318,7 +319,7 @@ import { createHorseRoam, stepRoam, type HorseRoam } from '@/game/vehicles/horse
 import {
   carryPose, dismountingPose, mirrorPose, MOUNT_STAND, mountingPose, ridingPose, STANDING, type RiderPose,
 } from '@/game/player/riderPose';
-import { SWING_SECONDS } from '@/game/combat/combatModels';
+import { SWING_SECONDS, type WeaponGrips } from '@/game/combat/combatModels';
 import {
   createHorseState, canMount as canMountHorse, mount as mountHorse, dismount as dismountHorse,
   moveProgress as horseMoveProgress, release as releaseHorse, stepHorse, GAIT_SPEED_MPS, HORSE_MAX_WADE_DEPTH, type HorseState, type HorseGait,
@@ -384,11 +385,11 @@ import {
 } from '@/game/player/lookControls';
 import { GTA_VEHICLE_LAYOUT, GTA_VEHICLES, MAX_GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import { instantiateGtaVehicleScene } from '@/game/vehicles/gtaVehicleModel';
-import { setCamperCutaway } from '@/game/vehicles/winnebagoModel';
+import { lightCamperCabin, setCamperCutaway, showOnTelevision } from '@/game/vehicles/rvModel';
 import {
-  beginStepIn, beginStepOut, cabinAction, cabinRotation, CABIN_DOOR_OUTSIDE, CABIN_DOOR_REACH, interiorDoorTargets,
-  standingOccupant, stepCabinScript, walkCabin, type CabinOccupant,
-} from '@/game/vehicles/winnebagoCabin';
+  beginClimb, beginStepIn, beginStepOut, cabinAction, cabinRotation, CABIN_DOOR_OUTSIDE, CABIN_DOOR_REACH, onLadder,
+  seenCutAway, standingOccupant, stepCabinScript, walkCabin, type CabinAction, type CabinOccupant, type CabinStation,
+} from '@/game/vehicles/rvCabin';
 import { liveriesOf } from '@/game/vehicles/carPaint';
 import {
   burnFuel, dryControls, fuelReading, pourCan, REFUEL_MAX_SPEED, sameFuelReading, TANKS, type FuelReading,
@@ -407,17 +408,20 @@ import {
   TRAFFIC_CELL_SIZE, TRAFFIC_DESPAWN_RADIUS, TRAFFIC_MIN_PLAYER_DISTANCE, TRAFFIC_MODELS, TRAFFIC_SPAWN_INTERVAL_MS, TRAFFIC_START_DELAY_MS,
   TRAFFIC_SPAWN_RADIUS, TRAFFIC_TARGET, type TrafficSpot,
 } from '@/game/vehicles/trafficVehicles';
+import { createCrtVideo, CRT_CLIP_URL, type CrtVideo } from '@/game/crtTelevision/crtTelevisionVideo';
 import { createCrtTelevision, type CrtTelevision } from '@/game/crtTelevision/crtTelevision';
 import { crtTelevisionSpots, pickCrtSpot } from '@/game/crtTelevision/crtTelevisionPlacement';
 import {
-  combatReadingChanged, createCombatSystem, type CombatReading, type CombatSystem,
+  combatReadingChanged, createCombatSystem, MOUNTED_SCOPE_HEIGHT, SCOPE_HEIGHT, type CombatReading, type CombatSystem,
 } from '@/game/combat/combatSystem';
-import type { WeaponKind } from '@/game/combat/weapons';
-import type { CombatSound } from '@/game/audio/combatSounds';
+import { aimDirection, scopeFov, type WeaponKind } from '@/game/combat/weapons';
+import { LOUD_SOUNDS, type CombatSound } from '@/game/audio/combatSounds';
 import {
   addAll, countOf, newGameInventory, removeSlot, spend, type Inventory, type ItemStack,
 } from '@/game/inventory/inventory';
 import { carcassInReach, QUARRY, takeMeat, type Carcass, type Quarry } from '@/game/hunting/quarry';
+import { make, recipeById, type RecipeId } from '@/game/inventory/recipes';
+import { moveStack, newRvStore } from '@/game/inventory/rvStore';
 import { AMMO_ITEM, isItemId, ITEMS, WEAPON_ITEM } from '@/game/inventory/items';
 import { installCombatDebugBridge } from '@/game/combat/combatDebugBridge';
 import { bodyHeading, type GtaVehicleControls } from '@/game/vehicles/gtaFlight';
@@ -645,8 +649,10 @@ export interface TerminalVelocityRuntime {
   getMultiplayerPeers(): Array<{ id: string; name: string; lng: number; lat: number }>;
   /** A number key: draws that weapon, or puts it away if it is the one in hand. */
   selectWeapon(kind: WeaponKind): void;
-  /** The touch button: holstered, crowbar, pistol, shotgun, holstered. */
+  /** The touch button: holstered, then each weapon carried, then holstered. */
   cycleWeapon(): void;
+  /** Up to the scope of the gun in hand, or down from it. Nothing for one without. */
+  toggleScope(): void;
   /** The left mouse button over the view, held: the trigger, alongside R's `attack`
    * input. Only does anything on foot with a weapon drawn. */
   setTrigger(held: boolean): void;
@@ -660,6 +666,13 @@ export interface TerminalVelocityRuntime {
   refuel(): void;
   /** Throws away what is in an inventory slot. */
   dropItem(slot: number): void;
+  /** Aboard the RV: a whole stack from the pockets into its locker, or the other way. */
+  storeItem(slot: number): void;
+  takeStored(slot: number): void;
+  /** Cooks or crafts one of a recipe, at the stove or the workbench it is made at. */
+  makeRecipe(id: RecipeId): void;
+  /** Puts away the locker, the stove or the workbench (onCabinStation). */
+  leaveCabinStation(): void;
   dispose(): void;
 }
 
@@ -680,7 +693,8 @@ interface RuntimeOptions {
   /** The name of wherever the player currently is — the street they are on, falling back
    * to the starting district when no named road is near. Fired only on change, so the
    * HUD can treat each one as something new to announce. */
-  onArea: (area: string) => void;
+  /** The street or part of town the player is in, or null where the map names neither. */
+  onArea: (area: string | null) => void;
   /** Fired on every change of what the player currently is. The runtime decides
    * some of these on its own from inside useFrame (a bus reaching the end of its
    * path sets the player down), so App.tsx cannot infer the mode from its own
@@ -744,6 +758,13 @@ interface RuntimeOptions {
   onInventory: (inventory: Inventory) => void;
   /** The tank of the vehicle being driven, on a change the gauge can show; null out of one. */
   onFuel: (reading: FuelReading | null) => void;
+  /** What is in the RV's locker (rvStore.ts), whenever it changes. App saves it. */
+  onRvStore?: (store: Inventory) => void;
+  /** The locker, the stove or the workbench of the RV was opened, or null when it was left:
+   * by walking off, or by leaveCabinStation. App shows its panel and never decides it. */
+  onCabinStation?: (station: CabinStation | null) => void;
+  /** What a previous session left in the RV's locker. Absent, as a new game finds it. */
+  initialRvStore?: Inventory;
   /** What a previous session carried (inventorySave.ts). Absent, the new-game inventory. */
   initialInventory?: Inventory;
   /** The multiplayer room's connection and who is in it (setMultiplayer), on every change;
@@ -995,6 +1016,8 @@ interface RiderState {
   weight: number;
   /** How far the gun is up, 0 to 1. */
   aiming: number;
+  /** How far the walker's hands are on what is held on foot, 0 to 1. */
+  armed: number;
   /** The ground where the walker stands over that under the horse, on a bank. */
   step: number;
 }
@@ -1028,6 +1051,17 @@ function camperDoorPoint(vehicle: GtaVehicle): THREE.Vector3 {
     .applyQuaternion(vehicle.body.quaternion).add(vehicle.body.position);
 }
 
+/** What E is offered as at each thing in the RV; the television's says which way it turns. */
+const CABIN_HINTS: Record<Exclude<CabinAction, 'television' | null>, string> = {
+  sit: 'E · DRIVE',
+  exit: 'E · STEP OUT',
+  storage: 'E · OPEN THE LOCKER',
+  cook: 'E · COOK',
+  craft: 'E · USE THE WORKBENCH',
+  climbUp: 'E · CLIMB TO THE ROOF',
+  climbDown: 'E · CLIMB BACK IN',
+};
+
 /** Faster than this, m/s, the driver of a camper stays in the seat: nobody is left at the
  * wheel once they are up, and the cabin is only walked while it stands still. */
 const CAMPER_STAND_SPEED = 0.5;
@@ -1038,6 +1072,14 @@ const CAMPER_STAND_SPEED = 0.5;
 function aimPitchFromLook(pitchDeg: number): number {
   return Math.min(0.45, Math.max(-0.6, -THREE.MathUtils.degToRad(pitchDeg)));
 }
+
+/** Metres in front of the eye the camera is put looking through a scope: clear of the head. */
+const SCOPE_FORWARD = 0.35;
+/** Share of a drag's turn that is left looking through a scope: about what the view is
+ * narrowed by, so a drag moves the picture as far across the screen as ever. */
+const SCOPE_LOOK_SHARE = 0.18;
+const _scopeForward = new THREE.Vector3();
+const _grips: WeaponGrips = { right: new THREE.Vector3(), left: new THREE.Vector3(), both: false };
 
 /** Whether the walker, standing in the street, can use a weapon: not curled into the
  * ball, swimming, climbing, walked by a script, or a detached camera's absent body. */
@@ -1321,14 +1363,16 @@ interface RuntimeControl {
   enemies: boolean;
   /** Weapon changes asked for and not yet applied: the combat system is built with the
    * scene, a microtask after the runtime, and a key pressed before then still counts. */
-  weaponRequests: Array<WeaponKind | 'cycle'>;
+  weaponRequests: Array<WeaponKind | 'cycle' | 'scope'>;
   /** Inventory slots asked to be used or dropped and not yet: applied once a frame, by the
    * scene, which is the inventory's one writer. */
-  inventoryRequests: Array<{ action: 'use' | 'drop'; slot: number }>;
+  inventoryRequests: Array<{ action: 'use'; slot: number } | { action: 'drop'; slot: number } | { action: 'store' | 'take'; slot: number } | { action: 'make'; id: RecipeId }>;
+  leaveStationRequested: boolean;
   /** Set by a press on POUR, and taken once a frame with the inventory's other requests. */
   refuelRequested: boolean;
   /** Read once, when the scene mounts. See RuntimeOptions.initialInventory. */
   initialInventory: Inventory | null;
+  initialRvStore: Inventory | null;
   /** Read as each place is first met. See RuntimeOptions.initialPlaces. */
   initialPlaces: PlaceSave | null;
 }
@@ -1619,7 +1663,7 @@ function WorldScene({
   setCanvasDpr,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onGpsFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel' | 'onOpeningReady'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onGpsFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onRvStore' | 'onCabinStation' | 'onFuel' | 'onOpeningReady'>;
   onReady: (api: SceneApi) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCanvasDpr: (dpr: number) => void;
@@ -1951,6 +1995,56 @@ function WorldScene({
   const inventoryRef = useRef<Inventory>(control.initialInventory ?? newGameInventory());
   /** The inventory App was last told of, so onInventory fires on change alone. */
   const inventoryReportedRef = useRef<Inventory | null>(null);
+  /** What is in the RV's locker (rvStore.ts), and what App was last told of it. */
+  const rvStoreRef = useRef<Inventory>(control.initialRvStore ?? newRvStore());
+  const rvStoreReportedRef = useRef<Inventory | null>(null);
+  /** The part of the RV being used, its panel up. */
+  const cabinStationRef = useRef<CabinStation | null>(null);
+  const openCabinStation = (station: CabinStation | null) => {
+    if (cabinStationRef.current === station) return;
+    cabinStationRef.current = station;
+    callbacksRef.current.onCabinStation?.(station);
+  };
+  /** Whether the RV's television is switched on, and its clip while someone is aboard to see
+   * it: one at most, however many RVs there are. */
+  const televisionOnRef = useRef(true);
+  const televisionRef = useRef<{ vehicle: GtaVehicle; video: CrtVideo } | null>(null);
+  const watchTelevision = (vehicle: GtaVehicle | null) => {
+    const playing = televisionRef.current;
+    const wanted = vehicle && televisionOnRef.current ? vehicle : null;
+    if (playing && playing.vehicle !== wanted) {
+      if (playing.vehicle.camper) showOnTelevision(playing.vehicle.camper, null);
+      playing.video.dispose();
+      televisionRef.current = null;
+    }
+    if (wanted?.camper && !televisionRef.current) {
+      const video = createCrtVideo(CRT_CLIP_URL);
+      showOnTelevision(wanted.camper, video.texture);
+      televisionRef.current = { vehicle: wanted, video };
+    }
+  };
+  /** Moves a stack in or out of the RV's locker, or makes something, while standing at it. */
+  const applyCabinRequest = (request: { action: 'store' | 'take'; slot: number } | { action: 'make'; id: RecipeId }) => {
+    const station = cabinStationRef.current;
+    if (!station) return;
+    const [pockets, store] = [inventoryRef.current, rvStoreRef.current];
+    if (request.action === 'make') {
+      const recipe = recipeById(request.id);
+      if (!recipe || recipe.station !== station) return;
+      const made = make(recipe, pockets, store);
+      if (made === 'short') return;
+      if (made === 'full') { sayRef.current('No room to put it.'); return; }
+      inventoryRef.current = made.pockets;
+      rvStoreRef.current = made.store;
+      sayRef.current(recipe.line);
+      return;
+    }
+    if (station !== 'storage') return;
+    const moved = request.action === 'store' ? moveStack(pockets, request.slot, store) : moveStack(store, request.slot, pockets);
+    if (!moved) { if ((request.action === 'store' ? pockets : store)[request.slot]) sayRef.current('No room for it.'); return; }
+    inventoryRef.current = request.action === 'store' ? moved.from : moved.to;
+    rvStoreRef.current = request.action === 'store' ? moved.to : moved.from;
+  };
   /** The game's own car's tank, litres; the spawned vehicles carry theirs (GtaVehicle.fuel). */
   const carFuelRef = useRef(TANKS.car.litres);
   const fuelReportedRef = useRef<FuelReading | null>(null);
@@ -2116,7 +2210,7 @@ function WorldScene({
   /** What the hint says while an exit is refused: blocked, or still rolling. */
   const exitBlockedReasonRef = useRef('EXIT BLOCKED');
   /**
-   * The player on foot inside a camper (winnebagoCabin.ts): which one, and where in its
+   * The player on foot inside a camper (rvCabin.ts): which one, and where in its
    * frame. Set from stepping in until stepping out, the driver's seat included, where the
    * seat interaction above owns the pose instead. Mode is 'vehicle' throughout, which is
    * what keeps everything that acts on a walker in the world away from one in a cabin.
@@ -2199,7 +2293,7 @@ function WorldScene({
   const busDoorInReachRef = useRef(false);
   /** The walk up to a vehicle's door that E started, and what it gets into on arrival. */
   const approachRef = useRef<{ walk: ApproachWalk; to: 'car' | 'horse' } | null>(null);
-  const riderRef = useRef<RiderState>({ squaring: null, weight: 0, aiming: 0, step: 0 });
+  const riderRef = useRef<RiderState>({ squaring: null, weight: 0, aiming: 0, armed: 0, step: 0 });
   /** The ground's fall under the horse, radians, and where it was last read. */
   const horseSlopeRef = useRef({ slope: 0, x: Number.NaN, y: 0, z: 0, heading: 0 });
   const horseTurningRef = useRef(0);
@@ -2531,6 +2625,7 @@ function WorldScene({
   /** The smoothed length of a frame, in seconds, or 0 before the first. */
   const frameSecondsRef = useRef(0);
   const lastAreaRef = useRef<string | null>(null);
+  const areaTrackerRef = useRef(createAreaTracker());
   const keysRef = useRef(new Set<string>());
   const labelsRef = useRef<WorldLabel[]>([]);
   const currentDataRef = useRef<WorldData | null>(null);
@@ -3097,7 +3192,8 @@ function WorldScene({
             camper: vehicle.camper ? {
               door: camperDoorPoint(vehicle).toArray(),
               entryDoor: vehicle.camper.entryDoor.opening,
-              interiorDoors: vehicle.camper.interiorDoors.map((door) => door.opening),
+              hatch: vehicle.camper.hatch.opening,
+              television: televisionRef.current?.vehicle === vehicle,
             } : null,
           })),
           cabin: camperCabinRef.current ? {
@@ -3105,7 +3201,9 @@ function WorldScene({
             phase: camperCabinRef.current.occupant.phase,
             local: camperCabinRef.current.occupant.position.toArray(),
             heading: camperCabinRef.current.occupant.heading,
-            action: cabinAction(camperCabinRef.current.occupant.position.x, camperCabinRef.current.occupant.position.z),
+            action: cabinAction(camperCabinRef.current.occupant),
+            onRoof: camperCabinRef.current.occupant.onRoof,
+            station: cabinStationRef.current,
           } : null,
           interaction: vehicleInteractionRef.current ? {
             vehicleId: vehicleInteractionRef.current.vehicle.id,
@@ -3406,6 +3504,7 @@ function WorldScene({
       groundAt: (x, z, maxHeight) => physics.groundHeightAt(x, z, maxHeight),
       canSpawnAt: (x, z) => surfaceUnderBody(x, z).waterY === null,
       hauntAt: (x, z) => (currentDataRef.current ? haunts.at(x, z, currentDataRef.current.parks) : null),
+      dayHauntAt: (x, z) => (currentDataRef.current ? haunts.dayAt(x, z, currentDataRef.current.parks) : null),
       vehicles: () => gtaVehiclesRef.current,
       wreck: (target) => {
         // Any of them: a crash or another player's shot can wreck an ambient car too.
@@ -4009,9 +4108,12 @@ function WorldScene({
         if (cabin?.vehicle.camper) {
           // Nobody left inside to hold a door open.
           cabin.vehicle.camper.entryDoor.target = 0;
-          for (const door of cabin.vehicle.camper.interiorDoors) door.target = 0;
+          cabin.vehicle.camper.hatch.target = 0;
+          cabin.vehicle.camper.television.group.visible = false;
           setCamperCutaway(cabin.vehicle.camper, false);
         }
+        openCabinStation(null);
+        watchTelevision(null);
         camperCabinRef.current = null;
         if (personBodyRef.current) {
           personBodyRef.current.userData.mask = CATEGORY_ALL;
@@ -4383,8 +4485,18 @@ function WorldScene({
         }
         const occupant = cabin.occupant;
         if (occupant.phase !== 'walking') return;
-        const action = cabinAction(occupant.position.x, occupant.position.z);
-        if (action === 'sit') {
+        const action = cabinAction(occupant);
+        if (action === 'storage' || action === 'cook' || action === 'craft') {
+          openCabinStation(cabinStationRef.current === action ? null : action);
+          return;
+        }
+        openCabinStation(null);
+        if (action === 'climbUp' || action === 'climbDown') {
+          beginClimb(occupant);
+        } else if (action === 'television') {
+          televisionOnRef.current = !televisionOnRef.current;
+          watchTelevision(riddenVehicle);
+        } else if (action === 'sit') {
           const model = boxmanRef.current;
           const seat = riddenVehicle.metadata.seats.find((entry) => entry.driver);
           if (!model || !seat) { setHint('CHARACTER LOADING'); return; }
@@ -5115,6 +5227,7 @@ function WorldScene({
       vehicle.lights.dispose();
       physics.removeBody(vehicle.body);
       if (vehicle.gear) physics.removeVehicle(vehicle.gear);
+      vehicle.camper?.television.dispose();
       vehicleHistoriesRef.current.delete(vehicle);
       gtaVehiclesRef.current = gtaVehiclesRef.current.filter((entry) => entry !== vehicle);
       trafficVehiclesRef.current = trafficVehiclesRef.current.filter((entry) => entry !== vehicle);
@@ -6138,6 +6251,7 @@ function WorldScene({
       placesRef.current?.forget();
       staminaRef.current = createStamina();
       inventoryRef.current = newGameInventory();
+      rvStoreRef.current = newRvStore();
       itemsRef.current.collected.clear();
       // Placed again on the next frame, with what had been collected.
       itemsRef.current.cellX = Number.NaN;
@@ -6669,7 +6783,8 @@ function WorldScene({
     // Not while the film holds: a drag across it kept until then, and swung the cabin view
     // aside as the camera came in.
     if (control.cameraMode !== 'freecam' && openingHoldRef.current !== 'holding') {
-      applyLookDelta(lookRef.current, lookDx, lookDy);
+      const share = combatRef.current?.weapon.scoped ? SCOPE_LOOK_SHARE : 1;
+      applyLookDelta(lookRef.current, lookDx * share, lookDy * share);
     }
 
     const bus = busRef.current;
@@ -7904,12 +8019,27 @@ function WorldScene({
           trigger: control.trigger || input.attack,
           enemiesOn: control.enemies,
           night: nightFactorRef.current,
+          stamina: staminaRef.current.current,
+          grounded: motion.grounded,
           random: Math.random,
         });
+        if (standing) {
+          if (result.staminaDrain > 0) {
+            staminaRef.current = {
+              ...staminaRef.current,
+              current: Math.max(0, staminaRef.current.current - result.staminaDrain),
+            };
+          }
+          if (result.shoveX !== 0 || result.shoveZ !== 0) {
+            person.position.x += result.shoveX * 0.12;
+            person.position.z += result.shoveZ * 0.12;
+            personBody?.position.set(person.position.x, person.position.y, person.position.z);
+          }
+        }
         if (result.downed) sayRef.current('Knocked flat. They scatter, for now.');
         for (const sound of result.sounds) {
           callbacksRef.current.onCombatSound(sound);
-          if (sound === 'pistol' || sound === 'shotgun') {
+          if (LOUD_SOUNDS.has(sound)) {
             const { x, z } = playerBody(control.mode, bus).position;
             startleRef.current = { x, z, left: HORSE_STARTLE_SECONDS };
           }
@@ -8001,10 +8131,11 @@ function WorldScene({
       const { vehicle, occupant } = cabin;
       const camper = cabin.vehicle.camper;
       if (vehicleInteractionRef.current) {
-        // In, or on the way into or out of, the driver's seat: the cupboards shut. Still
-        // cut away while sitting down and getting up, so both are seen; whole to drive.
-        for (const door of camper.interiorDoors) door.target = 0;
-        setCamperCutaway(camper, vehicleInteractionRef.current.state.phase !== 'driving');
+        // In, or on the way into or out of, the driver's seat: cut away while sitting down and
+        // getting up, so both are seen; whole to drive.
+        const driving = vehicleInteractionRef.current.state.phase === 'driving';
+        setCamperCutaway(camper, !driving);
+        camper.television.group.visible = !driving;
       } else {
         cabin.previousPosition.copy(occupant.position);
         cabinRotation(occupant, cabin.previousRotation);
@@ -8023,14 +8154,18 @@ function WorldScene({
         }
         motion.speed = occupant.speed;
         motion.running = false;
-        // The slow indoor stride on the cabin floor; the ordinary one out on the road.
-        motion.indoors = occupant.position.y > -0.05;
-        // Cut away only once inside: through the door it is whole, so the door is seen to
-        // swing and the walker to go in by it.
-        setCamperCutaway(camper, occupant.phase === 'walking');
+        motion.climbing = onLadder(occupant);
+        // The slow indoor stride on the cabin floor, under its roof; the ordinary one out on
+        // the road and up on top.
+        const cutaway = seenCutAway(occupant);
+        motion.indoors = cutaway || (occupant.phase === 'steppingIn' && occupant.position.y > -0.05);
+        setCamperCutaway(camper, cutaway);
+        camper.television.group.visible = true;
+        if (occupant.phase === 'walking' && !televisionRef.current) watchTelevision(vehicle);
         camper.entryDoor.target = occupant.doorTarget;
-        const targets = interiorDoorTargets(occupant.position.x, occupant.position.z);
-        camper.interiorDoors.forEach((door, index) => { door.target = occupant.phase === 'walking' ? targets[index] : 0; });
+        camper.hatch.target = occupant.hatchTarget;
+        // Walked away from: what was open is put away.
+        if (cabinStationRef.current && (occupant.phase !== 'walking' || cabinAction(occupant) !== cabinStationRef.current)) openCabinStation(null);
         const attached = occupantWorldPose(vehicle.body, occupant.position, cabinRotation(occupant, _cabinRotation));
         person.position.copy(attached.position); person.quaternion.copy(attached.quaternion);
         person.visible = true;
@@ -8415,12 +8550,12 @@ function WorldScene({
       // In a camper's cabin E is the door or the wheel, whichever the walker is at.
       const occupant = camperCabinRef.current.occupant;
       if (occupant.phase !== 'walking') {
-        setHintRef.current(occupant.phase === 'steppingIn' ? 'GETTING IN…' : 'GETTING OUT…');
+        setHintRef.current(occupant.phase === 'steppingIn' ? 'GETTING IN…' : occupant.phase === 'climbing' ? null : 'GETTING OUT…');
       } else if (performance.now() < exitBlockedUntilRef.current) {
         setHintRef.current(exitBlockedReasonRef.current);
       } else {
-        const action = cabinAction(occupant.position.x, occupant.position.z);
-        setHintRef.current(action === 'sit' ? 'E · DRIVE' : action === 'exit' ? 'E · STEP OUT' : null);
+        const action = cabinStationRef.current ? null : cabinAction(occupant);
+        setHintRef.current(action === 'television' ? `E · TURN THE TV ${televisionOnRef.current ? 'OFF' : 'ON'}` : action ? CABIN_HINTS[action] : null);
       }
     } else if (vehicleInteractionRef.current) {
       const phase = vehicleInteractionRef.current.state.phase;
@@ -8525,6 +8660,7 @@ function WorldScene({
                 _cabinFacing.z,
               )
               : camperCabinRef.current.occupant.heading),
+          onRoof: !!camperCabinRef.current && camperCabinRef.current.occupant.position.y > 0 && !seenCutAway(camperCabinRef.current.occupant),
         }
         : null,
     });
@@ -8552,7 +8688,9 @@ function WorldScene({
     if (openingHoldRef.current !== 'holding'
       && (cameraSubject.kind !== 'person' || control.mode === 'foot' || camperCabinRef.current)) {
       const look = lookRef.current;
-      recentreLook(look, dt, control.mode === 'horse' && combatRef.current?.weapon.drawn ? LOOK.aimRecentreDelay : undefined);
+      const weapon = combatRef.current?.weapon;
+      // Never through a scope: the view sliding off what is being aimed at is a miss.
+      recentreLook(look, dt, weapon?.scoped ? Infinity : control.mode === 'horse' && weapon?.drawn ? LOOK.aimRecentreDelay : undefined);
       activeHeading = Math.atan2(Math.sin(activeHeading + look.yaw), Math.cos(activeHeading + look.yaw));
       lookPitchDeg = look.pitchDeg;
     }
@@ -8652,6 +8790,7 @@ function WorldScene({
       const lightSources: VehicleLightSource[] = [];
       const drivenGta = control.mode === 'vehicle' ? activeVehicleRef.current : null;
       for (const vehicle of allGtaVehicles()) {
+        if (vehicle.camper) lightCamperCabin(vehicle.camper, nightFactorRef.current);
         updateGtaVehicleLights(vehicle.lights, {
           headlightsOn: vehicle.headlightsOn,
           braking: vehicle.braking,
@@ -8753,14 +8892,20 @@ function WorldScene({
     if (combat) {
       for (const request of control.weaponRequests) {
         if (request === 'cycle') combat.cycleWeapon();
+        else if (request === 'scope') combat.toggleScope();
         else if (!combat.selectWeapon(request)) sayRef.current(`No ${ITEMS[WEAPON_ITEM[request]].label.toLowerCase()}.`);
       }
       control.weaponRequests.length = 0;
       for (const request of control.inventoryRequests) {
         if (request.action === 'drop') inventoryRef.current = removeSlot(inventoryRef.current, request.slot);
-        else applyInventoryUse(request.slot, combat);
+        else if (request.action === 'use') applyInventoryUse(request.slot, combat);
+        else applyCabinRequest(request);
       }
       control.inventoryRequests.length = 0;
+      if (control.leaveStationRequested) {
+        control.leaveStationRequested = false;
+        openCabinStation(null);
+      }
       if (control.refuelRequested) {
         control.refuelRequested = false;
         pourGas();
@@ -8780,6 +8925,13 @@ function WorldScene({
         && !camperCabinRef.current
         && walkerCanFight(control.cameraMode, ballRef.current.active, personSwimRef.current.swimming, boxmanMotionRef.current.climbing, !!riderRef.current.squaring);
       combat.draw(simTicksRef.current * SIMULATION.fixedDt, showWeapon, state.camera);
+      // On foot the hands go to what was just drawn, and stay where they last were while they
+      // are let down again. A rider's are his pose's.
+      const { current: hands } = riderRef;
+      const gripped = combat.models.grips(_grips);
+      const armsFree = hands.weight <= 0 && person.visible;
+      hands.armed = armsFree ? THREE.MathUtils.lerp(hands.armed, gripped ? 1 : 0, 1 - Math.exp(-dt / RIDER_AIM_TAU)) : 0;
+      if (hands.armed > 0.01) boxmanRef.current?.reach(_grips.right, _grips.both ? _grips.left : null, hands.armed);
       const reading = combat.reading(control.enemies);
       if (combatReadingChanged(combatReadingRef.current, reading)) {
         combatReadingRef.current = reading;
@@ -8788,6 +8940,10 @@ function WorldScene({
       if (inventoryRef.current !== inventoryReportedRef.current) {
         inventoryReportedRef.current = inventoryRef.current;
         callbacksRef.current.onInventory(inventoryRef.current);
+      }
+      if (rvStoreRef.current !== rvStoreReportedRef.current) {
+        rvStoreReportedRef.current = rvStoreRef.current;
+        callbacksRef.current.onRvStore?.(rvStoreRef.current);
       }
     }
     {
@@ -8989,6 +9145,22 @@ function WorldScene({
       // Last, and onto the camera rather than the pose: the pose is what next frame
       // eases from, and a shake folded into it would stop being a function of the clock.
       applySpeedShake(state.camera, feel);
+    }
+    // Through a scope the camera is at the eye the shot leaves from and looks where it goes,
+    // so the cross is where it lands. The body it is in front of is out of the picture.
+    const scoped = combatRef.current?.weapon;
+    if (scoped?.scoped && !viewStill) {
+      const mounted = control.mode === 'horse';
+      const heading = mounted ? horseStateRef.current.heading : personHeadingRef.current;
+      const forward = aimDirection(heading + lookRef.current.yaw, aimPitchFromLook(lookRef.current.pitchDeg), _scopeForward);
+      state.camera.position.copy(mounted ? active.position : person.position);
+      state.camera.position.y += mounted ? MOUNTED_SCOPE_HEIGHT : SCOPE_HEIGHT;
+      state.camera.position.addScaledVector(forward, SCOPE_FORWARD);
+      state.camera.lookAt(_scopeForward.add(state.camera.position));
+      // Lowered, the view goes back behind the body at once rather than swinging out of its head.
+      followCameraRef.current.key = null;
+      boomOcclusionRef.current.limit = Infinity;
+      directedFov = scopeFov(scoped.drawn);
     }
     // The seat and freecam frame no speed; the kick eases back out rather than snapping,
     // so leaving chase at speed is not a jolt of the lens.
@@ -9387,8 +9559,13 @@ function WorldScene({
         renderBudgetRef.current.getScale(),
       );
       if (currentData) {
-        const area = resolveCurrentStreet(active.position, currentData.roads, currentData.names ?? currentData.labels)
-          ?? ORIGIN_NAME;
+        const area = areaTrackerRef.current.update({
+          point: active.position,
+          street: resolveCurrentStreet(active.position, currentData.roads, currentData.names ?? currentData.labels),
+          districts: currentData.districts,
+          isWaterAt,
+          time,
+        });
         if (area !== lastAreaRef.current) {
           lastAreaRef.current = area;
           callbacksRef.current.onArea(area);
@@ -9703,7 +9880,7 @@ function TerminalVelocityScene({
   onReady,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onGpsFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel' | 'onOpeningReady'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onGpsFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onRvStore' | 'onCabinStation' | 'onFuel' | 'onOpeningReady'>;
   onReady: (api: SceneApi) => void;
 }) {
   const [shadowsEnabled, setShadowsEnabled] = useState(true);
@@ -9759,7 +9936,7 @@ function TerminalVelocityScene({
 export function createTerminalVelocityRuntime({
   host, onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
   onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onWakeUpKey, onPhoneFound, onGpsFound, onInspection, onCombat, onCombatSound, onRainSound,
-  onPlaceMemory, onInventory, onFuel, onOpeningReady, initialStamina, initialPlaces, initialInventory, startPlace,
+  onPlaceMemory, onInventory, onRvStore, onCabinStation, onFuel, onOpeningReady, initialStamina, initialPlaces, initialInventory, initialRvStore, startPlace,
   onMultiplayer, onChat,
 }: RuntimeOptions): TerminalVelocityRuntime {
   const place = startPlace ?? WORLD_ORIGIN;
@@ -9822,6 +9999,8 @@ export function createTerminalVelocityRuntime({
     weaponRequests: [],
     inventoryRequests: [],
     refuelRequested: false,
+    leaveStationRequested: false,
+    initialRvStore: initialRvStore ?? null,
     initialInventory: initialInventory ?? null,
     initialPlaces: initialPlaces ?? null,
   };
@@ -9830,7 +10009,7 @@ export function createTerminalVelocityRuntime({
   const callbacks = {
     onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
     onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onWakeUpKey, onPhoneFound, onGpsFound, onInspection, onCombat, onCombatSound, onRainSound,
-    onPlaceMemory, onInventory, onFuel, onOpeningReady,
+    onPlaceMemory, onInventory, onRvStore, onCabinStation, onFuel, onOpeningReady,
   };
   const performanceCaptureStart = createDeferredPerformanceCaptureStart();
   let sceneApi: SceneApi | null = null;
@@ -9952,6 +10131,7 @@ export function createTerminalVelocityRuntime({
       control.initialStamina = null;
       control.initialPlaces = null;
       control.initialInventory = null;
+      control.initialRvStore = null;
       sceneApi?.applyResetProgress();
     },
     boardNewVehicle(kind) {
@@ -10081,6 +10261,9 @@ export function createTerminalVelocityRuntime({
     cycleWeapon() {
       control.weaponRequests.push('cycle');
     },
+    toggleScope() {
+      control.weaponRequests.push('scope');
+    },
     setTrigger(held) {
       control.trigger = held;
     },
@@ -10130,6 +10313,18 @@ export function createTerminalVelocityRuntime({
     },
     dropItem(slot) {
       control.inventoryRequests.push({ action: 'drop', slot });
+    },
+    storeItem(slot) {
+      control.inventoryRequests.push({ action: 'store', slot });
+    },
+    takeStored(slot) {
+      control.inventoryRequests.push({ action: 'take', slot });
+    },
+    makeRecipe(id) {
+      control.inventoryRequests.push({ action: 'make', id });
+    },
+    leaveCabinStation() {
+      control.leaveStationRequested = true;
     },
     setTitleShown(shown) {
       control.titleShown = shown;
