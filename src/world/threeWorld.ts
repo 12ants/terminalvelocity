@@ -123,6 +123,7 @@ import {
 import { createBodySilhouettes, type SilhouetteRenderer } from '@/world/props/bodySilhouettes';
 import { matchStorefrontsJob, type StorefrontMatch } from '@/world/buildings/storefrontFrontage';
 import { placeDoorway } from '@/world/places/placeLayout';
+import { streetTrees } from '@/world/terrain/streetTrees';
 import { mappedTrees, scatterTrees, treeFormOf, undergrowthAt, type Bush, type TreePlacement } from '@/world/terrain/vegetation';
 import { buildGrassGroundJob, type GrassGround } from '@/world/terrain/grassGround';
 import { createGrassLayer } from '@/world/terrain/grassTufts';
@@ -4519,6 +4520,17 @@ export function createThreeWorld(
             water: data.water,
           })
           : [];
+        if (options.parks) {
+          const lined = yield* streetTrees(visibleRoads, {
+            limit: effective.treeInstances - mappedTreesPlaced.length - scatteredTrees.length,
+            groundHeight: groundAt,
+            focus: { x: anchorX, z: anchorZ, radius: effective.skylineDistance + ANCHOR_DRIFT },
+            buildings: data.buildings,
+            paved: pavedWays,
+            water: data.water,
+          });
+          if (lined.length) scatteredTrees = [...scatteredTrees, ...lined];
+        }
       }
       if (keepOut || onTrack) {
         // Out of the cuttings and off the track: nothing grows on a wall, in the road at its

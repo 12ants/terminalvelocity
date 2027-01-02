@@ -33,7 +33,7 @@ const BLEACHED_SHEET = '#9AA0A0';
 const ASPHALT_SHINGLE = '#55504C';
 
 /** Where a church's spire is copper gone green. Elsewhere it is roofed as the houses are. */
-const COPPER_SPIRES: ReadonlySet<Region> = new Set(['nordic', 'temperate', 'alpine', 'northAmerica']);
+const COPPER_SPIRES: ReadonlySet<Region> = new Set(['nordic', 'paris', 'temperate', 'alpine', 'northAmerica']);
 
 interface RoofSwatch { color: string; share: number }
 interface RegionalRoofs {
@@ -55,6 +55,12 @@ const REGIONAL_ROOFS: Readonly<Record<Region, RegionalRoofs>> = {
     pitched: [{ color: '#9A5140', share: 0.45 }, { color: SLATE, share: 0.35 }, { color: '#75533F', share: 0.2 }],
     tile: '#9A5140',
     flat: [{ color: '#6B6C6B', share: 0.45 }, { color: '#8B8A84', share: 0.3 }, { color: '#565C61', share: 0.25 }],
+  },
+  // Zinc and slate, some tile in the suburbs.
+  paris: {
+    pitched: [{ color: '#7C858C', share: 0.6 }, { color: SLATE, share: 0.3 }, { color: '#8A5A48', share: 0.1 }],
+    tile: '#8A5A48',
+    flat: [{ color: '#838B90', share: 0.55 }, { color: '#8B8A84', share: 0.25 }, { color: '#6C747A', share: 0.2 }],
   },
   alpine: {
     pitched: [{ color: '#6E6A64', share: 0.45 }, { color: '#5B4437', share: 0.35 }, { color: SLATE, share: 0.2 }],

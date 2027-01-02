@@ -99,6 +99,23 @@ export function decodeFeatureIdRgba4444(
   return out;
 }
 
+/** How far a window's colour goes toward grey. */
+const GLASS_GREYING = 0.75;
+
+/**
+ * Greys the window vertices of decoded `colors`, in place. Mapbox paints most glass #5588AA
+ * and lights it with a grey studio; here it is metal under a blue sky, blue times blue, and
+ * every landmark's windows were a pure poster blue. The sky is what colours glass.
+ */
+function greyGlass(colors: Float32Array, parts: Uint8Array): void {
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i] !== LANDMARK_PART.window) continue;
+    const at = i * 3;
+    const grey = 0.2126 * colors[at] + 0.7152 * colors[at + 1] + 0.0722 * colors[at + 2];
+    for (let c = at; c < at + 3; c += 1) colors[c] += (grey - colors[c]) * GLASS_GREYING;
+  }
+}
+
 /** Mapbox's model part ids (`PartIndices` in GL JS): the low four bits of the feature
  * word's upper half. Ids past the last part read as 0, as its shader does. */
 const LANDMARK_PART = {
@@ -326,6 +343,7 @@ export function transformLandmarkGeometry(
       }
     }
     if (hasNonBlackColor) {
+      greyGlass(colors, decodeFeaturePartIds(featureIdAttr));
       geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       decodedVertexColors = true;
     }
@@ -472,9 +490,13 @@ function configureLandmarkMaterial(
  * coarse environment map's blur reads as haze on the glass rather than as a smear. */
 export const LANDMARK_WINDOW_ROUGHNESS = 0.25;
 
+/** How much of a window is mirror. All of it, as Mapbox has it, showed nothing but the sky,
+ * whose zenith here has no red in it at all: a hall glazed from ground to roof was one
+ * sheet of royal blue. The rest is lit like a wall, in the glass's own grey. */
+const LANDMARK_WINDOW_METALNESS = 0.45;
+
 /**
- * The materials for a feature-coloured mesh's slots. Windows are metal, as Mapbox makes
- * them, tinted by their feature colour and reflecting the scene's sky environment
+ * The materials for a feature-coloured mesh's slots. Windows are half metal, tinted by their feature colour and reflecting the scene's sky environment
  * (skyEnvironment.ts). Mapbox's lamp parts and door lights are not drawn: the game's
  * own street lighting is what lights the city at night.
  */
@@ -482,7 +504,7 @@ function slotMaterials(base: THREE.Material, slots: readonly LandmarkSlot[]): TH
   return slots.map((slot) => {
     if (slot === LANDMARK_SLOT.base || !(base instanceof THREE.MeshStandardMaterial)) return base;
     const next = base.clone();
-    next.metalness = 1;
+    next.metalness = LANDMARK_WINDOW_METALNESS;
     next.roughness = LANDMARK_WINDOW_ROUGHNESS;
     return next;
   });

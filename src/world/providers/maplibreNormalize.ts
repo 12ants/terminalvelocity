@@ -28,6 +28,8 @@ import type {
 } from '@/world/types';
 import { normalizeBuildingAppearance } from '@/world/normalizeAppearance';
 import { withoutHousesUnderStreets } from '@/world/roads/townBridges';
+import { regionAt, type Region } from '@/world/region';
+import { guessHeights } from '@/world/buildings/guessedHeights';
 import { dropOverlappingBuildings, dropOverlappingBuildingsJob } from '@/world/buildings/buildingDuplicates';
 import { settleBuildingParts, settleBuildingPartsJob } from '@/world/buildings/buildingParts';
 import { normalizeRoadStructure } from '@/world/roads/roadElevationProfile';
@@ -508,7 +510,8 @@ function* joinLandusePiecesJob(acc: NormalizeAccumulator): Generator<void, void,
 
 function finishAccumulator(
   acc: NormalizeAccumulator,
-  whole: WorldData['buildings'] = dropOverlappingBuildings(settleBuildingParts(acc.buildings)),
+  region: Region,
+  whole: WorldData['buildings'] = dropOverlappingBuildings(settleBuildingParts(acc.buildings), region),
 ): Omit<WorldData, 'source'> {
   const buildings = withoutHousesUnderStreets(whole, acc.roads);
   markInnerWaterEdges(acc.water);
@@ -806,9 +809,10 @@ export function normalizeMapLibreFeatures(features: MapLibreFeature[], origin: L
   while (!join.next().done) { /* no frames to spread it over */ }
   const round = roundRoadBendsJob(acc.roads);
   while (!round.next().done) { /* nor here */ }
-  const finished = finishAccumulator(acc);
+  const region = regionAt(origin);
+  const finished = finishAccumulator(acc, region);
   const { places, buildings } = planPlaces(finished);
-  return { ...finished, buildings, places };
+  return { ...finished, buildings: guessHeights(buildings, region), places };
 }
 
 const NORMALIZE_SLICE_BUDGET_MS = 6;
@@ -827,6 +831,7 @@ export async function normalizeMapLibreFeaturesInSlices(
   now: () => number = defaultNow,
 ): Promise<Omit<WorldData, 'source'>> {
   const acc = createAccumulator(features);
+  const region = regionAt(origin);
   let deadline = now() + NORMALIZE_SLICE_BUDGET_MS;
   for (let index = 0; index < features.length; index += 1) {
     absorbFeature(acc, features[index], index, origin);
@@ -838,7 +843,7 @@ export async function normalizeMapLibreFeaturesInSlices(
   const job = (function* () {
     yield* joinLandusePiecesJob(acc);
     yield* roundRoadBendsJob(acc.roads);
-    return yield* dropOverlappingBuildingsJob(yield* settleBuildingPartsJob(acc.buildings));
+    return yield* dropOverlappingBuildingsJob(yield* settleBuildingPartsJob(acc.buildings), region);
   })();
   let step = job.next();
   while (!step.done) {
@@ -849,7 +854,7 @@ export async function normalizeMapLibreFeaturesInSlices(
     }
     step = job.next();
   }
-  const finished = finishAccumulator(acc, step.value);
+  const finished = finishAccumulator(acc, region, step.value);
   const plan = planPlacesJob(finished);
   let planned = plan.next();
   while (!planned.done) {
@@ -860,7 +865,7 @@ export async function normalizeMapLibreFeaturesInSlices(
     }
     planned = plan.next();
   }
-  return { ...finished, buildings: planned.value.buildings, places: planned.value.places };
+  return { ...finished, buildings: guessHeights(planned.value.buildings, region), places: planned.value.places };
 }
 
 export interface BuildingClipArea {

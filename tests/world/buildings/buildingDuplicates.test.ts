@@ -17,6 +17,21 @@ const building = (id: string, height: number, ...rings: LocalPoint[][]): WorldBu
 const ids = (buildings: readonly WorldBuilding[]) => buildings.map((entry) => entry.id);
 
 describe('dropOverlappingBuildings', () => {
+  it('puts a spire on a lone slender tower, and outside Sweden on no skyscraper', () => {
+    const tower = (id: string, x: number, height = 90) => building(id, height, square(x, 0, 12));
+    const spired = (region: Parameters<typeof dropOverlappingBuildings>[1], ...buildings: WorldBuilding[]) =>
+      dropOverlappingBuildings(buildings, region).filter(({ spire }) => spire).length;
+    const other = building('far', 10, square(900, 0, 12));
+    expect(spired('nordic', tower('a', 0), other)).toBe(1);
+    expect(spired('temperate', tower('a', 0), other)).toBe(1);
+    expect(spired('eastAsia', tower('a', 0), other)).toBe(0);
+    expect(spired('temperate', tower('a', 0, 200), other)).toBe(0);
+    // A twin is a church's; a cluster is an office district.
+    expect(spired('temperate', tower('a', 0), tower('b', 30))).toBe(2);
+    expect(spired('temperate', tower('a', 0), tower('b', 40), tower('c', 80))).toBe(0);
+    expect(spired('nordic', tower('a', 0), tower('b', 40), tower('c', 80))).toBe(3);
+  });
+
   it('keeps one of two copies of a building, whatever their ids, and the larger of the two', () => {
     // The second is the copy a tile clipped half a metre short.
     const whole = building('tile-a:1', 12, square(0, 0, 20));

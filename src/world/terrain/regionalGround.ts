@@ -51,13 +51,16 @@ const NORDIC: GroundSpec = {
   open: 0x7f8d63, suburb: 0x838873, city: 0x7a7b77, lawn: 0x788d58, lawnShare: 1, wildTufts: 1, leans: {},
 };
 
+/** Rain and mild winters: a greener green. */
+const TEMPERATE: GroundSpec = {
+  ...NORDIC, open: 0x778a62, lawn: 0x70895b,
+  leans: { tended: [0x6d8a55, 0.4], wild: [0x6f8856, 0.35] },
+};
+
 const REGIONAL_GROUND: Readonly<Record<Region, GroundSpec>> = {
   nordic: NORDIC,
-  // Rain and mild winters: a greener green.
-  temperate: {
-    ...NORDIC, open: 0x778a62, lawn: 0x70895b,
-    leans: { tended: [0x6d8a55, 0.4], wild: [0x6f8856, 0.35] },
-  },
+  temperate: TEMPERATE,
+  paris: TEMPERATE,
   alpine: {
     ...NORDIC, open: 0x758b60, lawn: 0x708b5a,
     leans: { tended: [0x6d8c55, 0.35], wild: [0x6c8656, 0.35] },

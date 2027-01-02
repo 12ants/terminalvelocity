@@ -95,6 +95,16 @@ describe('elevationSource parent-tile fallback and nested grids', () => {
     expect(z14Requests).toBe(z14Before);
   });
 
+  it('steps down to z12 where a country has no survey of its own', async () => {
+    stubBrowserDecoder(new Map([['z12', makeTerrariumPixels(40)]]));
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => (String(input).includes('mapterhorn') && String(input).includes('/12/')
+      ? new Response('z12', { status: 200, headers: { 'content-type': 'image/webp' } })
+      : new Response('missing', { status: 404 }))));
+    const bounds = { minX: -200, maxX: 200, minZ: -200, maxZ: 200 };
+    const elevation = await loadWorldElevation({ lng: -43.169, lat: -22.953 }, bounds, new AbortController().signal, 64);
+    expect(new ElevationSampler(elevation!, 1).heightAt(0, 0)).toBeCloseTo(40, 2);
+  });
+
   it('uses z14 inner tiles when available and constrains the inner seam to outer z13', async () => {
     const pixels = new Map<string, Uint8ClampedArray>([
       ['z13', makeTerrariumPixels(10)],

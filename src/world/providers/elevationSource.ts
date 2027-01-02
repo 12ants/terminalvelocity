@@ -23,6 +23,8 @@ import {
   ELEVATION_TILE_SIZE,
   ELEVATION_TILE_TEMPLATE,
   ELEVATION_TILE_ZOOM,
+  ELEVATION_WORLD_TILE_ZOOM,
+  groundUnderSurface,
   constrainInnerSeam,
   decodeTerrarium,
   elevationBoundsFor,
@@ -140,6 +142,9 @@ async function decodeTile(blob: Blob): Promise<Float32Array> {
   }
 }
 
+const groundOf = (key: ChunkKey, heights: Float32Array): Float32Array =>
+  (key.z <= ELEVATION_WORLD_TILE_ZOOM ? groundUnderSurface(heights) : heights);
+
 async function fetchTile(key: ChunkKey, signal: AbortSignal): Promise<Float32Array | null> {
   const id = elevationTileId(key);
   if (missingTiles.has(id)) return null;
@@ -158,13 +163,13 @@ async function fetchTile(key: ChunkKey, signal: AbortSignal): Promise<Float32Arr
     }
   }
   if (response && response.ok) {
-    return decodeTile(await response.blob());
+    return groundOf(key, await decodeTile(await response.blob()));
   }
   const persisted = await tileDb.getElevationTile(id);
   if (signal.aborted) throw signal.reason;
   if (persisted) {
     diagnostics.idbHits += 1;
-    return decodeTile(new Blob([persisted], { type: 'image/webp' }));
+    return groundOf(key, await decodeTile(new Blob([persisted], { type: 'image/webp' })));
   }
   diagnostics.networkFetches += 1;
   const url = ELEVATION_TILE_TEMPLATE
@@ -173,15 +178,15 @@ async function fetchTile(key: ChunkKey, signal: AbortSignal): Promise<Float32Arr
     .replace('{y}', String(key.y));
   response = await fetch(url, { signal });
   if (response.status === 404) {
-    // Mapterhorn serves z14-z16 only where high-res LiDAR exists; remember 404 so parent
-    // overzoom takes over immediately on later restreams.
-    if (key.z > ELEVATION_TILE_ZOOM) missingTiles.add(id);
+    // Mapterhorn serves z13 and up only where a country's own survey exists; remember 404 so
+    // parent overzoom takes over immediately on later restreams.
+    if (key.z > ELEVATION_WORLD_TILE_ZOOM) missingTiles.add(id);
     return null;
   }
   if (!response.ok) throw new Error(`Elevation tile ${id} failed (${response.status})`);
   const bytes = await response.arrayBuffer();
   void tileDb.putElevationTile(id, bytes.slice(0));
-  return decodeTile(new Blob([bytes], { type: 'image/webp' }));
+  return groundOf(key, await decodeTile(new Blob([bytes], { type: 'image/webp' })));
 }
 
 /**
@@ -228,20 +233,20 @@ function tileFor(key: ChunkKey, signal: AbortSignal): Promise<Float32Array | nul
 
 /**
  * Fetches `key`, walking up parent tiles `(z - 1, x >> 1, y >> 1)` down to
- * `ELEVATION_TILE_ZOOM` whenever a higher zoom is unavailable (404 / offline).
+ * `ELEVATION_WORLD_TILE_ZOOM` whenever a higher zoom is unavailable (404 / offline).
  */
 async function tileWithFallback(
   key: ChunkKey,
   signal: AbortSignal,
 ): Promise<{ key: ChunkKey; heights: Float32Array } | null> {
   let current: ChunkKey = key;
-  while (current.z >= ELEVATION_TILE_ZOOM) {
+  while (current.z >= ELEVATION_WORLD_TILE_ZOOM) {
     const heights = await tileFor(current, signal);
     if (heights) {
       if (current.z < key.z) diagnostics.parentFallbacks += 1;
       return { key: current, heights };
     }
-    if (current.z <= ELEVATION_TILE_ZOOM) break;
+    if (current.z <= ELEVATION_WORLD_TILE_ZOOM) break;
     current = { z: current.z - 1, x: current.x >> 1, y: current.y >> 1 };
   }
   return null;

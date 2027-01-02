@@ -168,7 +168,7 @@ export const treeFormOf = (tree: Pick<TreePlacement, 'kind' | 'form'>): TreeForm
   tree.form ?? (tree.kind === 'needleleaf' ? 'spruce' : 'broadleaf');
 
 /** Crown radius over height. */
-const CROWN_SPREAD: Readonly<Record<TreeForm, number>> = {
+export const CROWN_SPREAD: Readonly<Record<TreeForm, number>> = {
   spruce: 0.19, pine: 0.2, broadleaf: 0.34, birch: 0.22, palm: 0.27, cypress: 0.09, umbrella: 0.36,
 };
 /** Kinds no taller than this are bushes, and a bush is a round one everywhere: a palm or a
@@ -497,7 +497,7 @@ export function* scatterTrees(
     const bounds = boundsOfPoints(ring);
     if (!bounds || !(bounds.maxX > bounds.minX) || !(bounds.maxZ > bounds.minZ)) return [];
     if (!intersectsFocus(bounds, focus)) return [];
-    return [{ area, species, bounds, share: Math.min(1, (species.density * scale * grows.densityScale * densityFactor(species)) / GRID_DENSITY) }];
+    return [{ area, species, bounds, share: Math.min(1, (species.density * scale * grows.densityScale * (area.kind === 'grass' ? grows.lawnScale : 1) * densityFactor(species)) / GRID_DENSITY) }];
   });
   // Densest first, so where two kinds overlap the cell takes the denser one's species — a
   // wood inside a park is a wood. Ties by id, never by input order.

@@ -27,6 +27,10 @@ export const ELEVATION_TILE_TEMPLATE = 'https://tiles.mapterhorn.com/{z}/{x}/{y}
  * visible contour bands; two smoothing passes hide them.
  */
 export const ELEVATION_TILE_ZOOM = 13;
+/** The zoom the whole world has. Outside Europe, North America and a few more countries
+ * Mapterhorn ends here (Copernicus, 30 m), and z13 answers 404: with no step down to it, Rio,
+ * Hong Kong and Istanbul were laid flat at sea level. */
+export const ELEVATION_WORLD_TILE_ZOOM = 12;
 /** Higher-resolution zoom for the nested inner elevation patch (2.44m/px at Stockholm,
  * 0.125m vertical step); falls back transparently to parent z13 tiles when unavailable. */
 export const ELEVATION_INNER_TILE_ZOOM = 14;
@@ -306,6 +310,40 @@ export function elevationTileId(key: ChunkKey): string {
   return `${key.z}/${key.x}/${key.y}`;
 }
 
+/** Pixels either side the opening below reaches: some 65 m at z12, so what it takes off is up
+ * to about 130 m across, a tower block or a row of them. */
+const OPENING_REACH = 4;
+
+/** `values` with each replaced by the least (or the most) of those within `OPENING_REACH` of it
+ * along a row or a column. */
+function slidingExtreme(values: Float32Array, size: number, along: 'row' | 'column', pick: (a: number, b: number) => number): Float32Array {
+  const out = new Float32Array(values.length);
+  const step = along === 'row' ? 1 : size;
+  const line = along === 'row' ? size : 1;
+  for (let i = 0; i < size; i += 1) {
+    for (let j = 0; j < size; j += 1) {
+      const from = Math.max(0, j - OPENING_REACH);
+      const to = Math.min(size - 1, j + OPENING_REACH);
+      let extreme = values[i * line + from * step];
+      for (let k = from + 1; k <= to; k += 1) extreme = pick(extreme, values[i * line + k * step]);
+      out[i * line + j * step] = extreme;
+    }
+  }
+  return out;
+}
+
+/**
+ * The ground under a z12 tile. The world-wide survey is a radar one of the *surface*, roofs
+ * and all: Shanghai's towers stand in it as hills of 30 m, and the streets ran over them. An
+ * opening (the least of the neighbourhood, then the most of that) takes off whatever is
+ * narrower than its reach and leaves a slope as it was. Done on the tile, which is the same in
+ * every snapshot, so the ground does not move when the world restreams.
+ */
+export function groundUnderSurface(heights: Float32Array, size = ELEVATION_TILE_SIZE): Float32Array {
+  const low = slidingExtreme(slidingExtreme(heights, size, 'row', Math.min), size, 'column', Math.min);
+  return slidingExtreme(slidingExtreme(low, size, 'row', Math.max), size, 'column', Math.max);
+}
+
 /** Rows resampled between two yields of `resampleElevationJob`: a few milliseconds. */
 const RESAMPLE_ROWS_PER_SLICE = 48;
 
@@ -314,7 +352,7 @@ const RESAMPLE_ROWS_PER_SLICE = 48;
  * Returns null when not one node could be sampled (every tile missing).
  *
  * When a tile at `zoom` is absent from `tiles` (for example a z14/z15 tile outside LiDAR
- * coverage), sampling falls back to any ancestor tile down to `ELEVATION_TILE_ZOOM` in
+ * coverage), sampling falls back to any ancestor tile down to `ELEVATION_WORLD_TILE_ZOOM` in
  * `tiles`, bilinearly overzooming the exact Mercator pixel coordinates so mixed-zoom edges
  * stay smooth.
  *
@@ -370,7 +408,7 @@ export function* resampleElevationJob(
     return tile[(clampedY - ty * size) * size + (clampedX - tx * size)];
   };
   const sampleFromParent = (globalX: number, globalY: number): number => {
-    for (let parentZoom = zoom - 1; parentZoom >= ELEVATION_TILE_ZOOM; parentZoom -= 1) {
+    for (let parentZoom = zoom - 1; parentZoom >= ELEVATION_WORLD_TILE_ZOOM; parentZoom -= 1) {
       const scale = 2 ** (zoom - parentZoom);
       const u = (globalX + 0.5) / scale - 0.5;
       const v = (globalY + 0.5) / scale - 0.5;
@@ -404,11 +442,11 @@ export function* resampleElevationJob(
     const column = tileX - minTileX;
     const row = tileY - minTileY;
     if (column < 0 || column >= tileColumns || row < 0 || tileY > maxTileY) {
-      return hasMissing && zoom > ELEVATION_TILE_ZOOM ? sampleFromParent(globalX, globalY) : Number.NaN;
+      return hasMissing && zoom > ELEVATION_WORLD_TILE_ZOOM ? sampleFromParent(globalX, globalY) : Number.NaN;
     }
     const tile = mosaic[row * tileColumns + column];
     if (tile) return tile[(globalY - tileY * size) * size + (globalX - tileX * size)];
-    return zoom > ELEVATION_TILE_ZOOM ? sampleFromParent(globalX, globalY) : Number.NaN;
+    return zoom > ELEVATION_WORLD_TILE_ZOOM ? sampleFromParent(globalX, globalY) : Number.NaN;
   };
 
   // The local frame is equirectangular, so a column of nodes shares one longitude and a row
