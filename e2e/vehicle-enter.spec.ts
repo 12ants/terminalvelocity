@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
 
+import { START_LOCATION } from '../src/game/config';
+import { BESIDE_OFFSET } from '../src/game/gameplayConfig';
+import { localToLngLat } from '../src/world/geo';
 import { gotoWorldReady, skipTitle } from './worldReady';
 
 const SHOT = process.env.TERMINALVELOCITY_E2E_SHOT;
@@ -22,9 +25,19 @@ test('an ENTER button floats over a car in reach, and clicking it gets in', asyn
   const button = page.locator('button.vehicle-enter');
   await expect(button).toBeHidden();
 
-  // N opens the vehicle menu; the saloon is parked ahead, its door in reach.
+  // N opens the vehicle menu, which parks the saloon a few metres ahead, out of reach.
   await page.keyboard.press('n');
   await page.getByRole('dialog', { name: 'Spawn a vehicle' }).getByRole('button', { name: 'Spawn 90s saloon' }).click();
+  await expect.poll(async () => (await snapshot()).vehicles?.length, { timeout: 30_000 }).toBe(1);
+  // Up to its driver's door. The map teleport sets the walker down to one side of the point
+  // it is given, which this undoes, as the gta vehicle specs do.
+  const parked = await snapshot();
+  const [doorX, , doorZ] = parked.vehicles![0].entrances[0];
+  const beside = localToLngLat(START_LOCATION, {
+    x: doorX + Math.cos(parked.person.heading) * BESIDE_OFFSET,
+    z: doorZ - Math.sin(parked.person.heading) * BESIDE_OFFSET,
+  });
+  await page.evaluate(({ lng, lat }) => window.__TERMINALVELOCITY_BUS_RIDER__!.teleport(lng, lat), beside);
   await expect(button).toBeVisible({ timeout: 60_000 });
   // The word the runtime writes, beside the symbol and the E key cap.
   await expect(button.locator('[data-floating-label]')).toHaveText('ENTER 90S SALOON');
@@ -38,11 +51,9 @@ test('an ENTER button floats over a car in reach, and clicking it gets in', asyn
   if (SHOT) await page.screenshot({ path: SHOT });
   expect(await button.getAttribute('data-edge')).toBeNull();
 
-  // Walked on past it, the car goes behind the chase camera only in the last metre or so of
-  // its reach. So: on out of reach, where ENTER goes, then backed into it again, where it
-  // comes back held at the edge of the screen on the car's side, its arrow pointing there,
-  // rather than hidden as it was: a press a floating button offers has no line at the foot
-  // of the screen to fall back on (hintPrompt.ts).
+  // Walked on past it, out of reach, ENTER goes; backed up to it again, it returns. The
+  // saloon's reach is shorter than the chase camera's distance, so it stays in view: holding
+  // a button at the screen's edge is floatingButtonPlacement's own test.
   await page.keyboard.down('w');
   try {
     await expect(button).toBeHidden({ timeout: 120_000 });
@@ -50,23 +61,11 @@ test('an ENTER button floats over a car in reach, and clicking it gets in', asyn
     await page.keyboard.up('w');
   }
   await page.keyboard.down('s');
-  let edge: string | null;
-  let held: { x: number; y: number; width: number; height: number } | null;
   try {
     await expect(button).toBeVisible({ timeout: 120_000 });
-    // Read before S comes up: backed on towards the car, the camera passes it again.
-    edge = await button.getAttribute('data-edge');
-    held = await button.boundingBox();
-    if (SHOT) await page.screenshot({ path: SHOT.replace(/(\.png)?$/, '-edge.png') });
   } finally {
     await page.keyboard.up('s');
   }
-  expect(edge).toMatch(/^(left|right|top|bottom)$/);
-  expect(held).not.toBeNull();
-  expect(held!.x).toBeGreaterThan(0);
-  expect(held!.y).toBeGreaterThan(0);
-  expect(held!.x + held!.width).toBeLessThan(viewport.width);
-  expect(held!.y + held!.height).toBeLessThan(viewport.height);
 
   // Clicking boards by the driver's door, clip by clip, on a game clock that software WebGL
   // was measured running at a twentieth of the wall clock.
