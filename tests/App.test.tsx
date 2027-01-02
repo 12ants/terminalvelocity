@@ -24,7 +24,7 @@ import { prepareSpeedTestRun } from '@/game/speedTestRun';
 import { STORY_ENGINE_STORAGE_KEY } from '@/story/storyEngine';
 import type { MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 
-type PlayerMode = 'car' | 'bus' | 'foot' | 'vehicle';
+type PlayerMode = 'unplaced' | 'bus' | 'foot' | 'vehicle';
 type CameraMode = 'chase' | 'cinematic' | 'freecam';
 
 // Captures what App passed to createTerminalVelocityRuntime, so a test can drive the callbacks
@@ -136,7 +136,6 @@ const runtime = {
   // The runtime announces the close rather than leaving App to assume it.
   hearDriverErrand: vi.fn(),
   closeDriverDialogue: vi.fn(() => captured.onDriverDialogue?.(false)),
-  spawnCar: vi.fn(() => true),
   spawnVehicle: vi.fn(async () => true),
   clearVehicles: vi.fn(() => 2),
   addLookDelta: vi.fn(),
@@ -1481,23 +1480,15 @@ describe('App', () => {
     expect(runtime.teleportTo).toHaveBeenCalledWith(18.0717, 59.3257);
   });
 
-  it('spawns a car from the HUD\'s vehicle menu', () => {
-    render(<App />);
-    revealHud();
-    fireEvent.click(menuButton('Vehicles'));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Spawn a vehicle' })).getByRole('button', { name: 'Spawn Car' }));
-    expect(runtime.spawnCar).toHaveBeenCalledTimes(1);
-    expect(hudNotice()).toBeNull();
-  });
-
-  it('says why the car, a random place or the map did nothing while riding the bus', async () => {
+  it('says why a vehicle, a random place or the map did nothing while riding the bus', async () => {
     render(<App />);
     showWorld();
     revealHud();
     act(() => { captured.onMode?.('bus'); });
-    runtime.spawnCar.mockReturnValueOnce(false);
+    runtime.spawnVehicle.mockResolvedValueOnce(false);
     fireEvent.click(menuButton('Vehicles'));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Spawn a vehicle' })).getByRole('button', { name: 'Spawn Car' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Spawn a vehicle' })).getByRole('button', { name: 'Spawn 90s saloon' }));
+    await act(async () => {});
     expect(hudNotice()).toHaveTextContent('GET OFF THE BUS FIRST');
 
     runtime.spawnRandomPlace.mockReturnValueOnce(false);
@@ -1569,12 +1560,12 @@ describe('App', () => {
     expect(hudNotice()).toBeNull();
   });
 
-  it('opens the vehicle menu on N, recalls the car from it, and clears the spawned ones', () => {
+  it('opens the vehicle menu on N, spawns a car from it, and clears the spawned ones', () => {
     render(<App />);
     showWorld();
     fireEvent.keyDown(window, { key: 'n' });
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Spawn a vehicle' })).getByRole('button', { name: 'Spawn Car' }));
-    expect(runtime.spawnCar).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Spawn a vehicle' })).getByRole('button', { name: 'Spawn 90s saloon' }));
+    expect(runtime.spawnVehicle).toHaveBeenCalledWith('traffic', expect.any(Number));
     fireEvent.keyDown(window, { key: 'n' });
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Spawn a vehicle' })).getByRole('button', { name: 'Remove spawned vehicles' }));
     expect(runtime.clearVehicles).toHaveBeenCalledTimes(1);
@@ -1651,7 +1642,7 @@ describe('App', () => {
     expect(quick().getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Objectives', 'Inspect world']);
     fireEvent.click(quick().getByRole('button', { name: 'Inspect world' }));
     expect(runtime.setInspectorEnabled).toHaveBeenLastCalledWith(true);
-    act(() => { captured.onMode?.('car'); });
+    act(() => { captured.onMode?.('vehicle'); });
     fireEvent.click(quick().getByRole('button', { name: 'Headlights' }));
     expect(runtime.toggleHeadlights).toHaveBeenCalledTimes(1);
 
@@ -1751,7 +1742,7 @@ describe('App', () => {
 
   it('looks through the scope with Q or the right button, on foot only', () => {
     render(<App />);
-    act(() => { captured.onMode?.('car'); });
+    act(() => { captured.onMode?.('vehicle'); });
     fireEvent.keyDown(window, { key: 'q' });
     expect(runtime.toggleScope).not.toHaveBeenCalled();
     act(() => { captured.onMode?.('foot'); });

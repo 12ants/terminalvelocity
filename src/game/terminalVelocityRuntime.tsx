@@ -1,8 +1,6 @@
 /**
- * Owns the Terminal Velocity game's react-three-fiber scene, camera, and car-driving loop.
- * Streams MapLibre live tile data into threeWorld as the camera moves, independent of
- * any physics engine — the car here is simple
- * kinematic integration (velocity/heading), not Rapier.
+ * Owns the Terminal Velocity game's react-three-fiber scene, camera, and frame loop,
+ * and streams MapLibre live tile data into threeWorld as the camera moves.
  *
  * `createTerminalVelocityRuntime` keeps the exact same imperative API it had before this file
  * became R3F-based (App.tsx and its test mock both depend on that): it mounts a
@@ -159,27 +157,14 @@ import type { RemoteModel } from '@/world/modelLibrary';
 import {
   buildWaterIndex,
   emptyWaterIndex,
-  waterDepthAtXZ,
   waterSampleAtXZ,
   type WaterIndex,
 } from '@/world/terrain/waterIndex';
 import {
-  CAR_WATER_FULL_SINK_DEPTH,
-  carFootprintSamples,
-  carIsSinking,
-  countSubmergedSamples,
-  driveControlEnabled,
-  driveVelocityDamping,
-  findEjectionPoint,
-  initialCarWaterState,
   initialSwimBody,
-  shouldEjectOccupant,
-  stepCarWaterState,
   stepWaterMovement,
   settleHeight,
-  SWIM_ENTER_DEPTH,
   swimBodyY,
-  type CarWaterState,
 } from '@/game/player/waterSwim';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 import { INSPECTION_AIM_HEIGHT } from './inspectionAim';
@@ -236,9 +221,7 @@ import {
 import {
   beginApproach, planAroundBox, stepApproach, type ApproachWalk, type BoxFootprint,
 } from '@/game/player/approachPath';
-import {
-  easeVehicleMove, enterSequence, exitSequence, rollPace, sampleVehicleMove, type VehicleMoveMotion, type VehicleMoveStep,
-} from '@/game/player/vehicleMoves';
+import { easeVehicleMove } from '@/game/player/vehicleMoves';
 import {
   alightSeconds, alightSpeed, alightStepDown, alightWalkProgress, planAlightRoute, sampleAlightRoute,
   type AlightRoute,
@@ -248,7 +231,6 @@ import { climbWalker, noteClimbFace, TOP_OUT_REACH, topsOut, walkerMayClimb } fr
 import { resolveCurrentStreet } from './currentStreet';
 import { createAreaTracker } from './currentArea';
 import { applyNightGlow, collectNightGlowMaterials } from './nightGlow';
-import { CAR_HALF_TRACK, CAR_HALF_WHEELBASE, createCarModel, isCarBraking, setCarLights, setCarShown, type CarModel } from '@/game/vehicles/carModel';
 import { createPhysicsWorld, type PhysicsWorld } from '@/physics/world';
 import { createPropLayer, type PropLayer } from '@/physics/propLayer';
 import { createCrashDebris, type CrashDebris } from './crashDebris';
@@ -275,13 +257,6 @@ import {
 } from '@/physics/types';
 import type { RaycastVehicle } from '@/physics/vehicle';
 import { resolveCharacterMovement, resolveCharacterCeiling, resolveCharacterSupport } from '@/physics/characterController';
-import {
-  applyCarControls,
-  createCarVehicle,
-  syncCarBodyFromGroup,
-  syncCarPose,
-  syncCarWheels,
-} from '@/game/vehicles/carPhysics';
 import {
   advanceBusSuspension,
   createBusSuspension,
@@ -340,7 +315,7 @@ import {
   beginOpeningHold, OPENING_HOLD_CAMERA, OPENING_RELEASE_CAMERA, pressDuringOpening, ridingHint, settleOpeningHold, type OpeningHold,
 } from '@/game/camera/openingCinematic';
 import { isShortcutChord, isTextEntryTarget } from './keyboardCommands';
-import { CAMP_ENABLED, CAR_ENABLED, HORSE_ENABLED } from './features';
+import { CAMP_ENABLED, HORSE_ENABLED } from './features';
 import { canTalkToDriver, DRIVER_FIRST_HINT_DELAY, DRIVER_FIRST_LINE, drivingHint, waitsAtRouteEnd, type DriverErrand } from '@/game/vehicles/busDriver';
 import { BUS_DOOR_BUTTON_ANCHOR, canGetOffAtDoor } from '@/game/vehicles/busExit';
 import {
@@ -371,12 +346,12 @@ import {
   type PlayerInputSource,
   type PlayerInputState,
 } from '@/game/player/playerInput';
-import { BALL, BUS, CAMERA, CAR, CHARACTER, FREECAM, HORSE, MOVEMENT, PERSON_FADE, PLAYER_FORMS, SHADOW, SIMULATION } from './gameplayConfig';
+import { BALL, BESIDE_OFFSET, BUS, CAMERA, CHARACTER, FREECAM, HORSE, MOVEMENT, PERSON_FADE, PLAYER_FORMS, SHADOW, SIMULATION } from './gameplayConfig';
 import { isVehicleExitClear } from '@/game/vehicles/gtaVehicleExit';
 import { BOXMAN_HEIGHT, BOXMAN_SHADOW_RADIUS, loadBoxmanModel, type BoxmanModel } from '@/game/player/boxmanModel';
 import { CHARACTERS, DEFAULT_CHARACTER, type CharacterId } from '@/game/player/characterCatalog';
 import {
-  createBoxmanAnimator, stepBoxmanAnimator, type BoxmanClip, type BoxmanMotion,
+  createBoxmanAnimator, stepBoxmanAnimator, type BoxmanMotion,
 } from '@/game/player/boxmanAnimation';
 import { chooseVehicleRemovalExit, chooseVehicleExit, createVehicleInteraction, nearestDriverEntrance, occupantWorldPose, requestVehicleExit, stepVehicleInteraction, vehiclePointVelocity, type VehicleInteraction } from '@/game/vehicles/gtaVehicleInteraction';
 import { freecamMove, integrateFreecamLook, seedFreecamLook } from '@/game/freecamFlight';
@@ -392,7 +367,7 @@ import {
 } from '@/game/vehicles/rvCabin';
 import { liveriesOf } from '@/game/vehicles/carPaint';
 import {
-  burnFuel, dryControls, fuelReading, pourCan, REFUEL_MAX_SPEED, sameFuelReading, TANKS, type FuelReading,
+  burnFuel, dryControls, fuelReading, pourCan, REFUEL_MAX_SPEED, sameFuelReading, type FuelReading,
 } from '@/game/vehicles/fuel';
 import {
   createBoatVehicle, createGtaVehicle, createTrafficVehicle, gtaVehicleDisplayLabel, gtaVehicleLightSource, gtaVehicleSpeed,
@@ -425,7 +400,7 @@ import { installCombatDebugBridge } from '@/game/combat/combatDebugBridge';
 import { bodyHeading, type GtaVehicleControls } from '@/game/vehicles/gtaFlight';
 import {
   autoDriveDestination, autoDriveHorseInput, createAutoDrive, hasAutoDriveOverride, rerouteAutoDrive, stepAutoDrive,
-  type AutoDriveState, type AutopilotPose,
+  type AutoDriveState,
 } from '@/game/vehicles/autoDrive';
 import { createAutoDriveRerouter } from '@/game/vehicles/autoDriveReroute';
 import { senseForAutoDrive } from '@/game/vehicles/autoDriveSensor';
@@ -517,7 +492,7 @@ export interface TerminalVelocityRuntime {
   /** Parks one of gta11's vehicles and puts the player straight into its driver's door,
    * as if they had walked up and pressed E. False if it could not be parked or entered. */
   boardNewVehicle(kind: GtaVehicleKind, modelIndex?: number): Promise<boolean>;
-  /** On foot next to the car, gets in; in the car, gets out; aboard a bus at the head
+  /** On foot next to a vehicle, gets in; in one, gets out; aboard a bus at the head
    * of the aisle, starts talking to the driver (onDriverDialogue). A no-op otherwise
    * (including on foot out of range) — the runtime owns the proximity test, so
    * App.tsx never has to know where anything is. */
@@ -528,12 +503,6 @@ export interface TerminalVelocityRuntime {
   /** The driver has said where to go, which is what the opening ride lets the rider off
    * for (busDriver.ts's DriverErrand). A no-op on any other ride. */
   hearDriverErrand(): void;
-  /** Parks a car within reach of the player and returns whether one is now there. The
-   * world opens with no car on the road, so this is how one first appears; called again
-   * later it recalls the same car rather than adding a second. False means the request
-   * was refused rather than deferred — mid bus ride, already driving, or before the
-   * scene exists. */
-  spawnCar(): boolean;
   /**
    * Loads a GLB from the model library and stands it on the ground in front of the
    * player, facing them. Resolves to the model that was spawned, or rejects if the fetch
@@ -702,8 +671,8 @@ interface RuntimeOptions {
    * off it both do. App.tsx mirrors camera mode for its panel, and this is what
    * keeps that mirror honest without polling. */
   onCameraMode: (mode: CameraMode) => void;
-  /** Transient one-line HUD hint, or null to clear it. Used for the enter-the-car
-   * prompt while on foot and for the bus's pulling-in state. Fired only on change. */
+  /** Transient one-line HUD hint, or null to clear it. Used for the enter
+   * prompts while on foot and for the bus's pulling-in state. Fired only on change. */
   onHint: (hint: string | null) => void;
   /** One line said to the player by whoever they are standing in front of, or null to
    * clear it. Separate from onHint because a hint is an instruction the HUD keeps up
@@ -815,14 +784,6 @@ function localPeerState(control: RuntimeControl): PeerState {
 /** What peers need of a vehicle the walker left, in local metres. */
 interface LeftVehicle { kind: string; variant: number | null; x: number; y: number; z: number; h: number; p: number; l: number }
 
-function createCar(): CarModel {
-  const model = createCarModel();
-  model.group.userData[INSPECTION_USER_DATA_KEY] = {
-    id: 'runtime:car', category: 'vehicle', title: 'Car', source: 'runtime', properties: { kind: 'car' },
-  } satisfies WorldInspectionRecord;
-  return model;
-}
-
 /** Shown on the front blind when the destination is not on a named road. */
 const DESTINATION_FALLBACK = 'TERMINUS';
 /** Shown on the saloon sign before the bus has passed anything with a name on it. */
@@ -891,10 +852,6 @@ const WALKER_SOLIDS = CATEGORY_BUILDINGS | CATEGORY_PROPS | CATEGORY_TRAINS | CA
 const TRAIN_REACH = 2_100;
 /** The ridden train's seat over its last car's rail heads: about where a rider's eyes are. */
 const TRAIN_SEAT_LIFT = 2;
-/** How close the pill must be to the car's centre for ENTER to come up, on the ground
- * plane: a few strides out from the car rather than beside it, since pressing E walks the
- * player the rest of the way to the driver's door anyway (approachCar). */
-const CAR_ENTER_RADIUS = 6;
 /** Metres from a body's origin within which a walker can climb into someone else's vehicle. */
 const PEER_SEAT_REACH = 5;
 /** How far above an on-foot body's feet a collider's top still counts as underfoot: the
@@ -902,22 +859,6 @@ const PEER_SEAT_REACH = 5;
  * the ground snap leave the feet a little under a top they stand on. Anything higher is a
  * ledge or a wall, which the movement resolve answers instead. */
 const FOOTING_REACH = 0.3;
-/** Height of the car's floorpan above the road it stands on, in metres. Water has to
- * reach this — not the tarmac — before the car counts as being in it, so a flooded kerb
- * or the shallow rim of a shoreline polygon does not drown a car driving past it. */
-const CAR_FLOOR_HEIGHT = 0.3;
-/** Nose-down attitude a fully submerged car reaches, in radians (about 14°). Positive
- * pitches the nose down in this world's convention — the same sign the bus's braking dip
- * uses — because the engine is over the front axle and that is the end that goes first. */
-const SINKING_CAR_PITCH = 0.25;
-/** Where the pill is put when the car it is in starts to sink: rings of candidate points
- * around the car, this many directions per ring, out to a radius past which there is
- * plainly nowhere safe and the recovery fallback takes over. */
-const EJECTION_DIRECTIONS = 12;
-const EJECTION_RADIUS_START = 2.6;
-const EJECTION_RADIUS_STEP = 1.6;
-const EJECTION_MAX_RADIUS = 14;
-
 /**
  * The phone torch. Bright enough to pick a doorway out of an unlit street, narrow enough
  * to still read as a handheld beam rather than as a second sun — and one light, because
@@ -930,7 +871,7 @@ const FLOATING_BUTTON_MARGIN = 8;
 
 /** How far above a vehicle's origin (its ground contact) the ENTER button floats: just
  * over the roof, and over a horse's head rather than in front of it. */
-const ENTER_BUTTON_LIFT = { car: 1.9, horse: 2.6 } as const;
+const ENTER_BUTTON_LIFT = { seat: 1.9, horse: 2.6 } as const;
 /** TAKE MEAT over a dead animal, clear of a horse's side. */
 const CARCASS_BUTTON_LIFT = 1.1;
 /** TALK beside the bus driver, bus-local metres above the saloon floor: down at their feet,
@@ -941,43 +882,16 @@ const DRIVER_BUTTON_LIFT = 0.12;
 const CABIN_LENS_TAU = 0.7;
 
 /**
- * Getting into or out of the game's own car as a sequence of boxman clips (vehicleMoves.ts),
- * framed on the car. The gta11 vehicles have their own, driven by the seat, entrance and
- * door markers in their GLBs (gtaVehicleInteraction.ts).
- */
-interface VehicleMoveState {
-  steps: VehicleMoveStep[];
-  elapsed: number;
-  /** Getting in: true, and the seat is taken at the end. Getting out: false. */
-  entering: boolean;
-  /** Where the body was in the vehicle's frame when the move began, and its facing. */
-  startLocal: { x: number; z: number };
-  startHeading: number;
-  /** A roll's way and starting speed, world heading and m/s. */
-  rollHeading: number;
-  rollSpeed: number;
-}
-
-/**
  * What a scripted on-foot move asks of the on-foot controller for one tick. `pace` above 0
- * walks the body along its heading at that speed (the walk to a door, the roll); `hold`
- * keeps the controller from moving it, because the move has placed it itself (at the door,
- * into or out of the seat); `clip` is the boxman clip the move is playing, if any.
+ * walks the body along its heading at that speed (the walk to the horse); `hold` keeps the
+ * controller from moving it, because the move has placed it itself (squaring up).
  */
 interface FootScriptTick {
   pace: number;
   hold: boolean;
-  clip: BoxmanClip | null;
 }
-const NO_FOOT_SCRIPT: FootScriptTick = { pace: 0, hold: false, clip: null };
+const NO_FOOT_SCRIPT: FootScriptTick = { pace: 0, hold: false };
 
-/** The game's own car's footprint and the spot by its driver's door a walker gets in from:
- * beside the front seat, half a metre off the side, rather than at the 2.4m the pill is
- * set down at on the way out, which would leave it vanishing from a stride away. */
-const CAR_FOOTPRINT: BoxFootprint = { halfWidth: 1.05, halfLength: 2.25 };
-const CAR_DOOR_STAND = { x: 1.6, z: 0.3 } as const;
-/** The game's own car's driver's seat, in its frame. */
-const CAR_SEAT = { x: 0.42, z: 0.2 } as const;
 /** The horse for a walker going round it to where he gets on, just off either flank. */
 const HORSE_FOOTPRINT: BoxFootprint = { halfWidth: 0.3, halfLength: 1.3 };
 /** What the horse is held off walls and street furniture by: its chest's half width and a
@@ -1230,18 +1144,18 @@ const BUS_BODY_TAU = 0.5;
  * gta11 vehicles spawned with spawnVehicle (gtaVehicles.ts). 'blob' is a second
  * on-foot form (see blobModel.ts): its own body, its own pace, no vehicle or camp
  * interactions — a toggle between two ways to walk around, not a fourth mode fully
- * wired into everything 'foot' does. 'horse' is a genuine vehicle mode alongside 'car'
- * (see horseBody.ts): mounted/dismounted by proximity through the same E key. 'train' is
+ * wired into everything 'foot' does. 'horse' is a genuine vehicle mode alongside
+ * 'vehicle' (see horseBody.ts): mounted/dismounted by proximity through the same E key. 'train' is
  * riding a train (trainRide.ts): boarded and left with E while it stands at a station, the
- * walker hidden and the camera on the train. */
-export type PlayerMode = 'car' | 'bus' | 'foot' | 'blob' | 'horse' | 'vehicle' | 'train';
+ * walker hidden and the camera on the train. 'unplaced' is before the first world has put the
+ * player anywhere (standAtStart). */
+export type PlayerMode = 'unplaced' | 'bus' | 'foot' | 'blob' | 'horse' | 'vehicle' | 'train';
 
 /** Half-width and height of the shadow each body throws in a lamp's light — rough boxes,
  * since the shadow is a soft decal, not a silhouette. The blob has none while it is off. */
 const SHADOW_BODIES: Partial<Record<PlayerMode, { radius: number; height: number; reach?: number; outlined?: boolean }>> = {
   foot: { radius: BOXMAN_SHADOW_RADIUS, height: BOXMAN_HEIGHT, outlined: true },
   horse: { radius: 0.55, height: 1.7, reach: 1.5, outlined: true },
-  car: { radius: 0.95, height: 1.5 },
   vehicle: { radius: 0.95, height: 1.5 },
   bus: { radius: 1.3, height: 3.2 },
 };
@@ -1416,7 +1330,6 @@ interface SceneApi {
   applyToggleVehicle(): void;
   applyCloseDriverDialogue(): void;
   applyHearDriverErrand(): void;
-  applySpawnCar(): boolean;
   applySpawnModel(model: RemoteModel): Promise<RemoteModel>;
   applyClearSpawnedModels(): number;
   applyTipLastSpawnedModel(): RemoteModel | null;
@@ -1769,18 +1682,11 @@ function WorldScene({
 
   const sunRef = useRef<THREE.DirectionalLight>(null!);
   const ambientRef = useRef<THREE.HemisphereLight>(null!);
-  const carRef = useRef<THREE.Group | null>(null);
-  const carModelRef = useRef<CarModel | null>(null);
-  /**
-   * Whether a car is actually standing in the world. CAR_ENABLED is only the opening
-   * state of this — the start is a bare stretch of motorway with no vehicle on it — and
-   * the spawn-car action flips it on for the rest of the session. Boarding and the enter
-   * prompt read this rather than the constant, so neither can offer a car that is not
-   * there to get into.
-   */
-  const carSpawnedRef = useRef(CAR_ENABLED);
+  /** Where the player is before the first world has put them anywhere (standAtStart): what
+   * the camera and the streaming follow until then. An empty object; nothing is drawn. */
+  const startAnchorRef = useRef<THREE.Object3D | null>(null);
   /** Latest time-of-day night factor, mirrored out of applyTimeOfDay so the frame loop
-   * can drive the car's lamps without recomputing the sky. */
+   * can light the lamps without recomputing the sky. */
   const nightFactorRef = useRef(0);
   const moonlitRef = useRef(false);
   /** Whether the shadow maps hold the still city alone (stillNight, by moonlight). */
@@ -1793,7 +1699,6 @@ function WorldScene({
   const landmarkHoldRef = useRef<{ readyAt: number; busyAt: number } | null>(null);
   /** The rigid-body simulation everything physical in this scene lives in. */
   const physicsRef = useRef<PhysicsWorld | null>(null);
-  const carVehicleRef = useRef<RaycastVehicle | null>(null);
   /**
    * The bus and the pill are *positionally driven* bodies: their pose comes from the
    * route and from the walk controller respectively, and is written into the body each
@@ -1824,25 +1729,12 @@ function WorldScene({
   const terrainIndexRef = useRef<TerrainIndex>(buildTerrainIndex([]));
   /** Which water polygon (if any) covers a given point, and how high its sheet is drawn.
    * Rebuilt in lockstep with terrainIndexRef, because the height it stores is derived from
-   * that terrain — see waterIndex.ts. Read by the pill (once a tick) and the car (five
-   * footprint samples a tick). */
+   * that terrain — see waterIndex.ts. Read by the pill, once a tick. */
   const waterIndexRef = useRef<WaterIndex>(emptyWaterIndex());
   /** Swimming state per playable on-foot body: whether it is currently swimming, and the
    * stroke velocity it carries between ticks. See waterSwim.ts's SwimBody. */
   const personSwimRef = useRef(initialSwimBody());
   const blobSwimRef = useRef(initialSwimBody());
-  /** How far through drowning the car is (backlog item 10). Advanced every fixed tick
-   * whether or not anyone is at the wheel: a car pushed into the water, or abandoned in
-   * it, sinks the same way one that was driven in does. */
-  const carWaterRef = useRef<CarWaterState>(initialCarWaterState());
-  /** Where the car last stood clear of the water, and on which ground and water that was:
-   * parked, it is asked about nothing until one of them changes. */
-  const carDryAtRef = useRef<{ x: number; y: number; z: number; yaw: number; water: unknown; terrain: unknown } | null>(null);
-  /** Water surface the sinking car is measured down from — latched when it first goes
-   * under rather than re-read while sinking, so the car keeps descending from one datum
-   * instead of chasing whichever polygon it happens to drift over. */
-  const carSinkSurfaceRef = useRef(0);
-  const carSinkFromRef = useRef(0);
   /** Models spawned from the library this session (see spawnedModel.ts). Decoration, not
    * world data: a rebuild leaves them alone, so the runtime holds them itself. */
   const spawnedModelsRef = useRef<SpawnedModel[]>([]);
@@ -1866,8 +1758,6 @@ function WorldScene({
 
   // Car-physics/camera state — plain refs, mutated every frame, not React state.
   const velocityRef = useRef(0);
-  const brakingRef = useRef(false);
-  const headingRef = useRef(0);
   /** Real time banked but not yet spent on a fixed simulation tick. See
    * accumulateFixedSteps and SIMULATION.fixedDt. */
   const simAccumulatorRef = useRef(0);
@@ -2058,8 +1948,6 @@ function WorldScene({
     inventoryRef.current = request.action === 'store' ? moved.from : moved.to;
     rvStoreRef.current = request.action === 'store' ? moved.to : moved.from;
   };
-  /** The game's own car's tank, litres; the spawned vehicles carry theirs (GtaVehicle.fuel). */
-  const carFuelRef = useRef(TANKS.car.litres);
   const fuelReportedRef = useRef<FuelReading | null>(null);
   /** The ambient cars whose gas can has been taken, by GtaVehicle.spareCan: the street fills
    * up with the same cars again, and not with their cans. */
@@ -2073,20 +1961,20 @@ function WorldScene({
       : mode === 'foot' && person ? nearestGtaVehicleInReach(
         [...gtaVehiclesRef.current, ...trafficVehiclesRef.current, ...boatsRef.current.values()], person.position,
       )?.vehicle ?? null : null;
-    if (mode !== 'car' && !vehicle) {
+    if (!vehicle) {
       sayRef.current('Nothing here to pour it into.');
       return;
     }
-    if (vehicle?.wrecked) {
+    if (vehicle.wrecked) {
       sayRef.current('Gas will not fix this one.');
       return;
     }
-    const speed = vehicle ? vehicle.body.linearVelocity.length() : Math.abs(velocityRef.current);
+    const speed = vehicle.body.linearVelocity.length();
     if (speed > REFUEL_MAX_SPEED) {
       sayRef.current('Stop first.');
       return;
     }
-    const filled = pourCan(vehicle?.kind ?? 'car', vehicle ? vehicle.fuel : carFuelRef.current);
+    const filled = pourCan(vehicle.kind, vehicle.fuel);
     if (filled === null) {
       sayRef.current('The tank is full enough.');
       return;
@@ -2097,8 +1985,7 @@ function WorldScene({
       return;
     }
     inventoryRef.current = left;
-    if (vehicle) vehicle.fuel = filled;
-    else carFuelRef.current = filled;
+    vehicle.fuel = filled;
     sayRef.current('That should get me somewhere.');
   };
   /**
@@ -2239,7 +2126,6 @@ function WorldScene({
   /** Each body's last two simulated poses, so it can be drawn between ticks. See
    * renderInterpolation. */
   const bodyHistoriesRef = useRef({
-    car: createTransformHistory(),
     bus: createTransformHistory(),
     person: createTransformHistory(),
     blob: createTransformHistory(),
@@ -2299,18 +2185,15 @@ function WorldScene({
   /** Whether the rider stands at the bus door with the GET OFF button up, where E gets off
    * as well. Written every frame beside driverInReachRef, from the same test the button uses. */
   const busDoorInReachRef = useRef(false);
-  /** The walk up to a vehicle's door that E started, and what it gets into on arrival. */
-  const approachRef = useRef<{ walk: ApproachWalk; to: 'car' | 'horse' } | null>(null);
+  /** The walk up to the horse that E started. */
+  const approachRef = useRef<ApproachWalk | null>(null);
   const riderRef = useRef<RiderState>({ squaring: null, weight: 0, aiming: 0, armed: 0, step: 0 });
   /** The ground's fall under the horse, radians, and where it was last read. */
   const horseSlopeRef = useRef({ slope: 0, x: Number.NaN, y: 0, z: 0, heading: 0 });
   const horseTurningRef = useRef(0);
   const adoptNearestHorseRef = useRef<() => void>(() => undefined);
   const seatScratchRef = useRef(new THREE.Vector3());
-  /** Getting in or out of a vehicle as a sequence of boxman clips (vehicleMoves.ts): the
-   * door, the seat, or the roll out of a moving one. */
-  const vehicleMoveRef = useRef<VehicleMoveState | null>(null);
-  /** Steps whichever of those is running, once a tick; set where the vehicles are in
+  /** Steps that walk, or the squaring up at its end, once a tick; set where the horse is in
    * scope. What it says the on-foot controller should do this tick (FootScriptTick). */
   const footScriptRef = useRef<(input: PlayerInputState, dt: number) => FootScriptTick>(() => NO_FOOT_SCRIPT);
   /** The camp in the woods, its per-pill line counters, and which pill (if any) is
@@ -2360,9 +2243,6 @@ function WorldScene({
   // useFrame needs to set the player down on arrival, but the alight closure is
   // created inside the mount effect — same indirection loadWorldRef already uses.
   const alightRef = useRef<() => void>(() => {});
-  /** Puts the player out of a car that has started to sink. Same indirection as alightRef:
-   * useFrame decides when it happens, the mount effect owns the scene objects it needs. */
-  const ejectFromSinkingCarRef = useRef<() => void>(() => {});
   const freecamPositionRef = useRef(new THREE.Vector3());
   const freecamYawRef = useRef(0);
   const freecamPitchRef = useRef(0);
@@ -2440,10 +2320,6 @@ function WorldScene({
   /** Whether a point is open water, for the cinematic director, which will not plant a
    * camera in the harbour. */
   const isWaterAt = useCallback((x: number, z: number) => waterSurfaceAt(x, z) !== null, [waterSurfaceAt]);
-  const waterDepthAt = useCallback(
-    (x: number, z: number) => waterDepthAtXZ(x, z, waterIndexRef.current),
-    [],
-  );
   /**
    * Everything a playable body needs to know about the surface at (x, z): the height it
    * would stand on, and the water surface over it if there is one.
@@ -2575,8 +2451,6 @@ function WorldScene({
   /** What stands in for them at a low quality (fewLights.ts), and those that are the player's. */
   const fewLightsRef = useRef<FewLights | null>(null);
   const ownLightsRef = useRef<readonly THREE.SpotLight[]>([]);
-  /** The procedural car's headlight toggle (on by default, switched with L while driving). */
-  const carHeadlightsRef = useRef(true);
   const busBrakingRef = useRef(false);
   /** Frames until the moving bodies are next given the lamp-shadow layer: a spawned
    * vehicle, or the boxman loading into the pill, comes in with only the default one. */
@@ -2782,17 +2656,9 @@ function WorldScene({
     scene.background = new THREE.Color(FOG_COLOR);
     scene.fog = createSkyFog(FOG_COLOR, FOG_DENSITY, WORLD_EXPOSURE);
 
-    const carModel = createCar();
-    const car = carModel.group;
-    carRef.current = car;
-    // What the camera and the streaming follow until the player is placed (standAtStart).
-    car.position.set(control.start.point.x, 0, control.start.point.z);
-    carModelRef.current = carModel;
-    // In the scene before it is spawned, hidden, so its headlights are already counted
-    // when the lit programs compile (setCarShown).
-    setCarShown(carModel, carSpawnedRef.current);
-    scene.add(car);
-    if (carSpawnedRef.current && isDevModeEnabled()) pushLog('info', 'load', 'car model ready');
+    const startAnchor = new THREE.Object3D();
+    startAnchorRef.current = startAnchor;
+    startAnchor.position.set(control.start.point.x, 0, control.start.point.z);
 
     const busModel = createBusModel();
     const { group: bus } = busModel;
@@ -3255,10 +3121,10 @@ function WorldScene({
       camp.group.position.set(point.x, ground, point.z);
     };
 
-    // Collected once, from the three things the player has to be able to pick out of a
+    // Collected once, from the two things the player has to be able to pick out of a
     // dark street. Everything already emissive on its own account — the bus headlight
     // lenses, its destination display, its saloon panels — is skipped by the collector.
-    nightGlowMaterialsRef.current = [car, bus, person].flatMap(collectNightGlowMaterials);
+    nightGlowMaterialsRef.current = [bus, person].flatMap(collectNightGlowMaterials);
 
     // A gradient (horizon → zenith) dome with a fading star field and moon — replaces
     // the flat scene.background as what's actually visible above the horizon;
@@ -3310,7 +3176,7 @@ function WorldScene({
     const compileFor = (object: THREE.Object3D, lights: THREE.Scene) => {
       postPipelineRef.current().withSceneTarget(() => { gl.compile(object, get().camera, lights); });
     };
-    const ownLights = [...carModel.headlights, ...busModel.headlights, flashlight];
+    const ownLights = [...busModel.headlights, flashlight];
     const fewLights = createFewLights([...ownLights, ...vehicleLightRig.lights]);
     fewLights.attach(scene);
     fewLightsRef.current = fewLights;
@@ -3366,17 +3232,6 @@ function WorldScene({
       return composeGroundHeight(terrain, stoodOn, world.getTunnelFootprints()?.at(x, z) ?? null, maxHeight, rise);
     });
     physicsRef.current = physics;
-
-    const carVehicle = createCarVehicle();
-    carVehicleRef.current = carVehicle;
-    // In the physics world only once the car stands in it (applySpawnCar). With the car off,
-    // its hidden chassis was a solid, invisible car at the origin and then beside every
-    // stop the player got off the bus at, seen only in the physics wireframe.
-    if (carSpawnedRef.current) {
-      physics.addBody(carVehicle.chassis);
-      physics.addVehicle(carVehicle);
-    }
-    syncCarBodyFromGroup(carVehicle, car);
 
     const busBody = createBody({
       id: 'vehicle:bus',
@@ -3485,8 +3340,7 @@ function WorldScene({
         },
       };
     };
-    const drivenBody = () => (controlRef.current.mode === 'car' ? carVehicleRef.current?.chassis
-      : controlRef.current.mode === 'vehicle' ? activeVehicleRef.current?.body : null) ?? null;
+    const drivenBody = () => (controlRef.current.mode === 'vehicle' ? activeVehicleRef.current?.body : null) ?? null;
     const huntedAnimals = (): Quarry[] => {
       const own = ownHorseAsQuarry();
       return [...(wildlifeRef.current?.quarry() ?? []), ...(herdRef.current?.quarry() ?? []), ...(own ? [own] : [])].map((animal) => ({
@@ -4029,7 +3883,7 @@ function WorldScene({
       const ridden = controlRef.current.mode === 'vehicle' ? activeVehicleRef.current : null;
       if (ridden) {
         // The vehicle goes with the player, set down on the ground there whatever height
-        // it was flying at, and the car stays where it was rather than landing on top of it.
+        // it was flying at.
         placeGtaVehicle(ridden, local.x, groundHeightAt(local.x, local.z), local.z, vehicleHeading ?? bodyHeading(ridden.body));
         velocityRef.current = 0;
         boomOcclusionRef.current.limit = Infinity;
@@ -4037,19 +3891,11 @@ function WorldScene({
         loadWorldUnder(local);
         return true;
       }
-      car.position.x = local.x;
-      car.position.z = local.z;
-      // The car kept whatever height it had wherever it came from — so arriving from a
-      // bridge deck left it hanging several metres over the street it landed on, and
-      // arriving from anywhere left the pill at a literal zero regardless of the ground.
-      car.position.y = groundHeightAt(local.x, local.z);
-      const carVehicle = carVehicleRef.current;
-      if (carVehicle) syncCarBodyFromGroup(carVehicle, car);
+      startAnchor.position.set(local.x, groundHeightAt(local.x, local.z), local.z);
       if (controlRef.current.mode === 'foot') {
-        // Move both, keeping their relative placement: teleporting the car out from
-        // under the pill would strand it on the far side of the city with no ride.
-        const x = local.x - Math.cos(person.rotation.y) * CAR.alightSideOffset;
-        const z = local.z + Math.sin(person.rotation.y) * CAR.alightSideOffset;
+        // Set down to one side of the point asked for, which is most often the middle of a road.
+        const x = local.x - Math.cos(person.rotation.y) * BESIDE_OFFSET;
+        const z = local.z + Math.sin(person.rotation.y) * BESIDE_OFFSET;
         const settled = settleOnSurface(x, z);
         person.position.set(x, settled.y, z);
         personSwimRef.current = { swimming: settled.swimming, vx: 0, vz: 0 };
@@ -4059,8 +3905,8 @@ function WorldScene({
         insideBusRef.current = false;
         groundSpeedRef.current.reset(x, z);
       } else if (controlRef.current.mode === 'blob') {
-        const x = local.x - Math.cos(blob.rotation.y) * CAR.alightSideOffset;
-        const z = local.z + Math.sin(blob.rotation.y) * CAR.alightSideOffset;
+        const x = local.x - Math.cos(blob.rotation.y) * BESIDE_OFFSET;
+        const z = local.z + Math.sin(blob.rotation.y) * BESIDE_OFFSET;
         groundSpeedRef.current.reset(x, z);
         const settled = settleOnSurface(x, z);
         blob.position.set(x, settled.y, z);
@@ -4131,8 +3977,7 @@ function WorldScene({
       lookRef.current = createLookState();
       controlRef.current.mode = mode;
       callbacksRef.current.onMode(mode);
-      if (mode === 'car') callbacksRef.current.onHeadlights?.(carHeadlightsRef.current);
-      else if (mode !== 'vehicle') callbacksRef.current.onHeadlights?.(true);
+      if (mode !== 'vehicle') callbacksRef.current.onHeadlights?.(true);
     };
     setModeRef.current = setMode;
     const setCamera = (mode: CameraMode) => {
@@ -4200,7 +4045,7 @@ function WorldScene({
      * Where a body set down at (x, z) ends up, and whether it is swimming there.
      *
      * The one rule for putting a body somewhere it was not standing a moment ago — an
-     * ejection from a sinking car, a teleport. "Never spawns below the surface" is an
+     * ejection from a vehicle, a teleport. "Never spawns below the surface" is an
      * acceptance criterion of backlog item 10, and a pill dropped at ground level in four
      * metres of water is under it; so is one dropped at y=0 inside a landuse mound.
      */
@@ -4258,7 +4103,7 @@ function WorldScene({
 
     /** The level everything left behind at a stop is placed on. Ground queries answer with
      * the highest surface at or below what they are given, so handing them the bus's own
-     * height is what keeps the car and the horse on the street the bus actually stopped on
+     * height is what keeps the horse on the street the bus actually stopped on
      * rather than on a deck crossing overhead — or, as before, at a literal zero. */
     const alightGroundReference = () => bus.position.y + BUS_SUSPENSION_STEP_REACH;
 
@@ -4291,16 +4136,10 @@ function WorldScene({
       insideBusRef.current = false;
       busDoorOpenRef.current = true;
 
-      const carPickupX = stop.x + forward.x * CAR.pickupForward + right.x * CAR.pickupSide;
-      const carPickupZ = stop.z + forward.z * CAR.pickupForward + right.z * CAR.pickupSide;
-      car.position.set(carPickupX, groundHeightAt(carPickupX, carPickupZ, alightGroundReference()), carPickupZ);
-      car.rotation.y = heading;
-      headingRef.current = heading;
       velocityRef.current = 0;
 
       // The horse waits a little further off, at its own offset from the stop (see
-      // gameplayConfig.HORSE) — reachable on the same walk that finds the car, without
-      // the two standing on top of each other. Not the opening's, which has its meadow.
+      // gameplayConfig.HORSE). Not the opening's, which has its meadow.
       const horse = horseRef.current;
       if (horse && !horseInMeadowRef.current) {
         const horseX = stop.x + forward.x * HORSE.pickupForward + right.x * HORSE.pickupSide;
@@ -4318,45 +4157,6 @@ function WorldScene({
     };
 
     alightRef.current = beginAutomaticAlight;
-
-    /**
-     * Puts the player out of a car that has started to sink (backlog item 10).
-     *
-     * The search is for a point that is *not itself deep water*, ringing outward from the
-     * car: nosing in from a quay leaves the bank a couple of metres behind you, and coming
-     * off a bridge leaves nothing dry for a long way. Where nothing validates — the middle
-     * of a bay — the pill is set down beside the car anyway and starts the sequence
-     * swimming, which is the honest outcome and the one the swim state exists for. That is
-     * the backlog's "recovery fallback if no safe ejection point exists": a fallback
-     * placement, never a silent teleport across the map.
-     */
-    const ejectFromSinkingCar = () => {
-      const safe = findEjectionPoint(
-        car.position, EJECTION_DIRECTIONS, EJECTION_RADIUS_START, EJECTION_RADIUS_STEP, EJECTION_MAX_RADIUS,
-        (x, z) => {
-          // Shallow enough to stand in counts as safe; the point of the search is to find
-          // the shore, and the shore is exactly where the water stops being over your head.
-          const { standY, waterY } = surfaceUnderBody(x, z, car.position.y);
-          return waterY === null || waterY - standY < SWIM_ENTER_DEPTH;
-        },
-      );
-      const { right } = basis(car.rotation.y);
-      const x = safe ? safe.x : car.position.x - right.x * CAR.alightSideOffset;
-      const z = safe ? safe.z : car.position.z - right.z * CAR.alightSideOffset;
-      const settled = settleOnSurface(x, z, car.position.y);
-      placePerson(x, settled.y, z, car.rotation.y);
-      // Seeded rather than left to the first movement tick to work out: the pill is in
-      // the water at the moment it appears, and one tick of walk physics before the
-      // hysteresis catches up is one tick of it standing on the bottom.
-      personSwimRef.current = { swimming: settled.swimming, vx: 0, vz: 0 };
-      personVerticalRef.current.verticalVelocity = 0;
-      personVerticalRef.current.grounded = true;
-      insideBusRef.current = false;
-      velocityRef.current = 0;
-      setModeRef.current('foot');
-      pushLog('info', 'car', 'car in the water — player ejected');
-    };
-    ejectFromSinkingCarRef.current = ejectFromSinkingCar;
 
     const clearVehicleExit = (point: THREE.Vector3, removedBody?: RigidBody) => {
       const ground = groundHeightAt(point.x, point.z, point.y + 0.5);
@@ -4545,16 +4345,6 @@ function WorldScene({
         setHint('GETTING OUT…');
         return;
       }
-      if (mode === 'car') {
-        // forwardSpeed is signed: backing up, a bail-out rolls the way the car was going.
-        const speed = velocityRef.current;
-        const heading = car.rotation.y;
-        insideBusRef.current = false;
-        velocityRef.current = 0;
-        beginCarExit(speed, speed >= 0 ? heading : heading + Math.PI);
-        setModeRef.current('foot');
-        return;
-      }
       if (mode === 'train') {
         alightTrain(false);
         return;
@@ -4591,9 +4381,8 @@ function WorldScene({
         return;
       }
       // E is one key with one meaning — "deal with the thing in front of me" — and at the
-      // fire that thing is a person, not the car. The two can never be in range at once
-      // (the camp is a kilometre into the woods and the car is parked in the city), so
-      // this is an ordering, not a conflict.
+      // fire that thing is a person, not a vehicle. The camp is a kilometre into the
+      // woods, so this is an ordering, not a conflict.
       const listener = campListenerRef.current;
       if (listener >= 0) {
         const line = speak(campVoicesRef.current, listener);
@@ -4620,35 +4409,28 @@ function WorldScene({
         if (taken > 0) callbacksRef.current.onCombatSound('pickup');
         return;
       }
-      // Horse mounting is checked ahead of the car: the two are placed a stone's throw
-      // apart from the same drop-off (see beginAutomaticAlight), so whichever the rider
-      // is actually standing next to wins — canMount's own range check does the real
-      // filtering, this ordering only matters in the unlikely case both are in range.
+      // Horse mounting is checked ahead of the vehicles: canMountHorse's own range check does
+      // the real filtering, so the order only matters in the unlikely case both are in range.
       adoptNearestHorse();
       if (horseReadyRef.current) {
         const riderPoint = { x: person.position.x, z: person.position.z };
         if (canMountHorse(horseStateRef.current, riderPoint)) {
           // Already on the way to it: a second E is the same request.
-          if (!approachRef.current && !vehicleMoveRef.current && !riderRef.current.squaring) approachHorse();
+          if (!approachRef.current && !riderRef.current.squaring) approachHorse();
           return;
         }
       }
-      // Already walking to a door, or getting in: a second E is the same request.
-      if (approachRef.current || vehicleMoveRef.current) return;
-      // Whichever is nearest of the car and every vehicle in reach of its own door.
+      // Already walking to the horse: a second E is the same request.
+      if (approachRef.current) return;
+      // Whichever is nearest: a vehicle in reach of its own door, or a seat in a friend's.
       const spawned = nearestGtaVehicleInReach(allGtaVehicles(), person.position);
-      // Compared on the ground plane: while aboard the bus the pill's feet are a
-      // saloon floor above the road, and a 3D distance would read that as further out.
-      const toCar = carSpawnedRef.current
-        ? Math.hypot(person.position.x - car.position.x, person.position.z - car.position.z)
-        : Number.POSITIVE_INFINITY;
       const peerRide = nearestPeerSeat();
-      if (peerRide && peerRide.distance < Math.min(spawned?.distance ?? Number.POSITIVE_INFINITY, toCar)) {
+      if (peerRide && peerRide.distance < (spawned?.distance ?? Number.POSITIVE_INFINITY)) {
         takeSeat(peerRide.owner, peerRide.seat, peerRide.name);
         return;
       }
       const ladder = rearLadderAt(allGtaVehicles(), person.position);
-      if (ladder || (spawned && spawned.distance < toCar)) {
+      if (ladder || spawned) {
         const model = boxmanRef.current;
         if (!model) { setHint('CHARACTER LOADING'); return; }
         const vehicle = ladder ?? spawned!.vehicle;
@@ -4694,8 +4476,6 @@ function WorldScene({
         setMode('vehicle');
         return;
       }
-      if (toCar > CAR_ENTER_RADIUS) return;
-      approachCar();
     };
 
     /** The nearest vehicle someone else drives with a seat free, within reach of the walker. */
@@ -4794,25 +4574,6 @@ function WorldScene({
     };
     carrySeatedPersonRef.current = carrySeatedPerson;
 
-    /** Puts the player in the seat: the end of the walk to the door, or straight away. */
-    /** Puts the player in the car's seat: the end of getting in, or straight away. */
-    const enterCar = () => {
-      approachRef.current = null;
-      vehicleMoveRef.current = null;
-      person.visible = false;
-      insideBusRef.current = false;
-      velocityRef.current = 0;
-      setHint(null);
-      headingRef.current = car.rotation.y;
-      setMode('car');
-    };
-
-    /** The car's frame for the walk to its door and the moves in and out: where it is,
-     * which way it faces, and its footprint, door and seat in its own frame. */
-    const carFrame = () => ({
-      x: car.position.x, z: car.position.z, heading: car.rotation.y, box: CAR_FOOTPRINT, door: CAR_DOOR_STAND,
-      seat: CAR_SEAT,
-    });
     /** The horse's, for the walk up to `side` of it. */
     const horseFrame = (side: 1 | -1 = horseStateRef.current.side) => ({
       x: horseStateRef.current.x, z: horseStateRef.current.z, heading: horseStateRef.current.heading, box: HORSE_FOOTPRINT,
@@ -4824,47 +4585,6 @@ function WorldScene({
       const sin = Math.sin(frame.heading);
       return { x: frame.x + local.x * cos + local.z * sin, z: frame.z - local.x * sin + local.z * cos };
     };
-    /** Starts getting in from where the walk to the door left the player. */
-    const beginCarEnter = () => {
-      const frame = carFrame();
-      approachRef.current = null;
-      vehicleMoveRef.current = {
-        steps: enterSequence(false),
-        elapsed: 0,
-        entering: true,
-        startLocal: toFrameLocal(frame, person.position.x, person.position.z),
-        startHeading: personHeadingRef.current,
-        rollHeading: 0,
-        rollSpeed: 0,
-      };
-    };
-
-    /**
-     * Gets out of the car the way the boxman does (vehicleMoves.ts): out of the seat and
-     * shut the door, or, out of a car still moving, thrown clear of the door rolling on
-     * along `travelHeading`. Puts the body where the move starts; the caller switches to
-     * foot.
-     */
-    const beginCarExit = (speed: number, travelHeading: number) => {
-      approachRef.current = null;
-      const frame = carFrame();
-      const steps = exitSequence(speed);
-      const startLocal = steps[0].motion === 'roll' ? frame.door : frame.seat;
-      const at = fromFrameLocal(frame, startLocal);
-      placePerson(at.x, car.position.y, at.z, frame.heading);
-      personVerticalRef.current.verticalVelocity = 0;
-      personVerticalRef.current.grounded = true;
-      personSwimRef.current = initialSwimBody();
-      vehicleMoveRef.current = {
-        steps,
-        elapsed: 0,
-        entering: false,
-        startLocal,
-        startHeading: frame.heading,
-        rollHeading: travelHeading,
-        rollSpeed: Math.abs(speed),
-      };
-    };
     /** World (x, z) into a frame's local axes, the inverse of computeRiderWorldPosition. */
     const toFrameLocal = (frame: { x: number; z: number; heading: number }, x: number, z: number) => {
       const cos = Math.cos(frame.heading);
@@ -4874,29 +4594,8 @@ function WorldScene({
       return { x: dx * cos - dz * sin, z: dx * sin + dz * cos };
     };
 
-    /**
-     * Gets in the car by walking to its door first, round the car if the door is on the
-     * far side (approachPath.ts). Straight in when there is no walk to do: already at the
-     * door, curled into the ball, or swimming, where a stroll round the bonnet makes no
-     * sense and the old instant entry is the honest answer.
-     */
-    const approachCar = () => {
-      const frame = carFrame();
-      const here = toFrameLocal(frame, person.position.x, person.position.z);
-      const walk = beginApproach(planAroundBox(here, frame.door, frame.box, CHARACTER.radius));
-      if (ballRef.current.active || personSwimRef.current.swimming) {
-        enterCar();
-        return;
-      }
-      if (stepApproach(walk, here, 0).arrived) {
-        beginCarEnter();
-        return;
-      }
-      approachRef.current = { walk, to: 'car' };
-    };
-
     /** Walks up to the horse on the side the player is already on, squares up to it and
-     * mounts. Straight up from the ball or the water, as with the car. */
+     * mounts. Straight up from the ball or the water, where a walk round it makes no sense. */
     /** Makes the nearest horse the one the refs name, if one of the herd is nearer than that
      * is: the two change places, and nothing moves. */
     const adoptNearestHorse = () => {
@@ -4943,7 +4642,7 @@ function WorldScene({
       }
       const walk = beginApproach(planAroundBox(local, frame.door, frame.box, CHARACTER.radius));
       if (stepApproach(walk, local, 0).arrived) beginSquaring();
-      else approachRef.current = { walk, to: 'horse' };
+      else approachRef.current = walk;
     };
     const beginSquaring = () => {
       approachRef.current = null;
@@ -4982,37 +4681,32 @@ function WorldScene({
         + wrapAngle(frame.heading + MOUNT_STAND.facing * squaring.side - squaring.heading) * eased;
       riderRef.current.weight = eased;
       if (squaring.elapsed >= SQUARING_SECONDS) climbOn();
-      return { pace: 0, hold: true, clip: null };
+      return { pace: 0, hold: true };
     };
 
     /**
-     * One tick of the walk to a door, ahead of the on-foot controller. Any steering of the
+     * One tick of the walk to the horse, ahead of the on-foot controller. Any steering of the
      * player's own (WASD, a jump, curling up) takes the body back and drops the walk, as
-     * does no longer being on foot. Arriving starts getting in.
+     * does no longer being on foot. Arriving squares up to it.
      */
     const stepApproachWalk = (input: PlayerInputState, dt: number): FootScriptTick => {
       const approach = approachRef.current;
       if (!approach) return NO_FOOT_SCRIPT;
       const steered = input.forward !== 0 || input.turn !== 0 || input.jump || input.crouch;
-      const gone = approach.to === 'car' ? !carSpawnedRef.current : horseStateRef.current.mode !== 'idle';
-      if (gone || steered || personSwimRef.current.swimming) {
+      if (horseStateRef.current.mode !== 'idle' || steered || personSwimRef.current.swimming) {
         approachRef.current = null;
         return NO_FOOT_SCRIPT;
       }
-      const frame = approach.to === 'car' ? carFrame() : horseFrame();
+      const frame = horseFrame();
       const here = toFrameLocal(frame, person.position.x, person.position.z);
       if (Math.hypot(here.x - frame.door.x, here.z - frame.door.z) > APPROACH_ABANDON_DISTANCE) {
         approachRef.current = null;
         return NO_FOOT_SCRIPT;
       }
-      const step = stepApproach(approach.walk, here, dt);
+      const step = stepApproach(approach, here, dt);
       if (step.arrived) {
-        if (approach.to === 'horse') {
-          beginSquaring();
-          return stepSquaring(input, 0);
-        }
-        beginCarEnter();
-        return stepVehicleMove(input, 0);
+        beginSquaring();
+        return stepSquaring(input, 0);
       }
       const want = fromFrameLocal(frame, step.target);
       const wantHeading = Math.atan2(want.x - person.position.x, want.z - person.position.z);
@@ -5020,133 +4714,22 @@ function WorldScene({
       const reach = APPROACH_TURN_RATE * dt;
       personHeadingRef.current += Math.max(-reach, Math.min(reach, turn));
       let remaining = Math.hypot(step.target.x - here.x, step.target.z - here.z);
-      const { waypoints, index } = approach.walk;
+      const { waypoints, index } = approach;
       for (let leg = index + 1; leg < waypoints.length; leg += 1) {
         remaining += Math.hypot(waypoints[leg].x - waypoints[leg - 1].x, waypoints[leg].z - waypoints[leg - 1].z);
       }
       const pace = remaining > APPROACH_RUN_FROM ? MOVEMENT.personRunSpeed : MOVEMENT.personWalkSpeed;
-      return { pace, hold: false, clip: null };
-    };
-
-    /** Where each kind of step leaves the body, in the vehicle's frame. */
-    const vehicleMoveEnd = (motion: VehicleMoveMotion, frame: { door: { x: number; z: number }; seat: { x: number; z: number } }) => (
-      motion === 'into-seat' ? frame.seat : frame.door
-    );
-
-    /**
-     * One tick of getting in or out (vehicleMoves.ts). The door and seat steps place the
-     * body themselves, eased between the door and the seat and turned to face along the
-     * vehicle, and hold the controller still; the roll hands it a pace along the way the
-     * vehicle was going, so collision still stops it at a wall. Steering lets go where the
-     * step allows it; the end of getting in takes the seat.
-     */
-    const stepVehicleMove = (input: PlayerInputState, dt: number): FootScriptTick => {
-      const move = vehicleMoveRef.current;
-      if (!move) return NO_FOOT_SCRIPT;
-      if (!carSpawnedRef.current || personSwimRef.current.swimming) {
-        vehicleMoveRef.current = null;
-        return NO_FOOT_SCRIPT;
-      }
-      move.elapsed += Math.max(0, dt);
-      const sample = sampleVehicleMove(move.steps, move.elapsed);
-      if (!sample.step) {
-        vehicleMoveRef.current = null;
-        if (move.entering) enterCar();
-        return NO_FOOT_SCRIPT;
-      }
-      const steered = input.forward !== 0 || input.turn !== 0 || input.jump || input.crouch;
-      if (steered && sample.step.cancellable) {
-        vehicleMoveRef.current = null;
-        return NO_FOOT_SCRIPT;
-      }
-      if (sample.step.motion === 'roll') {
-        personHeadingRef.current = move.rollHeading;
-        const pace = rollPace(move.rollSpeed, sample.progress * sample.step.seconds);
-        // Slow enough to be a stride now: the roll is over bar the getting up, which the
-        // clip does in place.
-        return { pace: pace > 0.3 ? pace : 0, hold: pace <= 0.3, clip: sample.step.clip };
-      }
-      const frame = carFrame();
-      const from = sample.index === 0 ? move.startLocal : vehicleMoveEnd(move.steps[sample.index - 1].motion, frame);
-      const to = vehicleMoveEnd(sample.step.motion, frame);
-      const eased = easeVehicleMove(sample.progress);
-      const at = fromFrameLocal(frame, {
-        x: from.x + (to.x - from.x) * eased,
-        z: from.z + (to.z - from.z) * eased,
-      });
-      person.position.x = at.x;
-      person.position.z = at.z;
-      // Turned from however the walk left the body to along the vehicle, the short way,
-      // over the first step; along it for the rest.
-      const turnIn = sample.index === 0 ? eased : 1;
-      const offset = Math.atan2(Math.sin(frame.heading - move.startHeading), Math.cos(frame.heading - move.startHeading));
-      personHeadingRef.current = move.startHeading + offset * turnIn;
-      return { pace: 0, hold: true, clip: sample.step.clip };
+      return { pace, hold: false };
     };
 
     footScriptRef.current = (input, dt) => {
       if (controlRef.current.mode !== 'foot') {
         approachRef.current = null;
-        vehicleMoveRef.current = null;
         riderRef.current.squaring = null;
         return NO_FOOT_SCRIPT;
       }
       if (riderRef.current.squaring) return stepSquaring(input, dt);
-      return vehicleMoveRef.current ? stepVehicleMove(input, dt) : stepApproachWalk(input, dt);
-    };
-
-    /**
-     * Puts a car where the player can walk into it, whether or not one was in the world
-     * before. The offset is the alight offset mirrored, so spawning and then pressing E
-     * is the exact inverse of getting out: the car lands where it would have been parked
-     * had the player just stepped off it, which is the one placement guaranteed to be
-     * inside CAR_ENTER_RADIUS.
-     *
-     * Re-spawning an existing car recalls it instead of making a second one. There is one
-     * car model and one chassis body in this scene and both are shared with the frame
-     * loop, so "spawn" here always means "move the car", never "build another".
-     */
-    const applySpawnCar = () => {
-      // A car cannot be summoned out from under a moving bus: the ride owns the player's
-      // position until it sets them down, the same reason teleporting is refused midway.
-      if (!canRelocateWorld(busLifecycleRef.current)) return false;
-      if (controlRef.current.mode === 'train') return false;
-      const carVehicle = carVehicleRef.current;
-      if (!carVehicle) return false;
-      const mode = controlRef.current.mode;
-      // Already at the wheel: there is nothing to summon, and moving the car would be
-      // teleporting the player rather than parking a vehicle for them.
-      if (mode === 'car') return false;
-      const ridden = mode === 'vehicle' ? activeVehicleRef.current : null;
-      const rider = ridden ? ridden.group : mode === 'blob' ? blob : person;
-      const heading = ridden ? bodyHeading(ridden.body)
-        : mode === 'blob' ? blobHeadingRef.current : personHeadingRef.current;
-      const { right } = basis(heading);
-      const x = rider.position.x + right.x * CAR.alightSideOffset;
-      const z = rider.position.z + right.z * CAR.alightSideOffset;
-      car.position.set(x, groundHeightAt(x, z, rider.position.y + 0.3), z);
-      car.rotation.y = heading;
-      // The log line is not idempotent, and a recall is not a load.
-      if (!carSpawnedRef.current) {
-        if (carModelRef.current) setCarShown(carModelRef.current, true);
-        carSpawnedRef.current = true;
-        sys('game', () => `car summoned beside the player at ${spot(car.position)}; its body joins the physics world`);
-        physicsRef.current?.addBody(carVehicle.chassis);
-        physicsRef.current?.addVehicle(carVehicle);
-        if (isDevModeEnabled()) pushLog('info', 'load', 'car model ready');
-      }
-      // The chassis is still wherever the detached body was left, and it carries the
-      // velocity and steering from the last time anyone drove. This both moves it and
-      // stands it still, so a recalled car does not drive off on its own.
-      syncCarBodyFromGroup(carVehicle, car);
-      headingRef.current = heading;
-      // Recalling the car *is* the recovery from drowning it (backlog item 10 asks for
-      // that to be an explicit decision rather than a silent teleport): the player asks
-      // for a car, and the one they get is dry, upright and running. Without this reset a
-      // recalled car would arrive still `submerged` and sink into the road beside them.
-      carWaterRef.current = initialCarWaterState();
-      car.rotation.x = 0;
-      return true;
+      return stepApproachWalk(input, dt);
     };
 
     /**
@@ -5160,9 +4743,9 @@ function WorldScene({
     const applySpawnModel = async (model: RemoteModel): Promise<RemoteModel> => {
       const mode = controlRef.current.mode;
       const ridden = mode === 'vehicle' ? activeVehicleRef.current : null;
-      const body = ridden ? ridden.group : mode === 'blob' ? blob : mode === 'car' ? car : person;
+      const body = ridden ? ridden.group : mode === 'blob' ? blob : person;
       const heading = ridden ? bodyHeading(ridden.body) : mode === 'blob' ? blobHeadingRef.current
-        : mode === 'car' ? car.rotation.y : personHeadingRef.current;
+        : personHeadingRef.current;
       const { forward } = basis(heading);
       const x = body.position.x + forward.x * SPAWN_FORWARD_DISTANCE;
       const z = body.position.z + forward.z * SPAWN_FORWARD_DISTANCE;
@@ -5472,7 +5055,7 @@ function WorldScene({
       if (!model) return false;
       const mode = controlRef.current.mode;
       const anchor = mode === 'vehicle' && activeVehicleRef.current ? activeVehicleRef.current.group
-        : mode === 'car' ? car : mode === 'blob' ? blob : mode === 'horse' ? horseRef.current ?? person : person;
+        : mode === 'blob' ? blob : mode === 'horse' ? horseRef.current ?? person : person;
       const facing = personHeadingRef.current + (mode === 'foot' ? lookRef.current.yaw : 0);
       const { waterAt } = boatWorldRef.current;
       for (let radius = model.length / 2 + 2; radius <= BOAT_LAUNCH_REACH + model.length; radius += model.ship ? 12 : 3) {
@@ -5510,7 +5093,7 @@ function WorldScene({
 
     /**
      * Parks a gta11 vehicle in front of whatever the player is, facing the way they face,
-     * standing on the ground there. A new vehicle each time, unlike the car: they are
+     * standing on the ground there. A new vehicle each time, unlike the horse: they are
      * separate bodies, and several can stand at once.
      */
     const applySpawnVehicle = async (kind: GtaVehicleKind, modelIndex = 0): Promise<boolean> => {
@@ -5537,15 +5120,13 @@ function WorldScene({
       const mode = controlRef.current.mode as PlayerMode;
       if (mode === 'bus' || mode === 'train' || !canRelocateWorld(busLifecycleRef.current)) return false;
       const ridden = mode === 'vehicle' ? activeVehicleRef.current : null;
-      const anchor = ridden ? ridden.group : mode === 'blob' ? blob : mode === 'car' ? car
-        : mode === 'horse' ? horseRef.current ?? person : person;
+      const anchor = ridden ? ridden.group : mode === 'blob' ? blob : mode === 'horse' ? horseRef.current ?? person : person;
       // On foot, ahead along the view rather than the body, which a drag can have swung
       // aside: the vehicle should appear where the player is looking.
       const heading = ridden ? bodyHeading(ridden.body)
         : mode === 'blob' ? blobHeadingRef.current
-          : mode === 'car' ? car.rotation.y
-            : mode === 'horse' ? horseStateRef.current.heading
-              : personHeadingRef.current + lookRef.current.yaw;
+          : mode === 'horse' ? horseStateRef.current.heading
+            : personHeadingRef.current + lookRef.current.yaw;
       const { forward } = basis(heading);
       // A bus is eleven metres long: parked at a saloon's distance its tail would be on top
       // of the player.
@@ -5609,8 +5190,8 @@ function WorldScene({
     };
 
     /**
-     * Brings the one horse to stand beside the player, loading it the first time. Like the
-     * car, recalled rather than duplicated: the horse systems drive a single animal.
+     * Brings the one horse to stand beside the player, loading it the first time. Recalled
+     * rather than duplicated: the horse systems drive a single animal.
      */
     const applySummonHorse = async (): Promise<boolean> => {
       if (!canRelocateWorld(busLifecycleRef.current)) return false;
@@ -5620,15 +5201,13 @@ function WorldScene({
       const mode = controlRef.current.mode as PlayerMode;
       if (mode === 'horse' || mode === 'bus' || mode === 'train' || controlRef.current.seat) return false;
       const ridden = mode === 'vehicle' ? activeVehicleRef.current : null;
-      const rider = ridden ? ridden.group : mode === 'blob' ? blob : mode === 'car' ? car : person;
+      const rider = ridden ? ridden.group : mode === 'blob' ? blob : person;
       const heading = ridden ? bodyHeading(ridden.body)
-        : mode === 'blob' ? blobHeadingRef.current
-          : mode === 'car' ? car.rotation.y
-            : personHeadingRef.current;
+        : mode === 'blob' ? blobHeadingRef.current : personHeadingRef.current;
       const { right } = basis(heading);
-      // Beside rather than ahead, as the car is: a horse put in front of a walker is mounted
+      // Beside rather than ahead: a horse put in front of a walker is mounted
       // by the next step forward, before the player meant to.
-      const offset = ridden || mode === 'car' ? 3.2 : CAR.alightSideOffset;
+      const offset = ridden ? 3.2 : BESIDE_OFFSET;
       const x = rider.position.x + right.x * offset;
       const z = rider.position.z + right.z * offset;
       const y = groundHeightAt(x, z, rider.position.y + 0.3);
@@ -5873,8 +5452,8 @@ function WorldScene({
         standOpeningSign(path);
       }
       setCamera(openingHoldRef.current === 'holding' ? OPENING_HOLD_CAMERA : 'chase');
-      // The car keeps sitting exactly where it was parked; zero its velocity so it
-      // does not coast on for a frame when control comes back.
+      // Whatever was being driven stays where it was parked; zero the speed so nothing
+      // coasts on for a frame when control comes back.
       velocityRef.current = 0;
       setHint(ridingHint(openingHoldRef.current));
       setMode('bus');
@@ -6191,7 +5770,7 @@ function WorldScene({
     beginOpeningRideRef.current = beginOpeningRide;
 
     /** Without the ride the game starts with the boxman on the verge at the start, which
-     * is playable; at the wheel of a car nobody had spawned, it was not. */
+     * is playable. */
     function standAtStart() {
       const { x, z } = controlRef.current.start.point;
       const settled = settleOnSurface(x, z);
@@ -6334,10 +5913,7 @@ function WorldScene({
     };
     const applyToggleHeadlights = () => {
       const mode = controlRef.current.mode;
-      if (mode === 'car') {
-        carHeadlightsRef.current = !carHeadlightsRef.current;
-        callbacksRef.current.onHeadlights?.(carHeadlightsRef.current);
-      } else if (mode === 'vehicle' && activeVehicleRef.current && !activeVehicleRef.current.wrecked) {
+      if (mode === 'vehicle' && activeVehicleRef.current && !activeVehicleRef.current.wrecked) {
         activeVehicleRef.current.headlightsOn = !activeVehicleRef.current.headlightsOn;
         callbacksRef.current.onHeadlights?.(activeVehicleRef.current.headlightsOn);
       }
@@ -6347,9 +5923,7 @@ function WorldScene({
       if (path.length < 2) return false;
       const mode = controlRef.current.mode;
       let next: AutoDriveState | null = null;
-      if (mode === 'car' && carVehicleRef.current) {
-        next = createAutoDrive('ground', path, { y: carVehicleRef.current.chassis.position.y }, { signalStops });
-      } else if (mode === 'horse' && horseStateRef.current.mode === 'mounted') {
+      if (mode === 'horse' && horseStateRef.current.mode === 'mounted') {
         next = createAutoDrive('ground', path, { y: horseStateRef.current.y }, { cruise: GAIT_SPEED_MPS.canter, signalStops, reverses: false });
       } else if (mode === 'vehicle' && activeVehicleRef.current && !activeVehicleRef.current.wrecked
         && (vehicleInteractionRef.current?.state.phase === 'driving' || camperCabinRef.current?.vehicle === activeVehicleRef.current)) {
@@ -6390,7 +5964,7 @@ function WorldScene({
 
     onReadyRef.current({
       applySource, applyRenderOptions, applyLiveOptions, applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
-      applyStartBusRide, applyStopBusRide, applyStartAutoDrive, applyStopAutoDrive, applyLeaveOpeningRide, applyStartOpeningRide, applyResetProgress, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applyHearDriverErrand, applySpawnCar,
+      applyStartBusRide, applyStopBusRide, applyStartAutoDrive, applyStopAutoDrive, applyLeaveOpeningRide, applyStartOpeningRide, applyResetProgress, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applyHearDriverErrand,
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
       applySpawnVehicle, applySummonHorse, applyClearVehicles, applyToggleHeadlights, retryWorldLoad,
       startPerformanceCapture, snapshotPerformanceCapture, stopPerformanceCapture,
@@ -6455,7 +6029,6 @@ function WorldScene({
       physicsDebug.dispose();
       physicsDebugRef.current = null;
       physicsRef.current = null;
-      carVehicleRef.current = null;
       busBodyRef.current = null;
       trainBodiesRef.current?.dispose();
       trainBodiesRef.current = null;
@@ -6504,10 +6077,10 @@ function WorldScene({
       disposeTrafficDebugBridge?.();
       disposePlaceDebugBridge?.();
       scene.remove(bus);
-      // Whatever's left in the scene at this point (car, bus, pill, sky dome, sun/ambient —
+      // Whatever's left in the scene at this point (bus, pill, sky dome, sun/ambient —
       // the buildings/roads/etc. world.dispose() already tore down are gone) — dispose
       // every mesh's geometry/material generically rather than tracking each source
-      // separately. <primitive>-mounted objects (car, bus, sky dome) are never
+      // separately. <primitive>-mounted objects (bus, sky dome) are never
       // auto-disposed by R3F on unmount, unlike JSX-instantiated ones, so this still
       // has real work to do even after Canvas's own teardown.
       scene.traverse((object) => {
@@ -6540,10 +6113,10 @@ function WorldScene({
       if (now - lastCurtainFrameAtRef.current < CURTAIN_FRAME_INTERVAL_MS) return;
       lastCurtainFrameAtRef.current = now;
     }
-    const car = carRef.current;
+    const startAnchor = startAnchorRef.current;
     const world = worldRef.current;
     const sun = sunRef.current;
-    if (!car || !world || !sun) return;
+    if (!startAnchor || !world || !sun) return;
     // Whole frames are left out to keep the rest even (framePacer.ts): nothing moves and
     // nothing is drawn, the picture stays, and the next frame has their time too. By the
     // screen's clock, not this callback's, which comes late by whatever ran before it.
@@ -6560,7 +6133,6 @@ function WorldScene({
     // Every body back on its latest simulated pose before anything reads it: last frame
     // drew them between ticks, and nothing but drawing may see that. See renderInterpolation.
     const histories = bodyHistoriesRef.current;
-    restoreSimulated(histories.car, car);
     restoreSimulated(histories.bus, busRef.current);
     restoreSimulated(histories.person, personRef.current);
     restoreSimulated(histories.blob, blobRef.current);
@@ -6778,7 +6350,7 @@ function WorldScene({
       if (mode === 'horse') return horse;
       if (mode === 'train') return trainSeat;
       if (mode === 'vehicle' && activeVehicleRef.current) return activeVehicleRef.current.group;
-      return car;
+      return startAnchor;
     };
     const bridgeFocus = playerBody(control.mode, bus).position;
     bridgeLayerRef.current?.setColliders(world.getBridgeColliders());
@@ -6801,7 +6373,6 @@ function WorldScene({
         targets: () => [
           ...world.getInspectionTargets(),
           ...(landmarkLayerRef.current?.activeLandmarks() ?? []).map((landmark) => landmark.group),
-          car,
           ...(bus ? [bus] : []),
           horse,
           ...gtaVehiclesRef.current.map((vehicle) => vehicle.group),
@@ -7284,7 +6855,6 @@ function WorldScene({
         // reverse; A or D with nothing else turns it on the spot.
         motion.backward = !approaching && throttle > 0 && move.moveHeading !== move.heading;
         motion.turn = !approaching && !scriptHolds && throttle === 0 && !input.brake ? Math.sign(input.turn) : 0;
-        motion.scripted = footScript.clip;
         motion.grounded = personVertical.grounded;
         motion.verticalVelocity = personVertical.verticalVelocity;
         motion.swimming = stroke.swimming;
@@ -7548,79 +7118,6 @@ function WorldScene({
     } else if (control.mode === 'vehicle') {
       // Flown or driven just ahead of the physics step below, together with every spawned
       // vehicle nobody is in, which still needs its brakes on and its engine spun down.
-    } else if (control.cameraMode !== 'freecam') {
-      // The car is no longer integrated here at all: input becomes engine, brake and
-      // steering demands, and where the car ends up is whatever four tyres and four
-      // springs make of them in the physics step below.
-      const vehicle = carVehicleRef.current;
-      const drowning = !driveControlEnabled(carWaterRef.current.phase);
-      if (drowning) clearAutoDrive();
-      let autoCar: GtaVehicleControls | null = null;
-      if (!drowning && vehicle && autoDriveRef.current) {
-        if (hasAutoDriveOverride(input)) {
-          clearAutoDrive();
-        } else {
-          const tickTime = state.clock.elapsedTime - (fixedStepsThisFrame.steps - 1 - fixedStep) * dt;
-          const pose: AutopilotPose = {
-            x: vehicle.chassis.position.x,
-            y: vehicle.chassis.position.y,
-            z: vehicle.chassis.position.z,
-            heading: bodyHeading(vehicle.chassis),
-            speed: vehicle.forwardSpeed(),
-            vy: vehicle.chassis.linearVelocity.y,
-          };
-          if (physics) {
-            Object.assign(pose, senseForAutoDrive(physics, autoDriveRef.current, {
-              x: pose.x, y: pose.y + 0.5, z: pose.z, heading: pose.heading, noseOffset: 2.6, halfWidth: 0.9,
-            }, pose.speed, vehicle.chassis));
-          }
-          const result = stepAutoDrive(autoDriveRef.current, pose, tickTime);
-          autoCar = result.controls;
-          if (result.lost) {
-            onAutoDriveLost(pose.x, pose.z, pose.heading);
-          } else if (result.arrived) {
-            clearAutoDrive();
-            sayRef.current('Arrived.');
-          }
-        }
-      }
-      const carHandbrake = autoCar ? autoCar.brake : (input.brake || input.jump || input.vertical > 0);
-      const carForward = autoCar ? autoCar.forward : input.forward;
-      const carTurn = autoCar ? autoCar.turn : input.turn;
-      const carBoost = autoCar ? autoCar.boost : input.boost;
-      let engineForward = carForward;
-      let engineBoost = carBoost;
-      if (vehicle && !drowning) {
-        const before = carFuelRef.current;
-        const wanted = { forward: carForward, turn: carTurn, boost: carBoost, brake: carHandbrake, climb: 0 };
-        carFuelRef.current = burnFuel('car', before, wanted, dt);
-        if (carFuelRef.current <= 0) {
-          if (before > 0) sayRef.current('Out of gas.');
-          clearAutoDrive();
-          ({ forward: engineForward, boost: engineBoost } = dryControls('car', wanted, vehicle.forwardSpeed()));
-        }
-      }
-      if (vehicle) {
-        applyCarControls(vehicle, {
-          // A flooded engine takes no more input, and the wheel goes with it (backlog
-          // item 10's "removes drive control"). The call still happens: it is also what
-          // applies aerodynamic drag and zeroes last tick's engine force, and skipping it
-          // would leave the car coasting on whatever demand it was last given.
-          forward: drowning ? 0 : engineForward,
-          turn: drowning ? 0 : carTurn,
-          brake: drowning ? false : carHandbrake,
-          boost: drowning ? false : engineBoost,
-        }, dt);
-        if (drowning) {
-          // "Damps motion": water is not a road, and a dead car should stop in it rather
-          // than glide on. Applied to the chassis body directly because there is no
-          // control input left to express it through.
-          const damping = driveVelocityDamping(carWaterRef.current.phase);
-          vehicle.chassis.linearVelocity.multiplyScalar(damping);
-          vehicle.chassis.angularVelocity.multiplyScalar(damping);
-        }
-      }
-      brakingRef.current = drowning ? false : isCarBraking(carHandbrake, carForward, velocityRef.current);
     }
 
     // Items are picked up by either on-foot form, curled up or not, at the body's own centre:
@@ -7649,57 +7146,8 @@ function WorldScene({
         sayRef.current('A GPS. Press it to choose where it guides you.');
       }
     }
-    // Every tick in every mode, so a rest on the bus or in the car refills it as well.
+    // Every tick in every mode, so a rest on the bus or in a car refills it as well.
     staminaRef.current = stepStamina(staminaRef.current, ballClimbed, dt);
-
-    /**
-     * The car in water, every tick and in every mode: a car pushed in, or left in, sinks
-     * exactly like one that was driven in. Deliberately outside the drive branch above,
-     * which only runs while someone is at the wheel — and the interesting half of this
-     * sequence happens after the player has been thrown out of it.
-     */
-    {
-      const { x: carX, y: carY, z: carZ } = car.position;
-      const carYaw = car.rotation.y;
-      const dryAt = carDryAtRef.current;
-      const stillDry = dryAt !== null && dryAt.x === carX && dryAt.y === carY && dryAt.z === carZ && dryAt.yaw === carYaw
-        && dryAt.water === waterIndexRef.current && dryAt.terrain === terrainIndexRef.current;
-      const samples = carFootprintSamples(car.position, carYaw, CAR_HALF_WHEELBASE, CAR_HALF_TRACK);
-      // Measured against the floorpan, not the road: a car is in the water once the water
-      // is deeper than the floor it would come in over, so the shallow rim of a shoreline
-      // does not drown a car driving past it.
-      const submerged = stillDry ? 0 : countSubmergedSamples(samples, (x, z) => surfaceUnderBody(x, z, carY).waterY === null
-        ? null : waterDepthAt(x, z), CAR_FLOOR_HEIGHT);
-      if (submerged) carDryAtRef.current = null;
-      else if (!stillDry) {
-        carDryAtRef.current = {
-          x: carX, y: carY, z: carZ, yaw: carYaw, water: waterIndexRef.current, terrain: terrainIndexRef.current,
-        };
-      }
-      const previousPhase = carWaterRef.current.phase;
-      carWaterRef.current = stepCarWaterState(carWaterRef.current, submerged, samples.length, dt);
-      const water = carWaterRef.current;
-
-      if (previousPhase === 'dry' && water.phase === 'entering') {
-        carSinkSurfaceRef.current = waterSurfaceAt(car.position.x, car.position.z) ?? car.position.y;
-        carSinkFromRef.current = car.position.y;
-      }
-      if (shouldEjectOccupant(previousPhase, water.phase) && control.mode === 'car') {
-        ejectFromSinkingCarRef.current();
-      }
-      if (water.phase === 'sinking' || water.phase === 'submerged') {
-        // Nobody is driving a sinking car (the ejection above is what guarantees it), so
-        // the group is authoritative again and syncCarBodyFromGroup pins the body to it —
-        // which is what lets the car be placed straight down rather than fought for by a
-        // suspension that has no ground to push against.
-        // From where it stood: beside a quay that is over the surface, and it would drop
-        // the difference in one tick.
-        const sunk = water.sinkDepth / CAR_WATER_FULL_SINK_DEPTH;
-        car.position.y = THREE.MathUtils.lerp(carSinkFromRef.current, carSinkSurfaceRef.current - CAR_WATER_FULL_SINK_DEPTH, sunk);
-        // Nose first, as a car with its engine over the front axle goes down.
-        car.rotation.x = SINKING_CAR_PITCH * (water.sinkDepth / CAR_WATER_FULL_SINK_DEPTH);
-      }
-    }
 
     // Moved into the fixed-tick loop (rather than left with the rest of the door/steer
     // visuals below) because doorOpenFraction feeds straight back into this same tick's
@@ -7722,19 +7170,6 @@ function WorldScene({
         busWheelTravelRef.current = busWheelTravelRef.current.map((travel) => travel * Math.exp(-dt / 0.3));
       }
       setBusBraking(busModelRef.current, traveling && busBrakingRef.current);
-    }
-
-    if (carModelRef.current) {
-      // Only the branch above ever puts anyone at the wheel. Riding the bus, walking, or
-      // flying the freecam leaves a parked car, and a parked car is not on the brakes
-      // however stale brakingRef happens to be.
-      const driving = control.mode === 'car' && control.cameraMode !== 'freecam' && !carIsSinking(carWaterRef.current.phase);
-      setCarLights(carModelRef.current, {
-        nightFactor: nightFactorRef.current,
-        braking: driving && brakingRef.current,
-        reversing: driving && velocityRef.current < -0.2,
-        headlights: carHeadlightsRef.current,
-      });
     }
 
     let lifecycle = busLifecycleRef.current;
@@ -7845,23 +7280,10 @@ function WorldScene({
      * The bus and the pill are written into their bodies here rather than being driven by
      * them: their pose comes from the route and the walk controller, and the body carries
      * it plus the velocity that pose change implies, so both shove things with the right
-     * momentum without the solver ever moving them. The car is the opposite — its body is
-     * the authority, and the rendered car is placed from it afterwards.
+     * momentum without the solver ever moving them. A driven vehicle is the opposite: its
+     * body is the authority, and what is drawn is placed from it.
      */
-    const carVehicle = carVehicleRef.current;
-    if (physics && carVehicle) {
-      // A sinking car is not driven, whatever mode the player was in when this tick
-      // started: the ejection above only reaches `onFoot` on the *next* step, and one tick
-      // of the solver putting the chassis back on its springs would undo the sink.
-      // Only the car mode drives it. Walking, riding, the blob, the horse and the spawned
-      // vehicles all leave it parked, and a car left unpinned in any of them was free to
-      // drift and wrote its own speed over theirs on the HUD.
-      const driving = control.mode === 'car' && control.cameraMode !== 'freecam' && !carIsSinking(carWaterRef.current.phase);
-      // Not driving: the car is parked wherever the game last put it, so the body is
-      // pinned back to it every tick. This is also what makes a teleport, a spawn or
-      // being set down beside the bus reach the physics world with no extra plumbing.
-      if (!driving) syncCarBodyFromGroup(carVehicle, car);
-
+    if (physics) {
       /**
        * Carries a positionally-driven body to where its model now is, giving it the
        * velocity that move implies so it hits things with the right momentum.
@@ -7940,7 +7362,6 @@ function WorldScene({
       }
       // Down a tunnel the road is dry, for all that it rains over it.
       const roadGrip = undergroundRef.current ? 1 : wetRoadGrip(weatherRef.current.wet);
-      carVehicle.setRoadGrip(roadGrip);
       boatWorldRef.current.now = (simTicksRef.current - fixedStepsThisFrame.steps + fixedStep + 1) * dt;
       for (const vehicle of allGtaVehicles()) {
         vehicle.gear?.setRoadGrip(roadGrip);
@@ -8052,7 +7473,6 @@ function WorldScene({
       if (tireTracks && trackGround) {
         const tickTime = (simTicksRef.current - fixedStepsThisFrame.steps + fixedStep + 1) * dt;
         for (const { gear } of allGtaVehicles()) if (gear) tireTracks.lay(gear, trackGround, tickTime);
-        if (driving) tireTracks.lay(carVehicle, trackGround, tickTime);
         const spray = wheelSprayRef.current;
         const { wet } = weatherRef.current;
         if (spray && wet > 0 && !undergroundRef.current) {
@@ -8062,7 +7482,6 @@ function WorldScene({
             return softness === null ? 0 : wet * (1 - softness);
           };
           for (const { gear } of allGtaVehicles()) if (gear) spray.lay(gear, wetAt, tickTime);
-          if (driving) spray.lay(carVehicle, wetAt, tickTime);
           if (bus && busSpeedRef.current > 0) {
             const sin = Math.sin(bus.rotation.y);
             const cos = Math.cos(bus.rotation.y);
@@ -8077,20 +7496,6 @@ function WorldScene({
         }
       }
       if (control.mode === 'vehicle' && activeVehicleRef.current) velocityRef.current = gtaVehicleSpeed(activeVehicleRef.current);
-
-      const carModel = carModelRef.current;
-      if (carModel) {
-        if (driving) {
-          syncCarPose(carModel, carVehicle);
-          // The rest of the game still asks the car where it is pointing and how fast it
-          // is going through these two; they are now readouts of the simulation rather
-          // than the state the simulation is kept in.
-          headingRef.current = car.rotation.y;
-          velocityRef.current = carVehicle.forwardSpeed();
-        }
-        // Whether or not anyone is driving it, a parked car still stands on its springs.
-        syncCarWheels(carModel, carVehicle);
-      }
     }
     const interaction = vehicleInteractionRef.current;
     if (interaction) {
@@ -8159,7 +7564,7 @@ function WorldScene({
     const herd = herdRef.current;
     if (herd) {
       const player = playerBody(control.mode, bus).position;
-      const driven = control.mode === 'car' || control.mode === 'vehicle' || control.mode === 'bus' ? Math.abs(velocityRef.current) : 0;
+      const driven = control.mode === 'vehicle' || control.mode === 'bus' ? Math.abs(velocityRef.current) : 0;
       const startle = startleRef.current;
       if (startle && (startle.left -= dt) <= 0) startleRef.current = null;
       const herdTick: HerdTick = {
@@ -8242,7 +7647,6 @@ function WorldScene({
       boxman.play(pose.clip, vehicleClip ? 1 : pose.timeScale);
       boxman.update(dt);
     }
-    recordTick(histories.car, car);
     recordTick(histories.bus, bus);
     recordTick(histories.person, person);
     recordTick(histories.blob, blob);
@@ -8254,7 +7658,6 @@ function WorldScene({
     // the simulation sees every frame move rather than every other. Before the camera, which
     // frames whatever is drawn.
     const tickFraction = fixedStepsThisFrame.accumulator / SIMULATION.fixedDt;
-    presentInterpolated(histories.car, car, tickFraction);
     presentInterpolated(histories.bus, bus, tickFraction);
     presentInterpolated(histories.person, person, tickFraction);
     presentInterpolated(histories.blob, blob, tickFraction);
@@ -8318,8 +7721,6 @@ function WorldScene({
       } else riderBody.ride(STANDING, rider.weight);
     }
 
-    // The enter-the-car prompt. Proximity is re-tested every frame but setHint only
-    // calls back on a change, so this costs one hypot and a comparison per frame.
     // The door and the pill's fade run regardless of mode: both are still animating
     // for a second or so after the transition that started them.
     const busModel = busModelRef.current;
@@ -8359,7 +7760,6 @@ function WorldScene({
       // Reused rather than rebuilt per frame — the overlay is usually off, and this ran
       // before update could bail on that.
       debugVehicles.length = 0;
-      if (carVehicleRef.current && carSpawnedRef.current) debugVehicles.push(carVehicleRef.current);
       // Asked every frame, as the other dev-only surfaces are on every render: dev mode is
       // switched from the HUD without the render options changing, and a wireframe left
       // on when it went off would draw on with its only switch hidden.
@@ -8516,10 +7916,6 @@ function WorldScene({
       setHintRef.current('PULLING IN…');
     } else if (currentPhase === 'door-opening' || currentPhase === 'alighting') {
       setHintRef.current('GETTING OFF…');
-    } else if (control.mode === 'car' && carWaterRef.current.phase !== 'dry') {
-      // The one warning the player gets. Ahead of the mode prompts below because there is
-      // nothing else worth saying while the footwell is filling up.
-      setHintRef.current(driveControlEnabled(carWaterRef.current.phase) ? 'WATER — BACK OUT' : 'ENGINE DEAD');
     } else if (currentlyOnFoot && personSwimRef.current.swimming) {
       // A boat within reach is as good as the shore, and E climbs aboard.
       const within = nearestGtaVehicleInReach(allGtaVehicles(), person.position)?.vehicle;
@@ -8548,10 +7944,10 @@ function WorldScene({
       setHintRef.current(stop ? `E · GET OFF AT ${stop.toUpperCase()}` : 'RIDING THE TRAIN');
     } else if (control.seat) {
       setHintRef.current('E · GET OUT');
-      enterTarget = { object: person, label: 'EXIT', lift: ENTER_BUTTON_LIFT.car };
+      enterTarget = { object: person, label: 'EXIT', lift: ENTER_BUTTON_LIFT.seat };
     } else if (currentlyOnFoot) {
       // Who, if anyone, is close enough to talk to. Recomputed every frame but only
-      // pushed to the HUD on a change, the same way the enter-the-car prompt is.
+      // pushed to the HUD on a change, the same way the enter prompts are.
       const camp = campRef.current;
       const listener = camp
         ? nearestListener(
@@ -8581,8 +7977,6 @@ function WorldScene({
         setHintRef.current('E · MOUNT HORSE');
         enterTarget = horseRef.current ? { object: horseRef.current, label: 'MOUNT', lift: ENTER_BUTTON_LIFT.horse } : null;
       } else {
-        const toCar = Math.hypot(person.position.x - car.position.x, person.position.z - car.position.z);
-        const inReach = carSpawnedRef.current && toCar <= CAR_ENTER_RADIUS;
         // The same choice E makes: whichever is nearest.
         const spawned = nearestGtaVehicleInReach(allGtaVehicles(), person.position);
         const peerRide = nearestPeerSeatRef.current();
@@ -8590,19 +7984,18 @@ function WorldScene({
         if (ladder) {
           setHintRef.current(REAR_LADDER_HINT);
           enterTarget = null;
-        } else if (peerRide && peerRide.distance < Math.min(spawned?.distance ?? Number.POSITIVE_INFINITY, carSpawnedRef.current ? toCar : Number.POSITIVE_INFINITY)) {
+        } else if (peerRide && peerRide.distance < (spawned?.distance ?? Number.POSITIVE_INFINITY)) {
           setHintRef.current(`E · RIDE WITH ${peerRide.name.toUpperCase()}`);
           _peerSeatAnchor.position.set(peerRide.x, peerRide.y, peerRide.z);
-          enterTarget = { object: _peerSeatAnchor, label: 'RIDE', lift: ENTER_BUTTON_LIFT.car };
-        } else if (spawned && (!inReach || spawned.distance < toCar)) {
+          enterTarget = { object: _peerSeatAnchor, label: 'RIDE', lift: ENTER_BUTTON_LIFT.seat };
+        } else if (spawned) {
           const enterLabel = `ENTER ${gtaVehicleDisplayLabel(spawned.vehicle).toUpperCase()}`;
           setHintRef.current(`E · ${enterLabel}`);
           enterTarget = {
             object: spawned.vehicle.group, label: enterLabel, lift: GTA_VEHICLE_LAYOUT[spawned.vehicle.kind].buttonLift,
           };
         } else {
-          setHintRef.current(inReach ? 'E · ENTER CAR' : null);
-          if (inReach) enterTarget = { object: car, label: 'ENTER CAR', lift: ENTER_BUTTON_LIFT.car };
+          setHintRef.current(null);
         }
       }
     } else {
@@ -8628,7 +8021,6 @@ function WorldScene({
       // 'direct' scheme has always kept the two the same.
       blobHeading: control.blobControlScheme === 'blobby' ? blobCameraYawRef.current : blobHeadingRef.current,
       horseHeading: horseStateRef.current.heading,
-      carHeading: headingRef.current,
       trainHeading: trainSeat.rotation.y,
       vehicle: control.mode === 'vehicle' && activeVehicleRef.current
         ? {
@@ -8653,7 +8045,7 @@ function WorldScene({
         : cameraSubject.kind === 'blob' ? blob
           : cameraSubject.kind === 'horse' ? horse
             : cameraSubject.kind === 'train' ? trainSeat
-              : cameraSubject.kind === 'vehicle' && activeVehicleRef.current ? activeVehicleRef.current.group : car;
+              : cameraSubject.kind === 'vehicle' && activeVehicleRef.current ? activeVehicleRef.current.group : startAnchor;
     // Nobody has been placed in the first world yet (standAtStart, at its commit).
     const unplaced = openingRidePhaseRef.current === 'pending';
     // Framed as the player will be met at the start and put there outright, before they are
@@ -8765,7 +8157,7 @@ function WorldScene({
       lampLayerCountdownRef.current -= 1;
       if (lampLayerCountdownRef.current <= 0) {
         lampLayerCountdownRef.current = LAMP_LAYER_REFRESH_FRAMES;
-        for (const body of [person, blob, horse, car, bus]) if (body) enableLampShadows(body);
+        for (const body of [person, blob, horse, bus]) if (body) enableLampShadows(body);
         for (const vehicle of allGtaVehicles()) enableLampShadows(vehicle.group);
       }
     }
@@ -8831,7 +8223,7 @@ function WorldScene({
         groundAt: (point, y) => groundHeightAt(point.x, point.z, y + 0.3), canStandAt: horseCanStandAt, slide: slideHorse,
       });
       const mounted = control.mode === 'horse';
-      const driven = control.mode === 'car' || control.mode === 'vehicle' || control.mode === 'bus';
+      const driven = control.mode === 'vehicle' || control.mode === 'bus';
       const { x, z } = active.position;
       const seenFrom = wildlifeSeenFromRef.current;
       // Read off where the player was, so a walk, a gallop and a drive all count alike.
@@ -8896,9 +8288,8 @@ function WorldScene({
       }
       const driven = control.mode === 'vehicle' ? activeVehicleRef.current : null;
       const cans = countOf(inventoryRef.current, 'gas-can');
-      const gauge = control.mode === 'car' ? fuelReading('car', carFuelRef.current, cans)
-        : driven && !driven.wrecked && !driven.boat?.model.oars && vehicleInteractionRef.current?.state.phase === 'driving'
-          ? fuelReading(driven.kind, driven.fuel, cans) : null;
+      const gauge = driven && !driven.wrecked && !driven.boat?.model.oars && vehicleInteractionRef.current?.state.phase === 'driving'
+        ? fuelReading(driven.kind, driven.fuel, cans) : null;
       if (!sameFuelReading(fuelReportedRef.current, gauge)) {
         fuelReportedRef.current = gauge;
         callbacksRef.current.onFuel(gauge);
@@ -9002,7 +8393,7 @@ function WorldScene({
       boomOcclusionRef.current.limit = Infinity;
     } else {
       // Behind the first curtain nobody has been placed yet (standAtStart, at commit): the
-      // subject is the car the runtime starts with, at the origin and a literal zero, which
+      // subject is the start anchor, at the start point and a literal zero, which
       // on real ground is under it (31 m at Nacka). Framed there, the boom was clamped up to
       // the ground and looked straight down into it, and the ground that goes in first
       // under the title showed as one flat patch of colour. Framed on the ground over it,
@@ -9038,7 +8429,7 @@ function WorldScene({
       // frames the bus (or the cabin moving at its speed), whatever the rider is doing.
       const subjectSpeed = cameraSubject.kind === 'bus' || cameraSubject.kind === 'rider'
         ? busSpeedRef.current : Math.abs(velocityRef.current);
-      const speedBody: SpeedFeelBody = cameraSubject.kind === 'car' || cameraSubject.kind === 'vehicle' ? 'vehicle'
+      const speedBody: SpeedFeelBody = cameraSubject.kind === 'vehicle' ? 'vehicle'
         : cameraSubject.kind === 'bus' || cameraSubject.kind === 'rider' ? 'bus' : 'foot';
       const feel = resolveSpeedFeel(
         subjectSpeed, viewMode, speedBody, state.clock.elapsedTime,
@@ -9162,7 +8553,7 @@ function WorldScene({
 
     // The shadow frustum reaches barely a hundred metres, so it has to sit under whatever
     // is actually on screen: the active body in every rig that frames it, the camera itself
-    // in freecam (following the parked car from half a kilometre away left the whole
+    // in freecam (following a parked vehicle from half a kilometre away left the whole
     // visible city unshadowed), and between a planted shot and its subject. See
     // resolveShadowFocus. After the camera is placed, not before: read from last frame's
     // camera, a director's cut opened on the previous shot's frustum and swapped it one
@@ -9225,7 +8616,7 @@ function WorldScene({
     // even standing still (a door being opened, a landing), though not breathing at idle.
     const casters = shadowCastersRef.current;
     casters.length = 0;
-    casters.push(person, blob, horse, car, bus);
+    casters.push(person, blob, horse, bus);
     for (const vehicle of allGtaVehicles()) casters.push(vehicle.group);
     casters.push(...(herdRef.current?.casters() ?? []));
     const castersMoved = shadowCastersMoved(shadowCasterTrackerRef.current, casters)
@@ -9346,7 +8737,7 @@ function WorldScene({
     };
     const enterButton = control.enterButton;
     // Not over a vehicle the player is already walking to, climbing into or out of.
-    if (approachRef.current || vehicleMoveRef.current || riderRef.current.squaring) enterTarget = null;
+    if (approachRef.current || riderRef.current.squaring) enterTarget = null;
     if (enterButton) {
       const anchor = enterTarget
         ? enterButtonAnchorRef.current
@@ -9813,8 +9204,8 @@ function WorldScene({
         color={0xfff0cf}
         intensity={3.2}
         // A ±280 unit frustum spread only 2048 texels that thin, coarse enough to look
-        // jagged on anything nearby (like the car). Tightening it to what's actually
-        // needed around the car (it recenters every frame — see useFrame's
+        // jagged on anything nearby (like a car). Tightening it to what's actually
+        // needed around the player (it recenters every frame — see useFrame's
         // sun.position line) roughly quadruples the effective texel density.
         shadow-mapSize={[4096, 4096]}
         shadow-camera-left={-130}
@@ -9956,7 +9347,7 @@ export function createTerminalVelocityRuntime({
     incomingHits: [],
     seating: null,
     board: null,
-    mode: 'car',
+    mode: 'unplaced',
     multiplayer: null,
     inspectorEnabled: false,
     flashlight: false,
@@ -10136,9 +9527,6 @@ export function createTerminalVelocityRuntime({
     },
     hearDriverErrand() {
       sceneApi?.applyHearDriverErrand();
-    },
-    spawnCar() {
-      return sceneApi?.applySpawnCar() ?? false;
     },
     spawnModel(model) {
       // Rejects rather than resolving to a sentinel when the scene is not up yet: a

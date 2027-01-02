@@ -68,9 +68,4 @@ Part of the [progress folder](README.md).
   pill and the blob both swim, through one shared `stepWaterMovement`. The horse wades the
   shallows and refuses deeper water — it does not swim, so the water's edge is a wall it
   can turn away from rather than a surprise.
-- **A car driven into water drowns**: `entering` (still steerable, reversible) →
-  `disabled` (no control, damped) → `sinking` (the player is put out, on the shore if the
-  search finds one and swimming beside the car if it does not) → `submerged`, nose down.
-  It runs every tick in every mode, so a car pushed in or abandoned in the water sinks the
-  same way. Recalling the car is the explicit recovery. Car mode itself is currently
-  disabled (`CAR_ENABLED`), so none of this is reachable by playing until it is put back.
+- No vehicle sinks. The first car did, and went on 2026-12-28 with its drowning sequence.

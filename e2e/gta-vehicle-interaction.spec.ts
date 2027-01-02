@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { START_LOCATION } from '../src/game/config';
 import { localToLngLat } from '../src/world/geo';
-import { CAR } from '../src/game/gameplayConfig';
+import { BESIDE_OFFSET } from '../src/game/gameplayConfig';
 import { gotoWorldReady, skipTitle } from './worldReady';
 
 for (const [kind, label] of [['traffic', '90s saloon'], ['helicopter', 'Helicopter'], ['airplane', 'Airplane']] as const) {
@@ -9,7 +9,9 @@ for (const [kind, label] of [['traffic', '90s saloon'], ['helicopter', 'Helicopt
     // A full board and exit, minutes of wall clock under software WebGL.
     test.setTimeout(480_000);
     // On foot at a saved place: the driver lets nobody off the opening bus until spoken to.
-    await skipTitle(page);
+    // At the start, so the staging spot below is in the world already built: a helicopter
+    // spawned kilometres off lands on no ground and is lifted when it arrives.
+    await skipTitle(page, START_LOCATION);
     await gotoWorldReady(page, '/?dev=1', { start: false });
     const snapshot = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
     const staging = localToLngLat(START_LOCATION, { x: 32, z: 32 });
@@ -22,8 +24,8 @@ for (const [kind, label] of [['traffic', '90s saloon'], ['helicopter', 'Helicopt
     const [x, , z] = vehicle.entrances[0];
     // The public map teleport places the walker beside the recalled original car.
     const location = localToLngLat(START_LOCATION, {
-      x: x + Math.cos(before.person.heading) * CAR.alightSideOffset,
-      z: z - Math.sin(before.person.heading) * CAR.alightSideOffset,
+      x: x + Math.cos(before.person.heading) * BESIDE_OFFSET,
+      z: z - Math.sin(before.person.heading) * BESIDE_OFFSET,
     });
     await page.evaluate(({ lng, lat }) => window.__TERMINALVELOCITY_BUS_RIDER__!.teleport(lng, lat), location);
     await page.keyboard.press('e');
@@ -53,8 +55,8 @@ test('removing a vehicle during boarding releases the walker', async ({ page }) 
   const before = await snapshot();
   const [x, , z] = before.vehicles![0].entrances[0];
   const location = localToLngLat(START_LOCATION, {
-    x: x + Math.cos(before.person.heading) * CAR.alightSideOffset,
-    z: z - Math.sin(before.person.heading) * CAR.alightSideOffset,
+    x: x + Math.cos(before.person.heading) * BESIDE_OFFSET,
+    z: z - Math.sin(before.person.heading) * BESIDE_OFFSET,
   });
   await page.evaluate(({ lng, lat }) => window.__TERMINALVELOCITY_BUS_RIDER__!.teleport(lng, lat), location);
   await page.keyboard.press('e');

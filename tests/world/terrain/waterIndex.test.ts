@@ -5,7 +5,6 @@ import {
   emptyWaterIndex,
   WATER_OPEN_DEPTH,
   WATER_SHELF_WIDTH,
-  waterDepthAtXZ,
   waterHeightAtXZ,
   waterSampleAtXZ,
 } from '@/world/terrain/waterIndex';
@@ -102,16 +101,16 @@ describe('the implied bed', () => {
   const index = buildWaterIndex([water('lake', [square(0, 0, 200)])], flatTerrain);
 
   it('shelves from nothing at the shore to open depth a shelf-width in', () => {
-    expect(waterDepthAtXZ(0.05, 100, index)!).toBeLessThan(0.05);
-    expect(waterDepthAtXZ(WATER_SHELF_WIDTH / 2, 100, index)!).toBeCloseTo(WATER_OPEN_DEPTH / 2, 5);
-    expect(waterDepthAtXZ(WATER_SHELF_WIDTH, 100, index)!).toBeCloseTo(WATER_OPEN_DEPTH, 5);
-    expect(waterDepthAtXZ(100, 100, index)!).toBeCloseTo(WATER_OPEN_DEPTH, 5);
+    expect(waterSampleAtXZ(0.05, 100, index)!.depth).toBeLessThan(0.05);
+    expect(waterSampleAtXZ(WATER_SHELF_WIDTH / 2, 100, index)!.depth).toBeCloseTo(WATER_OPEN_DEPTH / 2, 5);
+    expect(waterSampleAtXZ(WATER_SHELF_WIDTH, 100, index)!.depth).toBeCloseTo(WATER_OPEN_DEPTH, 5);
+    expect(waterSampleAtXZ(100, 100, index)!.depth).toBeCloseTo(WATER_OPEN_DEPTH, 5);
   });
 
   it('gets monotonically deeper the further out you wade, with no step anywhere', () => {
     let previous = -1;
     for (let metres = 0; metres <= WATER_SHELF_WIDTH; metres += 0.25) {
-      const depth = waterDepthAtXZ(metres, 100, index)!;
+      const depth = waterSampleAtXZ(metres, 100, index)!.depth;
       expect(depth).toBeGreaterThanOrEqual(previous);
       previous = depth;
     }
@@ -122,22 +121,22 @@ describe('the implied bed', () => {
     // only toward the real shores.
     const cut: WorldArea = { ...water('cut', [square(0, 0, 100)]), seams: [[false, true, false, false]] };
     const index = buildWaterIndex([cut], flatTerrain);
-    expect(waterDepthAtXZ(99.5, 50, index)).toBeCloseTo(WATER_OPEN_DEPTH, 5);
-    expect(waterDepthAtXZ(0.5, 50, index)).toBeLessThan(0.5);
-    expect(waterDepthAtXZ(99.5, 0.5, index)).toBeLessThan(0.5);
+    expect(waterSampleAtXZ(99.5, 50, index)!.depth).toBeCloseTo(WATER_OPEN_DEPTH, 5);
+    expect(waterSampleAtXZ(0.5, 50, index)!.depth).toBeLessThan(0.5);
+    expect(waterSampleAtXZ(99.5, 0.5, index)!.depth).toBeLessThan(0.5);
   });
 
   it('shelves off an island too, so swimming up to a holm shallows out rather than ending at a wall', () => {
     const holm = buildWaterIndex([water('lake', [square(0, 0, 200), square(90, 90, 20)])], flatTerrain);
     // Just outside the island's edge: shallow, even though it is 90m from the outer shore.
-    expect(waterDepthAtXZ(89.5, 100, holm)!).toBeLessThan(WATER_OPEN_DEPTH / 2);
-    expect(waterDepthAtXZ(80, 100, holm)!).toBeCloseTo(WATER_OPEN_DEPTH, 5);
+    expect(waterSampleAtXZ(89.5, 100, holm)!.depth).toBeLessThan(WATER_OPEN_DEPTH / 2);
+    expect(waterSampleAtXZ(80, 100, holm)!.depth).toBeCloseTo(WATER_OPEN_DEPTH, 5);
   });
 
   it('reports the same surface either way, and nothing at all outside the water', () => {
     const sample = waterSampleAtXZ(100, 100, index)!;
     expect(sample.surface).toBe(waterHeightAtXZ(100, 100, index));
     expect(waterSampleAtXZ(-1, 100, index)).toBeNull();
-    expect(waterDepthAtXZ(-1, 100, index)).toBeNull();
+    expect(waterSampleAtXZ(-1, 100, index)).toBeNull();
   });
 });

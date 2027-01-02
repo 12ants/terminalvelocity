@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import { createBody, type RigidBody } from '@/physics/rigidBody';
 import { createRaycastVehicle, type RaycastVehicle, type WheelSpec } from '@/physics/vehicle';
 import { CATEGORY_ALL, CATEGORY_CAR } from '@/physics/types';
-import { createSedanState, SEDAN_TUNE, stepSedan, type SedanState, type SedanTune } from './gtaSedanPhysics';
+import { createSedanState, isCarBraking, SEDAN_TUNE, stepSedan, type SedanState, type SedanTune } from './gtaSedanPhysics';
 import { createDoorState, stepDoor, type DoorState } from './gtaVehicleDoors';
 import { GTA_VEHICLE_SCALE, GTA_VEHICLES, type GtaVehicleKind } from './gtaVehicleCatalog';
 import { trafficModelLabel } from './trafficVehicles';
@@ -26,7 +26,6 @@ import { prepareRvScene, stepCamperParts, type CamperState } from './rvModel';
 import {
   createFlightState, NO_CONTROLS, stepAirplane, stepHelicopter, type FlightState, type GtaVehicleControls,
 } from './gtaFlight';
-import { isCarBraking } from './carModel';
 import { TANKS } from './fuel';
 import {
   attachGtaVehicleLights, updateGtaVehicleLights, type GtaVehicleLights, type VehicleLightSource,

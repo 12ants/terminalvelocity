@@ -17,14 +17,8 @@ interface Tank {
   throttle: number;
 }
 
-/** 'car' is the game's own car, which is not one of the spawned vehicles. */
-export type FuelKind = GtaVehicleKind | 'car';
-
-const CAR_TANK: Tank = { litres: 45, idle: 0.006, throttle: 0.07 };
-
-export const TANKS: Readonly<Record<FuelKind, Tank>> = {
-  car: CAR_TANK,
-  traffic: CAR_TANK,
+export const TANKS: Readonly<Record<GtaVehicleKind, Tank>> = {
+  traffic: { litres: 45, idle: 0.006, throttle: 0.07 },
   rv: { litres: 100, idle: 0.012, throttle: 0.15 },
   // Always working to stay up, so most of what it burns it burns hovering.
   helicopter: { litres: 120, idle: 0.12, throttle: 0.08 },
@@ -47,7 +41,7 @@ export function leftoverFuel(roll: number, kind: 'traffic' | 'boat' = 'traffic')
 }
 
 /** The tank after `dt` seconds of these controls. */
-export function burnFuel(kind: FuelKind, litres: number, controls: Pick<GtaVehicleControls, 'forward' | 'boost' | 'climb'>, dt: number): number {
+export function burnFuel(kind: GtaVehicleKind, litres: number, controls: Pick<GtaVehicleControls, 'forward' | 'boost' | 'climb'>, dt: number): number {
   const tank = TANKS[kind];
   // The airplane's throttle is Shift alone, its stick only pitches; the rest burn by the stick.
   const effort = kind === 'airplane' ? (controls.boost ? 1 : 0)
@@ -61,7 +55,7 @@ export function burnFuel(kind: FuelKind, litres: number, controls: Pick<GtaVehic
  * glides. A helicopter comes down under its turning rotor, steerable, rather than dropping
  * out of the sky with the player in it.
  */
-export function dryControls(kind: FuelKind, controls: GtaVehicleControls, forwardSpeed: number): GtaVehicleControls {
+export function dryControls(kind: GtaVehicleKind, controls: GtaVehicleControls, forwardSpeed: number): GtaVehicleControls {
   if (kind === 'helicopter') return { ...controls, boost: false, climb: -1 };
   if (kind === 'airplane') return { ...controls, boost: false };
   const braking = controls.forward * forwardSpeed < 0 && Math.abs(forwardSpeed) > 0.5;
@@ -70,7 +64,7 @@ export function dryControls(kind: FuelKind, controls: GtaVehicleControls, forwar
 
 /** The tank with a can poured in, or null when there is not room for most of one: a can is
  * poured whole, and one lost into a full tank would be a can thrown away. */
-export function pourCan(kind: FuelKind, litres: number): number | null {
+export function pourCan(kind: GtaVehicleKind, litres: number): number | null {
   const { litres: full } = TANKS[kind];
   if (full - litres < GAS_CAN_LITRES / 2) return null;
   return Math.min(full, litres + GAS_CAN_LITRES);
@@ -88,7 +82,7 @@ export interface FuelReading {
   room: boolean;
 }
 
-export function fuelReading(kind: FuelKind, litres: number, cans: number): FuelReading {
+export function fuelReading(kind: GtaVehicleKind, litres: number, cans: number): FuelReading {
   const share = litres / TANKS[kind].litres;
   return {
     // Up, so a gauge at 0 is a dry tank and never a nearly dry one.

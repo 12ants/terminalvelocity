@@ -85,9 +85,8 @@ Part of the [progress folder](README.md).
   `build-stamp.json`, `build-meta.ts` reads it), faint in the corner. The commit hash it
   used to show is gone.
 - A body set down somewhere it was not standing a moment ago goes through one rule,
-  `settleHeight`: the ejection from a sinking car and a teleport both use it, so neither can
-  bury a body in a landuse mound or leave it standing on a lake bed. Teleport also sets the
-  car's height, which it never did — it kept whatever elevation it had wherever it came from.
+  `settleHeight`, a teleport among them, so none can bury a body in a landuse mound or leave
+  it standing on a lake bed.
 - `renderBudget.ts` scales facade instance caps, building draw distance, street-light
   count and pixel ratio under sustained frame drops.
 - Visibility checks are cheap enough to run four times a second: per-snapshot centroid and

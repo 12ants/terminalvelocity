@@ -91,11 +91,9 @@ a `logs/` entry.
   flat, 1.2 m down, and not the shelving one a body wades on (`waterIndex.ts`).
 - The bus still drives across water: it is autopiloted along a routed path, so the fix
   belongs in routing (a road crossing water without a bridge tag) rather than in a movement
-  state. A car in the water also sinks straight down from where it stopped rather than
-  floating and drifting first — buoyancy would have to reach the physics layer.
-- The car's drowning sequence cannot be reached by playing: car mode is off
-  (`CAR_ENABLED = false` in `terminalVelocityRuntime.tsx`). It is wired and tested and takes effect
-  the moment the car is put back in the scene.
+  state.
+- A car driven into the water drives on along the bottom. Only the first car, removed on
+  2026-12-28, flooded and sank; that sequence is in the history of `waterSwim.ts`.
 - ~~The terrain relief is derived from landuse kinds, not from any elevation model.~~ Real
   topography now lies under it (elevation.ts); the relief stays as the landuse's texture.
 - ~~`terrainHeightAt` is a linear scan and the physics asks it ~200 times a tick.~~ Stale
@@ -125,12 +123,8 @@ a `logs/` entry.
   not hooked to real player proximity. `storyRuntime.ts` is also a minimal flag store, not item 11's
   intended runtime, and should be absorbed into a real one when it exists rather than
   grown alongside it. See `docs/logs/2026-08-04-stable-tranquilizer-horse.md`.
-- The physics tick is not substepped. A boosted car (up to 150 m/s, versus 43cm of travel
-  per 60Hz tick at ordinary speed) gets a ray-swept fallback past 50 m/s (`world.ts`),
-  one ray from its centre along its motion, which stops it at a post dead ahead but not at
-  one only a corner of the car clips. Fine while boost is a debug-flight affordance;
-  needs substepping if it stops being one. (cannon-es, the engine from 2026-10-29 until
-  it was removed on 2026-11-06, substepped to 0.4 m of travel.)
+- The physics tick is not substepped. The fastest car (42 m/s on Shift) moves 0.7 m a tick,
+  well under its own length, so it does not pass through a post; anything much faster would.
 - Rays (`world.raycast`) and the character controller walk every body's bounds on every
   call. Since building colliders follow their footprints (2026-11-06) there are about three
   times as many building bodies, 1,262 within 140 m of the Gamla Stan start against 283:
@@ -142,8 +136,7 @@ a `logs/` entry.
 - The bus is positionally driven rather than a free body: it can knock things over but
   cannot itself be pushed, tipped or crashed.
 - ~~`applyTeleport` places the pill and the blob at a literal `y = 0`.~~ Fixed: all three
-  bodies are set down through `settleOnSurface`, the same rule the sinking-car ejection
-  uses, so a teleport onto a mound stands on it and one into open water starts you
+  bodies are set down through `settleOnSurface`, the one rule for it, so a teleport onto a mound stands on it and one into open water starts you
   swimming. The car also kept its *old* height, so arriving from a bridge deck left it
   hanging over the street it landed on; it now samples the ground and re-syncs its body.
 

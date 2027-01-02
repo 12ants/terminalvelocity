@@ -487,7 +487,7 @@ export default function App({ newGame = false }: {
   // What the player currently is. The runtime is the authority — it changes this on
   // its own when a bus reaches the end of its route — and announces every change
   // through onMode, which is the single place this mirror is written.
-  const [mode, setMode] = useState<PlayerMode>('car');
+  const [mode, setMode] = useState<PlayerMode>('unplaced');
   /** Which spawned vehicle the player is in, mirrored from onVehicleKind like `mode`. */
   const [vehicleKind, setVehicleKind] = useState<GtaVehicleKind | null>(null);
   const vehicleKindRef = useRef(vehicleKind);
@@ -622,7 +622,7 @@ export default function App({ newGame = false }: {
   const resettingRef = useRef(false);
   // Same stale-closure reason as cameraModeRef: the keydown effect below is
   // mount-only and must read the current mode/overlay state, not the first render's.
-  const modeRef = useRef<PlayerMode>('car');
+  const modeRef = useRef<PlayerMode>('unplaced');
   const announcedModeRef = useRef<PlayerMode | null>(null);
   useEffect(() => { modeRef.current = mode; }, [mode]);
   const updateSettings = useCallback((patch: Partial<UserSettings>) => {
@@ -1272,7 +1272,7 @@ export default function App({ newGame = false }: {
       // foot/blob (the runtime owns that test, same as E does for the car).
       if (key === 'g') {
         // At a wheel there is no body to change, and there is a tank to fill.
-        if (modeRef.current === 'vehicle' || modeRef.current === 'car') runtimeRef.current?.refuel();
+        if (modeRef.current === 'vehicle') runtimeRef.current?.refuel();
         else runtimeRef.current?.toggleBlobForm();
       }
       // V swaps the blob's own input scheme between this project's usual direct WASD
@@ -1319,7 +1319,7 @@ export default function App({ newGame = false }: {
           return;
         }
         const currentMode = modeRef.current;
-        if (currentMode === 'car' || currentMode === 'horse' || currentMode === 'vehicle') {
+        if (currentMode === 'horse' || currentMode === 'vehicle') {
           setBusStart(runtimeRef.current?.getPlayerLngLat() ?? WORLD_ORIGIN);
           setDriveHeading(runtimeRef.current?.getPlayerHeading() ?? null);
           toggleOverlay('autodrive');
@@ -1519,7 +1519,7 @@ export default function App({ newGame = false }: {
       return;
     }
     const currentMode = modeRef.current;
-    if (currentMode === 'car' || currentMode === 'horse' || currentMode === 'vehicle') {
+    if (currentMode === 'horse' || currentMode === 'vehicle') {
       setBusStart(runtimeRef.current?.getPlayerLngLat() ?? WORLD_ORIGIN);
       setDriveHeading(runtimeRef.current?.getPlayerHeading() ?? null);
       openOverlay('autodrive', trigger);
@@ -1570,12 +1570,11 @@ export default function App({ newGame = false }: {
    * mirror of the mode, which the runtime keeps exact (the ride holds the player for
    * precisely the stretch the mode reads 'bus').
    */
-  const refuse = useCallback((action: 'move' | 'random' | 'car' | 'vehicle' | 'horse') => {
+  const refuse = useCallback((action: 'move' | 'random' | 'vehicle' | 'horse') => {
     if (modeRef.current === 'bus') notify('GET OFF THE BUS FIRST');
     else if (action === 'horse' && modeRef.current === 'horse') notify('ALREADY ON THE HORSE');
     else if (action === 'horse' && status.phase === 'ready') notify('THE HORSE CANNOT COME HERE NOW');
     else if (action === 'vehicle' && status.phase === 'ready') notify('THAT VEHICLE WOULD NOT LOAD');
-    else if (action === 'car' && modeRef.current === 'car') notify('ALREADY IN THE CAR');
     else if (action === 'random' && status.phase === 'ready') notify('NO OPEN PLACE IN REACH');
     else notify('THE WORLD IS STILL LOADING');
   }, [notify, status.phase]);
@@ -1615,10 +1614,6 @@ export default function App({ newGame = false }: {
     else if (!runtimeRef.current?.teleportTo(place.lng, place.lat)) refuse('move');
     else notify('WENT TO YOUR LOCATION');
   }, [jumpFar, notify, refuse]);
-  const spawnCar = useCallback(() => {
-    const runtime = runtimeRef.current;
-    if (runtime && !runtime.spawnCar()) refuse('car');
-  }, [refuse]);
   const clearVehicles = useCallback(() => {
     const removed = runtimeRef.current?.clearVehicles() ?? 0;
     closeOverlay();
@@ -1674,7 +1669,7 @@ export default function App({ newGame = false }: {
     onNextTrack: () => radioRef.current?.nextTrack(),
   };
   /** The same again for the menu's buttons (quickMenu.ts). */
-  const inVehicle = mode === 'car' || mode === 'vehicle';
+  const inVehicle = mode === 'vehicle';
   const flying = mode === 'vehicle' && (vehicleKind === 'helicopter' || vehicleKind === 'airplane');
   /** What a button that opens a panel does: that panel, or away with it. */
   const opens = (overlay: Overlay) => ({
@@ -2245,10 +2240,6 @@ export default function App({ newGame = false }: {
 
       {activeOverlay === 'vehicles' && (
         <VehicleSpawnMenu
-          onSpawnCar={() => {
-            closeOverlay();
-            spawnCar();
-          }}
           onSpawnHorse={summonHorse}
           onSpawnVehicle={spawnVehicle}
           onClear={clearVehicles}

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { TouchControls } from '@/ui/components/TouchControls';
 
 const baseProps = {
-  mode: 'car' as const,
+  mode: 'vehicle' as const,
   cameraMode: 'chase' as const,
   onInput: vi.fn(),
   onRelease: vi.fn(),
@@ -46,7 +46,7 @@ describe('TouchControls', () => {
     fireEvent.pointerUp(fire, { pointerId: 6 });
     expect(onInput).toHaveBeenLastCalledWith({ attack: false });
 
-    rerender(<TouchControls {...baseProps} mode="car" onInput={onInput} onCycleWeapon={onCycleWeapon} weapon="shotgun" />);
+    rerender(<TouchControls {...baseProps} mode="vehicle" onInput={onInput} onCycleWeapon={onCycleWeapon} weapon="shotgun" />);
     expect(screen.queryByRole('button', { name: 'Fire', hidden: true })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Change weapon', hidden: true })).toBeNull();
   });
@@ -99,7 +99,7 @@ describe('TouchControls', () => {
     const onInput = vi.fn();
     const onToggleHeadlights = vi.fn();
     const { rerender } = render(
-      <TouchControls {...baseProps} mode="car" onInput={onInput} headlightsOn onToggleHeadlights={onToggleHeadlights} />,
+      <TouchControls {...baseProps} mode="vehicle" onInput={onInput} headlightsOn onToggleHeadlights={onToggleHeadlights} />,
     );
     const handbrake = screen.getByRole('button', { name: 'Handbrake', hidden: true });
     expect(handbrake).toHaveTextContent('HANDBRAKE');
@@ -120,7 +120,7 @@ describe('TouchControls', () => {
 
   it('gives cars, vehicles and the horse an AUTO toggle, and not on foot', () => {
     const onAutoDrive = vi.fn();
-    const { rerender } = render(<TouchControls {...baseProps} mode="car" onAutoDrive={onAutoDrive} />);
+    const { rerender } = render(<TouchControls {...baseProps} mode="vehicle" onAutoDrive={onAutoDrive} />);
     const auto = screen.getByRole('button', { name: 'Auto drive', hidden: true });
     expect(auto).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(auto);
@@ -193,7 +193,7 @@ describe('TouchControls', () => {
 
     rerender(<TouchControls {...baseProps} mode="blob" onInput={onInput} />);
     expect(screen.getByRole('button', { name: 'Ball', hidden: true })).toBeInTheDocument();
-    for (const mode of ['car', 'bus', 'horse'] as const) {
+    for (const mode of ['vehicle', 'bus', 'horse'] as const) {
       rerender(<TouchControls {...baseProps} mode={mode} onInput={onInput} />);
       expect(screen.queryByRole('button', { name: 'Ball', hidden: true })).not.toBeInTheDocument();
     }

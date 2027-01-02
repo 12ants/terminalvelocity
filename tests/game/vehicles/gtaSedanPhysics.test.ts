@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSedanState, SEDAN_TUNE, sedanForces } from '@/game/vehicles/gtaSedanPhysics';
+import { createSedanState, isCarBraking, SEDAN_TUNE, sedanForces } from '@/game/vehicles/gtaSedanPhysics';
 import { NO_CONTROLS } from '@/game/vehicles/gtaFlight';
 
 describe('gta sedan handling', () => {
@@ -43,5 +43,25 @@ describe('gta sedan handling', () => {
     let steer = 0;
     for (let tick = 0; tick < 240; tick += 1) steer = sedanForces(steering, 0, { ...NO_CONTROLS, turn: 1 }, 1 / 60, heavy).steer;
     expect(steer).toBeCloseTo(0.3, 2);
+  });
+});
+
+describe('car brake detection', () => {
+  it('lights the brakes whenever the driver holds the handbrake, moving or at rest', () => {
+    expect(isCarBraking(true, 0, 12)).toBe(true);
+    expect(isCarBraking(true, 0, -3)).toBe(true);
+    expect(isCarBraking(true, 0, 0)).toBe(true);
+  });
+
+  it('lights them when throttle opposes rolling motion', () => {
+    expect(isCarBraking(false, -1, 8)).toBe(true);
+    expect(isCarBraking(false, 1, -4)).toBe(true);
+  });
+
+  it('leaves them off for coasting and for reversing proper', () => {
+    expect(isCarBraking(false, 0, 12)).toBe(false);
+    expect(isCarBraking(false, 1, 12)).toBe(false);
+    expect(isCarBraking(false, -1, -4)).toBe(false);
+    expect(isCarBraking(false, -1, 0)).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createPhysicsWorld } from '@/physics/world';
-import { applyCarControls, createCarVehicle } from '@/game/vehicles/carPhysics';
+import { applyCarControls, createCarVehicle } from './testCar';
 import {
   computeTerrainClearance,
   DEFAULT_TERRAIN_SETTINGS,

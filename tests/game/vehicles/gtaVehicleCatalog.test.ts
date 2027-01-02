@@ -9,7 +9,7 @@ import {
   MAX_GTA_VEHICLES,
 } from '@/game/vehicles/gtaVehicleCatalog';
 import { START_MODE_VEHICLE, START_MODES } from '@/game/startModes';
-import { CAMP_ENABLED, CAR_ENABLED, HORSE_ENABLED } from '@/game/features';
+import { CAMP_ENABLED, HORSE_ENABLED } from '@/game/features';
 import { OPENING_RIDE, START_LOCATION, TELEPORT_LOCATIONS, WORLD_DATA_RADIUS } from '@/game/config';
 
 /**
@@ -124,7 +124,6 @@ describe('feature flags', () => {
   it('pins the deliberate off state so turning one on is a reviewed one-line change', () => {
     // features.ts: off, but kept wired and tested so re-enabling is one line. If this
     // fails, someone flipped a flag — make it deliberate and update the HUD copy too.
-    expect(CAR_ENABLED).toBe(false);
     expect(HORSE_ENABLED).toBe(false);
     expect(CAMP_ENABLED).toBe(false);
   });

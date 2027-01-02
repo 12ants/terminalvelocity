@@ -6,8 +6,8 @@ import { lngLatToLocal, localToLngLat } from '../src/world/geo';
 import { gotoWorldReady } from './worldReady';
 
 const SHOT = process.env.TERMINALVELOCITY_E2E_SHOT;
-/** Mirrors gameplayConfig's CAR.alightSideOffset: a teleport sets the car on the point
- * and the pill this far to its side. */
+/** Mirrors gameplayConfig's BESIDE_OFFSET: a teleport sets the walker this far
+ * to the side of the point. */
 const TELEPORT_SIDE_OFFSET = 2.4;
 
 /**
@@ -34,7 +34,7 @@ test('the phone is found on Sergels torg, not owned from the start', async ({ pa
   await page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.sendBusAway());
   await expect.poll(async () => (await snapshot()).phase, { timeout: 300_000 }).toBe('hidden');
 
-  // Aimed so the pill, not the car, lands on the phone.
+  // Aimed so the walker, not the point, lands on the phone.
   const { heading } = (await snapshot()).person;
   const phone = lngLatToLocal(START_LOCATION, PHONE_PICKUP_LOCATION);
   const target = localToLngLat(START_LOCATION, {

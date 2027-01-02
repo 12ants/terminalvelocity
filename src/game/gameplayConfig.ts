@@ -212,18 +212,9 @@ export const PERSON_FADE = {
   shadowFade: 0.85,
 } as const;
 
-/** Where the car sits relative to the bus stop, and where the pill lands relative to a
- * vehicle when alighting. */
-export const CAR = {
-  /** Where the car is waiting, relative to the point the bus set the player down: far
-   * enough up the road to read as "parked over there", close enough to be in frame from
-   * the stop. */
-  pickupForward: 22,
-  pickupSide: 3,
-  /** Distance from the vehicle the pill is set down at when alighting. Doors on the
-   * right of travel, since this world drives on the right. */
-  alightSideOffset: 2.4,
-} as const;
+/** Metres to a body's side that something is set down at beside it: the horse called to a
+ * walker, and a walker put beside the point a teleport asked for. */
+export const BESIDE_OFFSET = 2.4;
 
 /** Bus stop placement and lane positioning. */
 export const BUS = {
@@ -268,19 +259,15 @@ export const HORSE = {
   /** How fast heading turns at speed, radians/second — a horse steers by leaning and
    * does not pivot in place, so turn rate is deliberately modest next to the car's. */
   turnRateRadPerS: 1.4,
-  /** How close the player must be to mount, in metres — the same order of magnitude as
-   * the car's enter-prompt proximity in terminalVelocityRuntime.tsx. Measured from the horse's middle,
+  /** How close the player must be to mount, in metres. Measured from the horse's middle,
    * and far enough that MOUNT comes up as a walker arrives at the horse rather than once
    * they are pressed against it. */
   mountRangeMeters: 4,
-  /** Where the horse is tied up relative to the bus stop, same convention as
-   * CAR.pickupForward/pickupSide (see beginAutomaticAlight in terminalVelocityRuntime.tsx) — a
-   * different spot from the car's so the two don't overlap once the car is re-enabled. */
+  /** Where the horse is tied up relative to the bus stop, metres ahead and to its right
+   * (see beginAutomaticAlight in terminalVelocityRuntime.tsx). */
   pickupForward: 14,
   pickupSide: -5,
-  /** Distance from the horse the rider is set down at on dismount. Smaller than the
-   * car's alightSideOffset — stepping off a horse is a shorter move than getting out of
-   * a car door. */
+  /** Distance from the horse the rider is set down at on dismount. */
   dismountSideOffset: 1.4,
 } as const;
 

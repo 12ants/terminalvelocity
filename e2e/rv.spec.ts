@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { START_LOCATION } from '../src/game/config';
 import { localToLngLat } from '../src/world/geo';
-import { CAR } from '../src/game/gameplayConfig';
+import { BESIDE_OFFSET } from '../src/game/gameplayConfig';
 
 const snapshot = (page: Page) => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
 const camper = async (page: Page) => (await snapshot(page)).vehicles!.find((vehicle) => vehicle.kind === 'rv')!;
@@ -57,8 +57,8 @@ test('the RV is stepped into, lived in, climbed, driven and stepped out of', asy
   const before = await snapshot(page);
   const [doorX, , doorZ] = (await camper(page)).camper!.door;
   const beside = localToLngLat(START_LOCATION, {
-    x: doorX + Math.cos(before.person.heading) * CAR.alightSideOffset,
-    z: doorZ - Math.sin(before.person.heading) * CAR.alightSideOffset,
+    x: doorX + Math.cos(before.person.heading) * BESIDE_OFFSET,
+    z: doorZ - Math.sin(before.person.heading) * BESIDE_OFFSET,
   });
   await page.evaluate(({ lng, lat }) => window.__TERMINALVELOCITY_BUS_RIDER__!.teleport(lng, lat), beside);
 

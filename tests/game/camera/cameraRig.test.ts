@@ -99,7 +99,6 @@ describe('resolveCameraSubject', () => {
     personHeading: 0,
     blobHeading: 0,
     horseHeading: 0,
-    carHeading: 0,
   };
   const subject = (patch: Partial<CameraSubjectInput>) => resolveCameraSubject({ ...base, ...patch });
 
@@ -187,10 +186,11 @@ describe('resolveCameraSubject', () => {
       .toMatchObject({ kind: 'blob', heading: 0.4, rig: FOOT_RIG });
     expect(subject({ mode: 'horse', busPhase: 'hidden', horseHeading: 0.5 }))
       .toMatchObject({ kind: 'horse', heading: 0.5, rig: HORSE_RIG });
-    expect(subject({ mode: 'car', busPhase: 'hidden', carHeading: 0.6 }))
-      .toMatchObject({ kind: 'car', heading: 0.6, rig: VEHICLE_RIG });
+    // Nobody placed yet: the start itself.
+    expect(subject({ mode: 'unplaced', busPhase: 'hidden' }))
+      .toMatchObject({ kind: 'unplaced', heading: 0, rig: VEHICLE_RIG });
     // No bus to ride: there is nothing aboard to frame.
-    expect(subject({ busPresent: false }).kind).toBe('car');
+    expect(subject({ busPresent: false }).kind).toBe('unplaced');
   });
 });
 
