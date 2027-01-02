@@ -349,7 +349,7 @@ export function TouchControls({
       {weapon ? WEAPONS[weapon].label : 'ARM'}
     </button>
   ) : null;
-  const scopeButton = armed && !aboard && onScope && scopeFov(weapon) !== null ? (
+  const scopeButton = armed && onScope && scopeFov(weapon) !== null ? (
     <button type="button" className="touch-button" aria-label="Scope" aria-pressed={scoped} onClick={onScope}>
       SCOPE
     </button>
