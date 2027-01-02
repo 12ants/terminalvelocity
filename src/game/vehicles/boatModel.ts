@@ -558,6 +558,9 @@ export function poseOars(scene: THREE.Object3D, model: BoatModel, paint: number,
   }
 }
 
+/** How high a seat has to be over the sole for a sitter's boots to stand on it, metres. */
+const CHAIR_HEIGHT = 0.36;
+
 /** What boarding, the lamps and the physics need to know of a boat, from its numbers. */
 export function boatMetadata(model: BoatModel): GtaVehicleMetadata {
   const { length, beam, freeboard, draft, sole, seat } = model;
@@ -573,6 +576,8 @@ export function boatMetadata(model: BoatModel): GtaVehicleMetadata {
   return {
     seats: [{
       name: 'helm', driver: true, door: null,
+      // On a thwart this low, legs hung as from a chair go through the bottom boards.
+      ...(seat.y - sole < CHAIR_HEIGHT ? { footwell: { floor: sole } } : null),
       position: new THREE.Vector3(seat.x, seat.y, seat.z), quaternion: sat.clone(),
       // Boarded over whichever side is nearer: moored, only one of them is by the quay.
       entrances: boarded.along.flatMap((z) => [1, -1].map((side) => ({

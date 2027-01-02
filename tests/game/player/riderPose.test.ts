@@ -5,7 +5,7 @@ import {
   carryPose, dismountingPose, mirrorPose, MOUNT_STAND, mountingPose, ridingPose, SEATED, SEAT_HEIGHT, STANDING,
   type RiderPose, type RidingInput,
 } from '@/game/player/riderPose';
-import { createRiderRig, solveLimb } from '@/game/player/riderRig';
+import { createRiderRig, solveLimb, stretchedFoot } from '@/game/player/riderRig';
 
 const still: RidingInput = { speed: 0, phase: 0, turning: 0, aiming: 0, aimYaw: 0, aimPitch: 0, swing: null };
 const points = (pose: RiderPose) => [pose.hips, pose.handL, pose.handR, pose.footL, pose.footR];
@@ -47,6 +47,19 @@ describe('getting on and off', () => {
     expect(off.hips.x).toBe(-near.hips.x);
     expect(off.footR.y).toBe(near.footL.y);
     expect(mirrorPose(off)).toEqual(near);
+  });
+});
+
+describe('a seat close to the floor', () => {
+  it('stretches the legs ahead so the heels rest on the floor, and leaves feet that clear it alone', () => {
+    const hip = { x: 0.1, y: 0.1, z: 0 };
+    const hanging = { x: 0.12, y: -0.35, z: 0.3 };
+    const foot = stretchedFoot(hip, hanging, 0.8, -0.15)!;
+    expect(foot.y).toBeGreaterThan(-0.15);
+    expect(foot.z).toBeGreaterThan(hanging.z);
+    expect(Math.hypot(foot.y - hip.y, foot.z - hip.z)).toBeLessThan(0.8);
+    expect(stretchedFoot(hip, hanging, 0.8, -0.15, 0.4)!.z).toBe(0.4);
+    expect(stretchedFoot(hip, hanging, 0.8, -0.4)).toBeNull();
   });
 });
 

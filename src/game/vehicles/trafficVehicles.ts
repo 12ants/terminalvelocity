@@ -314,6 +314,8 @@ export const TRAFFIC_WHEEL_RADIUS = 0.34;
 const HULL_CLEARANCE = 0.18;
 /** How far the authored cars' collision floor is raised off their sills, metres. */
 const SILL_LIFT = 0.2;
+/** How far over the sills an authored car's floor is, metres: clear of the body's lower edge. */
+const FLOOR_OVER_SILL = 0.03;
 
 /** How far the seated walker's head rises over the seat, metres: measured on the diver (the
  * default body, every body is scaled to the same 1.75 m) in the driving pose, 1.0 m. */
@@ -347,6 +349,7 @@ function prepareAuthoredScene(root: THREE.Object3D): PreparedTrafficScene {
   // nose met every bank and kerb before the wheels had begun to climb it.
   const [body] = metadata.colliders;
   if (body?.shape.kind === 'box') {
+    for (const seat of metadata.seats) seat.footwell = { floor: body.offset.y - body.shape.halfExtents.y + FLOOR_OVER_SILL };
     body.shape.halfExtents.y -= SILL_LIFT / 2;
     body.offset.y += SILL_LIFT / 2;
   }

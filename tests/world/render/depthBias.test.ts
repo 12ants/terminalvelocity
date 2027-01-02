@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import {
+  applyStandingPull,
   DEPTH_BIAS,
   GROUND_SURFACE_PULL,
   applyLogDepthBias,
@@ -70,6 +71,17 @@ describe('log depth bias', () => {
     const shader = { vertexShader: '#include <logdepthbuf_vertex>' } as THREE.WebGLProgramParametersWithUniforms;
     front.onBeforeCompile(shader, null as never);
     expect(shader.vertexShader).toContain('vFragDepth *=');
+  });
+
+  it('pulls a standing body only while it is grounded', () => {
+    // Aboard a car the same pull drew the driver through the door and the roof.
+    const grounded = { value: 1 };
+    const material = new THREE.MeshStandardMaterial();
+    applyStandingPull(new THREE.Mesh(new THREE.BufferGeometry(), material), material, grounded);
+    const shader = { vertexShader: '#include <logdepthbuf_vertex>', uniforms: {} } as THREE.WebGLProgramParametersWithUniforms;
+    material.onBeforeCompile(shader, null as never);
+    expect(shader.uniforms.uStandingGrounded).toBe(grounded);
+    expect(shader.vertexShader).toContain('if ( uStandingGrounded > 0.5 &&');
   });
 
   it('keeps every bias small enough to separate without visibly floating', () => {

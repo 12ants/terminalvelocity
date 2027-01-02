@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { createVehicleInteraction, DRIVER_ENTRANCE_REACH, stepVehicleInteraction, requestVehicleExit, nearestDriverEntrance, vehiclePointVelocity, occupantWorldPose } from '@/game/vehicles/gtaVehicleInteraction';
+import { createVehicleInteraction, DRIVER_ENTRANCE_REACH, seatedShare, stepVehicleInteraction, type VehicleInteraction, requestVehicleExit, nearestDriverEntrance, vehiclePointVelocity, occupantWorldPose } from '@/game/vehicles/gtaVehicleInteraction';
 import { MOVEMENT } from '@/game/gameplayConfig';
 import { readGtaVehicleMetadata } from '@/game/vehicles/gtaVehicleModel';
 import { createDoorState, stepDoor } from '@/game/vehicles/gtaVehicleDoors';
@@ -84,6 +84,18 @@ describe('vehicle interaction', () => {
     for (let i = 0; i < 120; i++) stepDoor(state, 0, 1 / 60, -30);
     expect(state.opening).toBe(0);
     expect(door.node.quaternion.angleTo(door.closedRotation)).toBeLessThan(1e-6);
+  });
+});
+
+describe('seatedShare', () => {
+  it('goes from standing to sat as the body gets in, and back as it gets out', () => {
+    const at = (phase: VehicleInteraction['phase'], elapsed: number) => seatedShare({ phase, elapsed, clip: 'idle', duration: () => 2 });
+    expect(at('opening', 1)).toBe(0);
+    expect(at('entering', 1)).toBe(0.5);
+    expect(at('closingInside', 1)).toBe(1);
+    expect(at('driving', 0)).toBe(1);
+    expect(at('exiting', 1.5)).toBe(0.25);
+    expect(at('closingOutside', 0)).toBe(0);
   });
 });
 

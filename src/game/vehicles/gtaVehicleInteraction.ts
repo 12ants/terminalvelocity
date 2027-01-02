@@ -55,6 +55,17 @@ export function vehiclePointVelocity(body: VehiclePose & { linearVelocity: THREE
   return body.angularVelocity.clone().cross(point.clone().sub(body.position)).add(body.linearVelocity);
 }
 
+/** How far into the seat the body is, 0 standing to 1 sat: what its legs fold up by, for a
+ * vehicle with its floor close under the seat (GtaSeat.footwell). */
+export function seatedShare(state: Pick<VehicleInteraction, 'phase' | 'elapsed' | 'duration' | 'clip'>): number {
+  switch (state.phase) {
+    case 'closingInside': case 'driving': return 1;
+    case 'entering': return Math.min(1, state.elapsed / state.duration(state.clip));
+    case 'exiting': return Math.max(0, 1 - state.elapsed / state.duration(state.clip));
+    default: return 0;
+  }
+}
+
 function clipFor(state: VehicleInteraction, phase: VehiclePhase): BoxmanClip {
   switch (phase) {
     case 'opening': return `open_door_standing_${state.side}`;
