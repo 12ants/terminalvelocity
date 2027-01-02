@@ -24,9 +24,10 @@ import { applyImpulse, createBody, updateBodyDerived, type RigidBody } from '@/p
 import { resolveCharacterMovement } from '@/physics/characterController';
 import { collideBodies, type Manifold } from '@/physics/collision';
 import {
-  aabbOverlaps, bodyCategory, collider, sphere, CATEGORY_BUILDINGS, CATEGORY_BUS, CATEGORY_CAR, CATEGORY_PROPS,
+  aabbOverlaps, bodyCategory, collider, sphere, CATEGORY_ALL, CATEGORY_BUILDINGS, CATEGORY_BUS, CATEGORY_CAR, CATEGORY_PROPS,
   CATEGORY_TRAINS,
 } from '@/physics/types';
+import { raycastBody } from '@/physics/raycast';
 import type { PhysicsWorld } from '@/physics/world';
 import type { PropKind } from '@/world/props/propProfiles';
 import type { GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
@@ -50,6 +51,9 @@ import {
   takeInHand, toggleScope, tryAttack, WEAPON_ORDER, WEAPONS, type AimTarget, type GunWeapon, type LauncherWeapon,
   type MeleeWeapon, type RangedWeapon, type ThrownWeapon, type WeaponKind, type WeaponState,
 } from './weapons';
+import { createHordeField, SURFACE, type SurfaceProbe } from './horde/hordeField';
+import { createHorde, HORDE, type Horde } from './horde/hordeMind';
+import { createHordeModels } from './horde/hordeModels';
 import {
   blastShare, landingPoint, stepProjectile, THROW_LOFT, throwSpeed, type FlightCast, type Projectile,
 } from './explosives';
@@ -130,6 +134,9 @@ export interface CombatTickInput {
   armed: boolean;
   trigger: boolean;
   enemiesOn: boolean;
+  /** The zombie horde (horde/hordeMind.ts), which comes whatever the hour and whether or not
+   * the other enemies do. Absent is off. */
+  hordeOn?: boolean;
   /** 0 by day to 1 at night (timeOfDay.ts's nightFactor). Absent is day. */
   night?: number;
   /** Walker's current stamina, read by boredom aura and boss wails. */
@@ -166,6 +173,9 @@ export interface CombatReading {
   hp: number;
   maxHp: number;
   enemiesOn: boolean;
+  hordeOn: boolean;
+  /** The horde left out: a number that changes forty times a second would have the whole HUD
+   * drawn again as often. */
   enemies: number;
   kills: number;
   destroyed: number;
@@ -176,7 +186,7 @@ export interface CombatReading {
 }
 
 export function combatReadingChanged(a: CombatReading | null, b: CombatReading): boolean {
-  return !a || a.weapon !== b.weapon || a.hp !== b.hp || a.maxHp !== b.maxHp || a.enemiesOn !== b.enemiesOn
+  return !a || a.weapon !== b.weapon || a.hp !== b.hp || a.maxHp !== b.maxHp || a.enemiesOn !== b.enemiesOn || a.hordeOn !== b.hordeOn
     || a.enemies !== b.enemies || a.kills !== b.kills || a.destroyed !== b.destroyed || a.ammo !== b.ammo
     || a.scoped !== b.scoped;
 }
@@ -187,6 +197,7 @@ export interface CombatSystem {
   readonly health: PlayerHealth;
   readonly director: EnemyDirector;
   readonly ledger: DamageLedger;
+  readonly horde: Horde;
   /** What the last shot or swing landed on, for the debug bridge: a body's id, 'enemy',
    * or null for nothing within range. */
   lastHit(): { what: string | null; distance: number; pitch: number } | null;
@@ -213,7 +224,7 @@ export interface CombatSystem {
   /** Draws the enemies and effects at `now`, and the weapon in hand if `armed`. The
    * reticle needs the camera, to face it and to hold its size on screen. */
   draw(now: number, armed: boolean, camera: THREE.Camera): void;
-  reading(enemiesOn: boolean): CombatReading;
+  reading(enemiesOn: boolean, hordeOn?: boolean): CombatReading;
   /** An enemy on the ground at (x, z), for the debug bridge. */
   spawnEnemyAt(x: number, z: number, faceX: number, faceZ: number, now: number, kind?: EnemyKind): Enemy;
   /** Every enemy gone, as switching them off does. */
@@ -269,6 +280,8 @@ const NO_SOUNDS: CombatSound[] = [];
 const NOTHING_PICKED: readonly ItemStack[] = [];
 /** Chance an enemy leaves ammunition where it dies. */
 const DROP_CHANCE = 0.35;
+/** The same for one of the horde, who die by the dozen. */
+const HORDE_DROP_CHANCE = 0.15;
 /** What it leaves, out of 1 between them: the fewest, and how many more it may be. */
 const DROPS: ReadonlyArray<{ share: number; item: ItemId; least: number; extra: number }> = [
   { share: 0.35, item: 'pistol-rounds', least: 6, extra: 7 },
@@ -285,6 +298,16 @@ const FULL_HAUNT_WAIT = 1;
 /** A zombie near enough to be heard, metres, and the seconds between one groan and the next. */
 const GROAN_RANGE = 18;
 const GROAN_EVERY: readonly [number, number] = [4, 9];
+/** And with the horde near. */
+const HORDE_GROAN_EVERY: readonly [number, number] = [0.5, 1.3];
+/** Radius of the vehicle the horde is after, metres, and its share of speed lost to each of
+ * them it runs down: a few are nothing, a street full of them stops it. */
+const RIDE_RADIUS = 1.5;
+const HORDE_DRAG = 0.985;
+/** What the horde goes round or up, and how far over the player's feet something has to hang
+ * to be passed under: a bridge, a shop's awning. */
+const HORDE_SOLIDS = CATEGORY_BUILDINGS | CATEGORY_PROPS | CATEGORY_CAR;
+const HORDE_HEADROOM = 2.5;
 /** What the others are heard by as they start for the walker. */
 const RUSH_SOUND = { stalker: 'shriek', wolf: 'growl', hazmat: 'breath' } as const;
 /** Seconds ammunition lies before it is gone, and how many lie at once. */
@@ -319,6 +342,10 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   const health = createPlayerHealth();
   const director = createEnemyDirector();
   const ledger = createDamageLedger();
+  const field = createHordeField();
+  const horde = createHorde(field);
+  const hordeModels = createHordeModels();
+  models.group.add(hordeModels.group);
 
   // The walker's own collision against buildings and street furniture, at each enemy's radius,
   // so an enemy is held by what holds the walker; and by vehicles, which the walker shoves
@@ -355,10 +382,10 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   };
   /** The tick's random source, for what an enemy drops: the tick's input carries it. */
   let random: () => number = Math.random;
-  const hitEnemy = (enemy: Enemy, damage: number, dirX: number, dirZ: number, knockback: number, now: number) => {
+  const hitEnemy = (enemy: Enemy, damage: number, dirX: number, dirZ: number, knockback: number, now: number, dropChance = DROP_CHANCE) => {
     const killed = damageEnemy(director, enemy, damage, dirX, dirZ, knockback, now);
     heard.add(killed ? 'kill' : 'hit');
-    if (killed && random() < DROP_CHANCE) {
+    if (killed && random() < dropChance) {
       const stacks: ItemStack[] = [enemy.kind === 'wolf' ? { item: 'meat', count: 1 } : drop()];
       pickups.push({ x: enemy.x, y: enemy.y, z: enemy.z, stacks, droppedAt: now, refused: false });
       if (pickups.length > MAX_PICKUPS) pickups.shift();
@@ -434,7 +461,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
    * along the vehicle's way. The count of those it killed. */
   const runOver = (now: number): number => {
     // The scan below walks every body in the world; with no enemy up there is nothing to find.
-    if (aliveCount(director) === 0) return 0;
+    if (aliveCount(director) === 0 && horde.zombies.length === 0) return 0;
     movers.length = 0;
     for (const body of world.physics.bodies()) {
       if ((bodyCategory(body.userData) & VEHICLE_CATEGORIES) === 0) continue;
@@ -462,6 +489,30 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
         }
         hitEnemy(enemy, enemy.hp, velocity.x, velocity.z, Math.hypot(velocity.x, velocity.z) * RUN_OVER_THROW, now);
         centre.set(enemy.x, enemy.y + spec.hitCenterY, enemy.z);
+        models.addPuff(centre, PUFF_ENEMY, now);
+        killed += 1;
+        break;
+      }
+    }
+    for (const zombie of horde.zombies) {
+      if (!isAlive(zombie)) continue;
+      const { radius } = ENEMY_SPECS.zombie;
+      for (const body of movers) {
+        // By the numbers first: there are hundreds, and all but a few are nowhere near.
+        const { min, max } = body.aabb;
+        if (zombie.x + radius < min.x || zombie.x - radius > max.x || zombie.z + radius < min.z || zombie.z - radius > max.z
+          || zombie.y > max.y || zombie.y + radius * 2 < min.y) continue;
+        const probe = probes.zombie;
+        probe.position.set(zombie.x, zombie.y, zombie.z);
+        updateBodyDerived(probe);
+        contacts.length = 0;
+        collideBodies(probe, body, contacts);
+        if (!contacts.some((manifold) => manifold.points.some((point) => point.penetration > 0))) continue;
+        const velocity = body.linearVelocity;
+        hitEnemy(zombie, zombie.hp, velocity.x, velocity.z, Math.hypot(velocity.x, velocity.z) * RUN_OVER_THROW, now, HORDE_DROP_CHANCE);
+        if (bodyCategory(body.userData) === CATEGORY_CAR) velocity.multiplyScalar(HORDE_DRAG);
+        heard.add('thud');
+        centre.set(zombie.x, zombie.y + ENEMY_SPECS.zombie.hitCenterY, zombie.z);
         models.addPuff(centre, PUFF_ENEMY, now);
         killed += 1;
         break;
@@ -511,6 +562,68 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     nextGroanAt = now + GROAN_EVERY[0] + random() * (GROAN_EVERY[1] - GROAN_EVERY[0]);
   };
 
+  // --- The horde (horde/). What it asks of the world is the top of each square metre, and that
+  // is one ray at most for each thing standing in it. ---------------------------------------
+  const column = { min: new THREE.Vector3(), max: new THREE.Vector3() };
+  const above = new THREE.Vector3();
+  const probeSurface: SurfaceProbe = (x, z, near, out) => {
+    const ground = world.groundAt(x, z, near + HORDE_HEADROOM);
+    out.height = ground;
+    out.kind = world.canSpawnAt(x, z) ? SURFACE.ground : SURFACE.water;
+    column.min.set(x, ground + 0.2, z);
+    column.max.set(x, Infinity, z);
+    const ride = world.driven?.() ?? null;
+    for (const body of world.physics.bodiesWithin(column)) {
+      const category = bodyCategory(body.userData);
+      if ((category & HORDE_SOLIDS) === 0 || category === CATEGORY_ALL || body === ride) continue;
+      // Of what moves, only vehicles: a lamp post rolling in the road is stepped over.
+      if (body.type !== 'static' && category !== CATEGORY_CAR) continue;
+      const { min, max } = body.aabb;
+      if (max.y <= out.height || min.y > Math.max(ground, near) + HORDE_HEADROOM) continue;
+      above.set(x, max.y + 0.01, z);
+      const top = raycastBody(above, DOWN, max.y - min.y + 0.02, body);
+      if (!top || top.point.y <= out.height) continue;
+      out.height = top.point.y;
+      out.kind = SURFACE.raised;
+    }
+  };
+  let nextHordeGroanAt = 0;
+  /** Moves the horde a tick on: the damage it does the player. */
+  const stepHorde = (input: CombatTickInput): number => {
+    const { now, dt, position } = input;
+    if (!input.hordeOn) {
+      if (horde.zombies.length > 0 || field.active()) {
+        horde.clear(now);
+        field.reset();
+      }
+      return 0;
+    }
+    const ride = input.onFoot ? null : world.driven?.() ?? null;
+    field.update(position.x, position.z, position.y, now, probeSurface);
+    const reached = horde.step({
+      target: {
+        x: position.x, y: position.y, z: position.z,
+        radius: ride ? RIDE_RADIUS : input.mounted ? MOUNTED_RADIUS : WALKER_RADIUS,
+        facing: input.viewYaw ?? input.aimYaw,
+      },
+      now, dt, random: input.random,
+      // Not round a bus or a train, which the player cannot fight from or steer.
+      spawning: input.onFoot || ride !== null,
+      canHit: input.onFoot || (ride !== null && ride.linearVelocity.length() < HORDE.vehicleSpeed),
+    });
+    if (now >= nextHordeGroanAt && horde.zombies.some((zombie) => isAlive(zombie)
+      && Math.abs(zombie.x - position.x) < GROAN_RANGE && Math.abs(zombie.z - position.z) < GROAN_RANGE)) {
+      heard.add('groan');
+      nextHordeGroanAt = now + HORDE_GROAN_EVERY[0] + input.random() * (HORDE_GROAN_EVERY[1] - HORDE_GROAN_EVERY[0]);
+    }
+    if (reached === 0) return 0;
+    if (!ride) return reached * HORDE.damage;
+    heard.add('thud');
+    const vehicle = world.vehicles().find(({ body }) => body === ride);
+    if (vehicle) damageVehicle(vehicle, reached * HORDE.vehicleDamage);
+    return 0;
+  };
+
   const origin = new THREE.Vector3();
   const direction = new THREE.Vector3();
   const end = new THREE.Vector3();
@@ -518,15 +631,28 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   const impulse = new THREE.Vector3();
   const centre = new THREE.Vector3();
 
+  // The same arrays and marks each time: with a horde up they are three hundred long, and
+  // asked for thirty times a second by the reticle alone.
+  const upright: Enemy[] = [];
+  const marksOfUpright: AimTarget[] = [];
+  const spareMarks: AimTarget[] = [];
   const enemyTargets = (): { targets: AimTarget[]; enemies: Enemy[] } => {
-    const enemies = director.enemies.filter(isAlive);
-    return {
-      enemies,
-      targets: enemies.map((enemy) => {
-        const spec = ENEMY_SPECS[enemy.kind];
-        return { x: enemy.x, y: enemy.y + spec.hitCenterY, z: enemy.z, radius: spec.radius };
-      }),
+    upright.length = 0;
+    marksOfUpright.length = 0;
+    const mark = (enemy: Enemy) => {
+      if (!isAlive(enemy)) return;
+      const spec = ENEMY_SPECS[enemy.kind];
+      const target = spareMarks[upright.length] ??= { x: 0, y: 0, z: 0, radius: 0 };
+      target.x = enemy.x;
+      target.y = enemy.y + spec.hitCenterY;
+      target.z = enemy.z;
+      target.radius = spec.radius;
+      upright.push(enemy);
+      marksOfUpright.push(target);
     };
+    for (const enemy of director.enemies) mark(enemy);
+    for (const zombie of horde.zombies) mark(zombie);
+    return { enemies: upright, targets: marksOfUpright };
   };
 
   /** Distance along a unit ray to where it enters a sphere, or null. */
@@ -939,12 +1065,37 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     reticleState.locked = target !== null;
   };
 
+  const damageVehicle = (vehicle: CombatVehicle, damage: number): boolean => {
+    if (vehicle.wrecked || !(damage > 0)) return false;
+    if (ledger.hit(vehicle.id, VEHICLE_HEALTH[vehicle.kind], damage) !== 'destroyed') return false;
+    world.wreck(vehicle);
+    // Heard with the next tick's sounds: this lands between ticks, after the last one's
+    // were handed over.
+    pendingSounds.add('wreck');
+    impulse.set(0, vehicle.body.mass * WRECK_LIFT, 0);
+    applyImpulse(vehicle.body, impulse, vehicle.body.position);
+    return true;
+  };
+
+  /** Takes `damage` off the walker: whether that knocked them down, which sends everyone off. */
+  const hurt = (damage: number, now: number): boolean => {
+    if (!hurtPlayer(health, damage, now)) {
+      heard.add('hurt');
+      return false;
+    }
+    heard.add('down');
+    clearEnemies(director, now, PLAYER_HEALTH.downedPause);
+    horde.clear(now, PLAYER_HEALTH.downedPause);
+    return true;
+  };
+
   return {
     models,
     weapon,
     health,
     director,
     ledger,
+    horde,
     lastHit: () => last,
     selectWeapon(kind) {
       if (!world.hasWeapon(kind)) return false;
@@ -965,17 +1116,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     receive(damage) {
       if (damage > 0) incoming += damage;
     },
-    damageVehicle(vehicle, damage) {
-      if (vehicle.wrecked || !(damage > 0)) return false;
-      if (ledger.hit(vehicle.id, VEHICLE_HEALTH[vehicle.kind], damage) !== 'destroyed') return false;
-      world.wreck(vehicle);
-      // Heard with the next tick's sounds: this lands between ticks, after the last one's
-      // were handed over.
-      pendingSounds.add('wreck');
-      impulse.set(0, vehicle.body.mass * WRECK_LIFT, 0);
-      applyImpulse(vehicle.body, impulse, vehicle.body.position);
-      return true;
-    },
+    damageVehicle,
 
     tick(input) {
       const { now, dt } = input;
@@ -985,19 +1126,16 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       for (const sound of pendingSounds) heard.add(sound);
       pendingSounds.clear();
       if (incoming > 0) {
-        if (hurtPlayer(health, incoming, now)) {
-          downed = true;
-          heard.add('down');
-          clearEnemies(director, now, PLAYER_HEALTH.downedPause);
-        } else {
-          heard.add('hurt');
-        }
+        downed = hurt(incoming, now);
         incoming = 0;
       }
       random = input.random;
       // A weapon put down from the inventory is out of the hand before it can be used.
       if (weapon.drawn && !world.hasWeapon(weapon.drawn)) takeInHand(weapon, null);
       if (!input.armed) weapon.scoped = false;
+      // Checked before anyone moves so a fast car that moved into an enemy during the last
+      // physics tick runs it over instead of the character controller pushing it clear first.
+      runOver(now);
       if (!input.enemiesOn) {
         if (director.enemies.length > 0) clearEnemies(director, now);
       } else {
@@ -1023,9 +1161,6 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
             }
           }
         }
-        // Checked before stepEnemies so a fast car that moved into an enemy during the last
-        // physics tick runs it over instead of the character controller pushing it clear first.
-        runOver(now);
         if ((input.night ?? 0) < NIGHT.goes) endNight(director, now);
         else if (isNight) endDay(director);
         const damage = stepEnemies(director, {
@@ -1050,17 +1185,11 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
           heard.add('wail');
           nextWailAt = now + 1.1;
         }
-        if (input.onFoot && damage > 0) {
-          if (hurtPlayer(health, damage, now)) {
-            downed = true;
-            heard.add('down');
-            clearEnemies(director, now, PLAYER_HEALTH.downedPause);
-          } else {
-            heard.add('hurt');
-          }
-        }
+        if (input.onFoot && damage > 0) downed = hurt(damage, now) || downed;
         pruneEnemies(director, now, input.position.x, input.position.z);
       }
+      const mauled = stepHorde(input);
+      if (mauled > 0) downed = hurt(mauled, now) || downed;
       runOverQuarry(now);
       stepPlayerHealth(health, now, dt);
       flyProjectiles(input);
@@ -1105,6 +1234,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
 
     draw(now, armed, camera) {
       models.drawEnemies(director.enemies, now);
+      hordeModels.draw(horde.zombies, now, camera);
       // The last grenade is out of the inventory before the tick that empties the hand.
       const loaded = weapon.drawn !== null && world.rounds(weapon.drawn) !== 0;
       models.drawWeapon(armed ? weapon.drawn : null, now, weapon.lastAttackAt, loaded);
@@ -1114,12 +1244,13 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       models.drawReticle(armed && reticleState.visible ? reticleState.point : null, reticleState.locked ? AIM_LOCK_COLOUR : null, camera);
     },
 
-    reading(enemiesOn) {
+    reading(enemiesOn, hordeOn = false) {
       return {
         weapon: weapon.drawn,
         hp: Math.round(health.hp),
         maxHp: health.max,
         enemiesOn,
+        hordeOn,
         enemies: aliveCount(director),
         kills: director.kills,
         destroyed: ledger.destroyedCount(),
@@ -1137,6 +1268,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     },
 
     dispose() {
+      hordeModels.dispose();
       models.dispose();
     },
   };

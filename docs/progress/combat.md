@@ -15,6 +15,10 @@ Part of the [progress folder](README.md).
   walk their rounds by industry, railways and hospitals, and come on without a pause once they
   see the walker (`hazmatShape.ts`, `logs/2026-12-28-hazmat-men.md`). By day the dead and the
   stalkers fall and the rest leave (`logs/2026-12-27-zombies-stalkers-and-wolves.md`).
+- **The zombie horde** (2027-01-02), from the menu's Zombie horde button, at any hour: 300 that
+  find their way to the player, climb over each other and heap up against what is in the
+  way, onto roofs of about six metres. Three draws for all of them. `src/game/combat/horde/`,
+  [the log](../logs/2027-01-02-zombie-horde.md).
 - **The heavy weapons** (2026-12-28). The AK-47 fires for as long as it is held; the sniper rifle
   has a scope (Q, the right button, or SCOPE); a rocket goes off on what it meets and a grenade
   on its fuse (`explosives.ts`), hurting everything near that no building shelters, the one who

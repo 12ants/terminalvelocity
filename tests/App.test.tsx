@@ -144,6 +144,7 @@ const runtime = {
   toggleScope: vi.fn(),
   setTrigger: vi.fn(),
   setEnemies: vi.fn(),
+  setHorde: vi.fn(),
   toggleHeadlights: vi.fn(),
   setMultiplayer: vi.fn(),
   sendChat: vi.fn(() => true),
@@ -927,7 +928,7 @@ describe('App', () => {
     const menu = () => screen.queryByRole('navigation', { name: 'Game menu' });
     expect(within(menu()!).getAllByRole('button').map((entry) => entry.getAttribute('aria-label'))).toEqual([
       'Objectives', 'Map', 'Look for', 'Bus route', 'Random place', 'Travel to my location', 'Vehicles', 'Character', 'Inventory', 'Change camera, Chase',
-      'Weather & time', 'Radio', 'Inspect world', 'Multiplayer', 'Save & load', 'Settings', 'Dev tools',
+      'Zombie horde', 'Weather & time', 'Radio', 'Inspect world', 'Multiplayer', 'Save & load', 'Settings', 'Dev tools',
     ]);
     // The camera can be pressed on through its modes; what is done once takes the menu away.
     fireEvent.click(menuButton(/^Change camera/));
@@ -1740,6 +1741,17 @@ describe('App', () => {
     expect(runtime.setEnemies).toHaveBeenLastCalledWith(false);
   });
 
+  it('calls the zombie horde and sends it off with its button, and starts without it', () => {
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ quickMenu: ['horde'], revision: 4 }));
+    render(<App />);
+    act(() => { captured.onMode?.('foot'); });
+    expect(runtime.setHorde).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Zombie horde' }));
+    expect(runtime.setHorde).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Zombie horde, End horde' }));
+    expect(runtime.setHorde).toHaveBeenLastCalledWith(false);
+  });
+
   it('looks through the scope with Q or the right button, on foot only', () => {
     render(<App />);
     act(() => { captured.onMode?.('vehicle'); });
@@ -1755,7 +1767,7 @@ describe('App', () => {
   it('shows health and the weapon only while there is a fight', () => {
     render(<App />);
     const reading: CombatReading = {
-      weapon: null, hp: 100, maxHp: 100, enemiesOn: false, enemies: 0, kills: 0, destroyed: 0, ammo: null, scoped: false,
+      weapon: null, hp: 100, maxHp: 100, enemiesOn: false, hordeOn: false, enemies: 0, kills: 0, destroyed: 0, ammo: null, scoped: false,
     };
     act(() => { captured.onCombat?.(reading); });
     expect(screen.queryByRole('meter', { name: 'Health' })).toBeNull();

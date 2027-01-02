@@ -16,6 +16,8 @@ export interface TerminalVelocityCombatSnapshot extends CombatReading {
   enemyList: Array<{ id: number; kind: EnemyKind; x: number; z: number; hp: number; distance: number }>;
   /** Attacks made so far, with any weapon. */
   shots: number;
+  /** The zombie horde: how many are up, and how far off the ground the highest stands. */
+  horde: { alive: number; highest: number };
   /** What the last attack landed on (CombatSystem.lastHit). */
   lastHit: { what: string | null; distance: number; pitch: number } | null;
 }

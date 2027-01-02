@@ -1209,6 +1209,10 @@ export default function App({ newGame = false }: {
   useEffect(() => { runtimeRef.current?.setCharacter(settings.character); }, [settings.character]);
   const chooseCharacter = useCallback((character: CharacterId) => updateSettings({ character }), [updateSettings]);
   useEffect(() => { runtimeRef.current?.setEnemies(settings.enemies); }, [settings.enemies]);
+  /** The zombie horde. Of this session only, as the radio is: a game opened again to three
+   * hundred zombies is one its player may not know how to stop. */
+  const [horde, setHorde] = useState(false);
+  useEffect(() => { runtimeRef.current?.setHorde(horde); }, [horde]);
   const toggleEnemies = useCallback(() => {
     setSettings((current) => ({ ...current, enemies: !current.enemies }));
   }, []);
@@ -1688,6 +1692,7 @@ export default function App({ newGame = false }: {
     inventory: opens('inventory'),
     camera: { onPress: cycleCamera, detail: CAMERA_LABELS[cameraMode] },
     sky: opens('sky'),
+    horde: { onPress: () => setHorde((on) => !on), pressed: horde, detail: horde ? 'End horde' : undefined },
     radio: { ...opens('radio'), pressed: radioOn },
     inspect: { onPress: () => setInspectorEnabled((enabled) => !enabled), pressed: inspectorEnabled },
     multiplayer: { ...opens('multiplayer'), pressed: playersInRoom > 0, detail: playersInRoom ? `${playersInRoom} in room` : undefined },

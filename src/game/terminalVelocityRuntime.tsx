@@ -625,6 +625,8 @@ export interface TerminalVelocityRuntime {
   setTrigger(held: boolean): void;
   /** Whether enemies come for the walker (Settings, K). Off clears them. */
   setEnemies(on: boolean): void;
+  /** The zombie horde mode (combat/horde/), on or off. */
+  setHorde(on: boolean): void;
   /** Switches the currently driven or piloted vehicle's headlights off or on. */
   toggleHeadlights(): void;
   /** Uses what is in an inventory slot: eats or drinks a consumable, draws a weapon. */
@@ -1286,6 +1288,8 @@ interface RuntimeControl {
   trigger: boolean;
   /** See setEnemies. */
   enemies: boolean;
+  /** See setHorde. */
+  horde: boolean;
   /** Weapon changes asked for and not yet applied: the combat system is built with the
    * scene, a microtask after the runtime, and a key pressed before then still counts. */
   weaponRequests: Array<WeaponKind | 'cycle' | 'scope'>;
@@ -3434,7 +3438,8 @@ function WorldScene({
         const walker = personRef.current;
         if (!walker) return null;
         return {
-          ...combat.reading(controlRef.current.enemies),
+          ...combat.reading(controlRef.current.enemies, controlRef.current.horde),
+          horde: { alive: combat.horde.alive(), highest: combat.horde.highest() },
           shots: combat.weapon.shots,
           lastHit: combat.lastHit(),
           enemyList: combat.director.enemies.filter((enemy) => enemy.diedAt === null).map((enemy) => ({
@@ -7425,6 +7430,7 @@ function WorldScene({
             || onDeck || (standing && walkerCanFight(control.cameraMode, ball.active, personSwimRef.current.swimming, motion.climbing, approaching || scriptHolds)),
           trigger: control.trigger || input.attack,
           enemiesOn: control.enemies,
+          hordeOn: control.horde,
           night: nightFactorRef.current,
           stamina: staminaRef.current.current,
           grounded: motion.grounded,
@@ -8332,7 +8338,7 @@ function WorldScene({
       const armsFree = hands.weight <= 0 && person.visible;
       hands.armed = armsFree ? THREE.MathUtils.lerp(hands.armed, gripped ? 1 : 0, 1 - Math.exp(-dt / RIDER_AIM_TAU)) : 0;
       if (hands.armed > 0.01) boxmanRef.current?.reach(_grips.right, _grips.both ? _grips.left : null, hands.armed);
-      const reading = combat.reading(control.enemies);
+      const reading = combat.reading(control.enemies, control.horde);
       if (combatReadingChanged(combatReadingRef.current, reading)) {
         combatReadingRef.current = reading;
         callbacksRef.current.onCombat(reading);
@@ -9398,6 +9404,7 @@ export function createTerminalVelocityRuntime({
     trigger: false,
     touchLook: false,
     enemies: false,
+    horde: false,
     weaponRequests: [],
     inventoryRequests: [],
     refuelRequested: false,
@@ -9669,6 +9676,9 @@ export function createTerminalVelocityRuntime({
     },
     setEnemies(on) {
       control.enemies = on;
+    },
+    setHorde(on) {
+      control.horde = on;
     },
     toggleHeadlights() {
       sceneApi?.applyToggleHeadlights();

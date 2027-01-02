@@ -15,6 +15,9 @@ a `logs/` entry. Built in
 - **The night's enemies** (2026-12-27): their speeds, damage and numbers have not been tuned on
   a phone, nor their cost measured there; the hazmat man (2026-12-28) has the most corners. A stalker behind a wall still counts as seen. In a room
   each player meets their own.
+- **The zombie horde** (2027-01-02): its cost on a phone is not measured, and its size, speed and
+  damage are first guesses (`HORDE` in `horde/hordeMind.ts`). It passes through lamp posts and
+  other thin things, other players do not see it, and there are no waves or score.
 - **In a vehicle, enemies still chase but neither spawn nor hurt.** Getting into a car is
   the way out of a fight (and now a way to fight back), which may not be what a story
   wants.
