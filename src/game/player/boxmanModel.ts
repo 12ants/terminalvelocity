@@ -20,6 +20,7 @@ import { disposeModel } from '@/world/render/disposeModel';
 import { createFootPlant } from './footPlant';
 import { createRiderRig } from './riderRig';
 import type { Point, RiderPose } from './riderPose';
+import type { Footwell } from '@/game/vehicles/gtaVehicleModel';
 import { boxmanClipLoops, boxmanClipStands, boxmanFadeSeconds, type BoxmanClip } from './boxmanAnimation';
 
 export const BOXMAN_HEIGHT = 1.75;
@@ -42,6 +43,12 @@ export interface BoxmanModel {
   ride(pose: RiderPose, weight: number): void;
   /** Puts the hands on what is held (riderRig.ts's reach), over the clip, as `ride` does. */
   reach(right: Point, left: Point | null, weight: number): void;
+  /** Whether it stands on the ground outdoors, so the streets never cover its soles
+   * (applyStandingPull). Off for anyone aboard something, or they show through its walls. */
+  setGrounded(grounded: boolean): void;
+  /** Stretches a sitter's legs out ahead where their feet would go through the floor of
+   * `footwell`, over the clip, as `ride` does. `seatY` is the group's height in its frame. */
+  tuckLegs(footwell: Footwell, seatY: number, weight: number): void;
   dispose(): void;
 }
 
@@ -50,6 +57,7 @@ export function loadBoxmanModel(url: string = CHARACTERS[DEFAULT_CHARACTER].url)
     gltfLoader().load(url, (gltf) => {
       const character = gltf.scene;
       const materials = new Set<THREE.Material>();
+      const grounded = { value: 1 };
       character.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return;
         object.castShadow = true;
@@ -58,7 +66,7 @@ export function loadBoxmanModel(url: string = CHARACTERS[DEFAULT_CHARACTER].url)
         // out past: a sprinting arm would blink out at the edge of the view.
         object.frustumCulled = false;
         for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
-          if (!materials.has(material)) applyStandingPull(object, material);
+          if (!materials.has(material)) applyStandingPull(object, material, grounded);
           materials.add(material);
         }
       });
@@ -119,6 +127,12 @@ export function loadBoxmanModel(url: string = CHARACTERS[DEFAULT_CHARACTER].url)
         },
         reach(right, left, weight) {
           rider?.reach(right, left, weight);
+        },
+        setGrounded(on) {
+          grounded.value = on ? 1 : 0;
+        },
+        tuckLegs(footwell, seatY, weight) {
+          rider?.tuckLegs(footwell.floor - seatY, footwell.ahead ?? Infinity, weight);
         },
         dispose() {
           mixer.stopAllAction();

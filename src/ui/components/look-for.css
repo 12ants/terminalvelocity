@@ -44,5 +44,5 @@
   .look-for-bar button { min-width: 42px; min-height: 40px; }
 }
 @media (pointer: coarse) and (orientation: landscape) {
-  .world-panel.look-for-panel { left: 26%; right: 26%; max-height: calc(100dvh - 78px); }
+  .world-panel.look-for-panel { left: max(26%, 166px); right: 26%; max-height: calc(100dvh - 78px); }
 }

@@ -174,7 +174,7 @@ export function createGtaVehicle(kind: GtaVehicleKind, scene: THREE.Object3D, id
     const prepared = prepareRvScene(scene);
     ({ scene, metadata, camper } = prepared);
   } else {
-    metadata = readGtaVehicleMetadata(scene, scale);
+    metadata = readGtaVehicleMetadata(scene, scale, GTA_VEHICLES[kind].footwell);
     scene.scale.setScalar(scale);
   }
   return buildGtaVehicle(kind, scene, id, metadata, camper);
