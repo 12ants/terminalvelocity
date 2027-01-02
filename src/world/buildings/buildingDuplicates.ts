@@ -27,6 +27,7 @@
 import { pointInFootprint, ringBounds } from '@/world/geo';
 import { minAreaOrientedRect, polygonArea } from '@/world/orientedRect';
 import { insetRing } from '@/world/terrain/terrain';
+import type { Region } from '@/world/region';
 import type { WorldBuilding } from '@/world/types';
 import { markPartyEdgesJob } from './blockRoofs';
 
@@ -54,6 +55,16 @@ const SPIRE_MIN_HEIGHT = 34;
 const SPIRE_MIN_AREA = 36;
 /** Longest side over shortest. Tyska kyrkan's and Klara's towers are mapped 2.3 to 1. */
 const SPIRE_MAX_ASPECT = 2.4;
+/** Regions whose church towers end in a point. Elsewhere a slender tower is flats, a campanile
+ * or a minaret, none of them under a tall pyramid. */
+const SPIRE_REGIONS: ReadonlySet<Region> = new Set(['nordic', 'temperate', 'paris', 'alpine']);
+/** Away from Stockholm, taller than any church, or one of a cluster as high, is an office
+ * tower: Hong Kong, Dubai and Sydney were whole skylines of witches' hats. Ulm's is 161 m. */
+const SPIRE_MAX_HEIGHT = 162;
+const CLUSTER_RADIUS = 160;
+const CLUSTER_HEIGHT_SHARE = 0.6;
+/** One other as high may be its twin: Cologne's. */
+const CLUSTER_SIZE = 2;
 /** Share of the whole height that is spire. */
 const SPIRE_SHARE = 0.42;
 /** Of what stands over the building it rises from, the most that is spire: the rest is wall. */
@@ -120,8 +131,8 @@ function coverage(inner: Footprint, outer: Footprint): number {
  * copies the smaller footprint goes (the one a tile clipped), and of two equal ones the
  * later, so the result does not depend on anything but the input.
  */
-export function dropOverlappingBuildings(buildings: readonly WorldBuilding[]): WorldBuilding[] {
-  const job = dropOverlappingBuildingsJob(buildings);
+export function dropOverlappingBuildings(buildings: readonly WorldBuilding[], region: Region = 'nordic'): WorldBuilding[] {
+  const job = dropOverlappingBuildingsJob(buildings, region);
   let step = job.next();
   while (!step.done) step = job.next();
   return step.value;
@@ -137,7 +148,9 @@ const COVERAGE_TESTS_PER_YIELD = 48;
  * sliced normalize: run as one block on the main thread it was a dropped frame each time
  * a city-centre fetch landed.
  */
-export function* dropOverlappingBuildingsJob(buildings: readonly WorldBuilding[]): Generator<void, WorldBuilding[]> {
+export function* dropOverlappingBuildingsJob(
+  buildings: readonly WorldBuilding[], region: Region = 'nordic',
+): Generator<void, WorldBuilding[]> {
   const footprints: Footprint[] = [];
   let minX = Infinity;
   let minZ = Infinity;
@@ -218,10 +231,31 @@ export function* dropOverlappingBuildingsJob(buildings: readonly WorldBuilding[]
     return at !== index && appearance?.wallColor ? { id, height, properties, appearance } : undefined;
   };
   const slender: number[] = [];
-  footprints.forEach(({ building, area }, index) => {
+  const clustered = ({ building, minX: left, maxX: right, minZ: top, maxZ: bottom }: Footprint): boolean => {
+    const x = (left + right) / 2;
+    const z = (top + bottom) / 2;
+    const near = new Set<number>();
+    for (let r = row(z - CLUSTER_RADIUS); r <= row(z + CLUSTER_RADIUS); r += 1) {
+      for (let c = column(x - CLUSTER_RADIUS); c <= column(x + CLUSTER_RADIUS); c += 1) {
+        for (const index of cells.get(r * columns + c) ?? []) {
+          const other = footprints[index];
+          if (dropped[index] || other.building.height < building.height * CLUSTER_HEIGHT_SHARE) continue;
+          const dx = (other.minX + other.maxX) / 2 - x;
+          const dz = (other.minZ + other.maxZ) / 2 - z;
+          // A tower's own parts stand in its outline.
+          const own = Math.abs(dx) < (right - left) / 2 && Math.abs(dz) < (bottom - top) / 2;
+          if (!own && Math.hypot(dx, dz) <= CLUSTER_RADIUS) near.add(index);
+        }
+      }
+    }
+    return near.size >= CLUSTER_SIZE;
+  };
+  if (SPIRE_REGIONS.has(region)) footprints.forEach((footprint, index) => {
+    const { building, area } = footprint;
     if (dropped[index] || (building.minHeight ?? 0) > 0 || building.rings.length !== 1
       || building.height < SPIRE_MIN_HEIGHT || !(area >= SPIRE_MIN_AREA)
       || building.height < SPIRE_SLENDERNESS * Math.sqrt(area)) return;
+    if (region !== 'nordic' && (building.height > SPIRE_MAX_HEIGHT || clustered(footprint))) return;
     // Slender both ways: a thin slab is a screen or a lift shaft.
     const { halfWidth, halfDepth } = minAreaOrientedRect(building.rings[0]);
     if (Math.max(halfWidth, halfDepth) <= SPIRE_MAX_ASPECT * Math.min(halfWidth, halfDepth)) slender.push(index);

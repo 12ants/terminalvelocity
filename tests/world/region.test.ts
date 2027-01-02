@@ -9,7 +9,7 @@ import { generateTrees, mappedTrees, type TreeForm } from '@/world/terrain/veget
 import type { WorldArea, WorldBuilding, WorldObject } from '@/world/types';
 
 const REGIONS: Region[] = [
-  'nordic', 'temperate', 'alpine', 'mediterranean', 'desert', 'tropical', 'eastAsia', 'northAmerica',
+  'nordic', 'paris', 'temperate', 'alpine', 'mediterranean', 'desert', 'tropical', 'eastAsia', 'northAmerica',
 ];
 
 afterEach(() => setWorldRegion('nordic'));
@@ -29,7 +29,7 @@ describe('regionAt', () => {
     ['Nacka', 18.16, 59.31, 'nordic'], ['Visby', 18.29, 57.64, 'nordic'], ['Skåne', 13.45, 55.4, 'nordic'],
     ['Gothenburg', 11.97, 57.7, 'nordic'], ['Åre', 13.08, 63.4, 'nordic'], ['Strömstad', 11.17, 58.94, 'nordic'],
     ['Kiruna', 20.23, 67.86, 'nordic'], ['Haparanda', 24.1, 65.83, 'nordic'], ['Reykjavik', -21.9, 64.1, 'nordic'],
-    ['London', -0.12, 51.5, 'temperate'], ['Edinburgh', -3.19, 55.95, 'temperate'], ['Paris', 2.29, 48.86, 'temperate'],
+    ['London', -0.12, 51.5, 'temperate'], ['Edinburgh', -3.19, 55.95, 'temperate'], ['Paris', 2.29, 48.86, 'paris'],
     ['Berlin', 13.4, 52.52, 'temperate'], ['Sydney', 151.2, -33.87, 'temperate'],
     ['Zermatt', 7.75, 46.02, 'alpine'], ['Venice', 12.34, 45.44, 'mediterranean'], ['Santorini', 25.38, 36.46, 'mediterranean'],
     ['Barcelona', 2.17, 41.39, 'mediterranean'], ['Giza', 31.13, 29.98, 'desert'], ['Dubai', 55.27, 25.2, 'desert'],

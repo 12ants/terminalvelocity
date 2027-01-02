@@ -119,6 +119,12 @@ const REGIONAL_WALLS: Readonly<Record<Region, WallBands>> = {
     { '#D2C6AC': 0.28, '#DAD5C8': 0.2, '#9A5B45': 0.2, '#C4B08C': 0.16, '#7E5344': 0.08, '#B4B0A6': 0.08 },
     { '#A9A69E': 0.4, '#C2BEB4': 0.3, '#8F8B84': 0.15, '#A0705A': 0.15 },
   ),
+  // Limestone, cream to grey, and its plaster neighbours.
+  paris: wallBands(
+    { '#DDD3BC': 0.36, '#D3C7AC': 0.24, '#DAD5C8': 0.24, '#C9B493': 0.12, '#A9785F': 0.04 },
+    { '#D9CDB2': 0.36, '#CFC2A4': 0.26, '#DDD5C4': 0.24, '#C6BBA4': 0.12, '#B08A70': 0.02 },
+    { '#C2BEB4': 0.5, '#B5B0A4': 0.3, '#A9A69E': 0.2 },
+  ),
   // Dark timber over white render.
   alpine: wallBands(
     { '#6B4A33': 0.38, '#8A6243': 0.2, '#DCD8CC': 0.32, '#E0D3B0': 0.1 },

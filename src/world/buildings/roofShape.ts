@@ -84,6 +84,7 @@ const PITCHED_MIN_SPAN = 4;
 const REGIONAL_SHAPES: Readonly<Record<Region, { flatHouses: number; mansards: number }>> = {
   nordic: { flatHouses: 0, mansards: 0.25 },
   temperate: { flatHouses: 0, mansards: 0.3 },
+  paris: { flatHouses: 0, mansards: 0.75 },
   alpine: { flatHouses: 0, mansards: 0.1 },
   mediterranean: { flatHouses: 0.45, mansards: 0 },
   desert: { flatHouses: 0.95, mansards: 0 },
@@ -248,7 +249,7 @@ export function planRoof(building: WorldBuilding): RoofPlan {
 }
 
 /** Regions whose old blocks stand under sloping roofs. */
-const BLOCK_ROOF_REGIONS: ReadonlySet<Region> = new Set(['nordic', 'temperate', 'alpine']);
+const BLOCK_ROOF_REGIONS: ReadonlySet<Region> = new Set(['nordic', 'paris', 'temperate', 'alpine']);
 /** Share of the houses standing wall to wall that have one. The rest were built since. */
 const BLOCK_ROOF_SHARE = 0.85;
 

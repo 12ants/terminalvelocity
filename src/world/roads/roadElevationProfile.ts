@@ -1941,11 +1941,27 @@ export function* buildRoadElevationProfilesJob(
     // it lands, and in the world it is held within the grade of the deck beside it.
     const datum = datumOf.get(roadId)!;
     const inWorld = (values: number[], sign: number) => values.map((value, position) => value + sign * datum[position]);
-    const worldCeiling = inWorld(minTwoPass(inWorld(pin.high, 1), lengths, grade), -1);
-    const worldFloor = inWorld(maxTwoPass(inWorld(pin.low, 1), lengths, digGrade), -1);
+    // A street on the ground may be as steep as the ground is, though, and never stands on the
+    // other side of it for the world's grade alone. Held to a ramp's grade from the junction
+    // at the foot of a hill, a street was under the ground by its top, which its neighbours
+    // there were dug for in turn: one street dug 4 m under a flyover in Seoul, and every
+    // street uphill of it was in a cutting. Held so from the top, it stood in the air at its
+    // foot.
+    const ground = index.infos[roadIndexById.get(roadId)!].structure === 'ground' ? baseline.get(roadId)! : null;
+    const climbs = (limit: number) => (ground
+      ? lengths.map((length, position) => Math.max(length, Math.abs(datum[position + 1] - datum[position]) / limit))
+      : lengths);
+    const worldCeiling = inWorld(minTwoPass(inWorld(pin.high, 1), climbs(grade), grade), -1);
+    const worldFloor = inWorld(maxTwoPass(inWorld(pin.low, 1), climbs(digGrade), digGrade), -1);
     return {
-      ceiling: ceiling.map((value, position) => Math.min(value, worldCeiling[position])),
-      floor: floor.map((value, position) => Math.max(value, worldFloor[position])),
+      ceiling: ceiling.map((value, position) => {
+        const held = Math.min(value, worldCeiling[position]);
+        return ground ? Math.max(held, Math.min(value, ground[position])) : held;
+      }),
+      floor: floor.map((value, position) => {
+        const held = Math.max(value, worldFloor[position]);
+        return ground ? Math.min(held, Math.max(value, ground[position])) : held;
+      }),
     };
   };
   /** The road's height with nothing but its lifts: before its digs and its pins hold it. */

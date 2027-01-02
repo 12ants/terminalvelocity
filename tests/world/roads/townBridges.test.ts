@@ -89,6 +89,23 @@ describe('a town\'s street bridge', () => {
     expect(profile.samples.map(({ height }) => Number((height - GROUND).toFixed(2)))).toEqual([0, 0, 0, 0.05, 0.3, 0.05, 0, 0, 0]);
   });
 
+  it('leaves the streets up the hill behind it on the hill', () => {
+    // Level under the bridge, then a street's grid up a slope steeper than any ramp: a dig
+    // of four metres is out of the ground well before the top of it.
+    const rows = [100, 160, 220, 280];
+    const cross = [-60, 0, 60];
+    const lane = road('under', [[0, -300], [0, 0], ...rows.map((z): [number, number] => [0, z])], { width: 10 });
+    const grid = [
+      ...rows.map((z) => road(`row${z}`, cross.map((x): [number, number] => [x, z]))),
+      ...[-60, 60].map((x) => road(`up${x}`, rows.map((z): [number, number] => [x, z]))),
+    ];
+    const hill = (_x: number, z: number) => GROUND + Math.max(0, z - 80) * 0.2;
+    const profiles = profilesOf([west, bridge, east, lane, ...grid], { ground: hill });
+    expect(sampleRoadElevation(profiles.get('under')!, 300)).toBeLessThan(GROUND - 3);
+    for (const { id } of grid) expect(profiles.get(id)?.tunnel, id).toBeUndefined();
+    expect(sampleRoadElevation(profiles.get('under')!, 580)).toBeCloseTo(hill(0, 280) + BASE, 1);
+  });
+
   it('leans across with the ground it lies on', () => {
     const profiles = profilesOf(town, { ground: (_x, z) => GROUND + z * 0.03 });
     const first = profiles.get('bridge')!.samples[0];

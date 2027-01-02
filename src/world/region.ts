@@ -12,7 +12,7 @@
 import type { LngLat } from './types';
 
 export type Region =
-  | 'nordic' | 'temperate' | 'alpine' | 'mediterranean' | 'desert' | 'tropical' | 'eastAsia' | 'northAmerica';
+  | 'nordic' | 'paris' | 'temperate' | 'alpine' | 'mediterranean' | 'desert' | 'tropical' | 'eastAsia' | 'northAmerica';
 
 type Box = readonly [west: number, south: number, east: number, north: number];
 
@@ -20,6 +20,8 @@ type Box = readonly [west: number, south: number, east: number, north: number];
 const REGION_BOXES: ReadonlyArray<readonly [Region, readonly Box[]]> = [
   // The Nordic countries and the Baltic, with everything as far north as them.
   ['nordic', [[7.5, 54.7, 32, 72], [4, 57.5, 32, 72], [-180, 60, 180, 90]]],
+  // One city, because its pale stone and zinc roofs are like nothing round it.
+  ['paris', [[2, 48.65, 2.75, 49.05]]],
   ['alpine', [[5.8, 45.75, 15.5, 47.75]]],
   ['mediterranean', [
     [-10, 35.9, 3.4, 43.6], // Iberia

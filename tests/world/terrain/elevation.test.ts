@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  groundUnderSurface,
   COARSE_ELEVATION_CELL_SIZE,
   constrainInnerSeam,
   decodeTerrarium,
@@ -248,5 +249,25 @@ describe('nested elevation grids and parent-tile overzoom', () => {
     const sampler = new ElevationSampler(resampled, 1);
     expect(sampler.heightAt(100, 0)).toBeGreaterThan(sampler.heightAt(-100, 0) + 1.5);
     expect(resampled.heights.every(Number.isFinite)).toBe(true);
+  });
+});
+
+describe('groundUnderSurface', () => {
+  const size = 64;
+  const tile = (height: (x: number, y: number) => number) =>
+    Float32Array.from({ length: size * size }, (_, i) => height(i % size, Math.floor(i / size)));
+
+  it('takes a tower off level ground and off a slope, and leaves the slope', () => {
+    const slope = (x: number) => x * 2;
+    const block = (x: number, y: number) => (x > 28 && x < 35 && y > 28 && y < 35 ? 40 : 0);
+    const ground = groundUnderSurface(tile((x, y) => slope(x) + block(x, y)), size);
+    for (let x = 8; x < 56; x += 1) expect(Math.abs(ground[32 * size + x] - slope(x))).toBeLessThanOrEqual(16);
+    for (let x = 8; x < 56; x += 1) expect(ground[10 * size + x]).toBeCloseTo(slope(x));
+    expect(Math.max(...groundUnderSurface(tile(block), size))).toBe(0);
+  });
+
+  it('keeps a hill wider than a city block', () => {
+    const hill = (x: number, y: number) => Math.max(0, 200 - 10 * Math.hypot(x - 32, y - 32));
+    expect(groundUnderSurface(tile(hill), size)[32 * size + 32]).toBeGreaterThan(140);
   });
 });
