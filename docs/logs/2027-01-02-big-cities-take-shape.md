@@ -70,6 +70,9 @@ None in Sweden.
 
 ## Trade-offs and things left undone
 
+- It costs a little. From 90 m up, on Balanced: Istanbul draws 443 times a frame against 363
+  (181,000 triangles against 170,000), the Champ de Mars 191 against 188 (405,000 against
+  334,000). Not timed on a phone.
 - Heights are still cut at 350 m, so Burj Khalifa is short.
 - Cairo's and other cities' walls, windows and trim are still Swedish in shape.
 - Hong Kong's flyovers still dig a few streets up to 11 m down, where the map's layers and the
@@ -82,7 +85,7 @@ None in Sweden.
 eslint (in parts)   # 0 errors
 tsc --noEmit        # clean
 vitest (2 shards)   # 494 files, 5,361 tests, 3 skipped
-playwright @lean    # LEAN
+playwright @lean    # 13 passed
 ```
 
 One vegetation test with a 150 ms limit took 186 ms while the two halves and the linter ran
