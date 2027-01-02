@@ -9,6 +9,7 @@
  * the cutaway while the player is inside (setCutaway).
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   DOORSTEP_LIFT,
   STOOP_LANDING,
@@ -383,6 +384,9 @@ export interface PlaceModel {
   /** The door's two leaves, in the place's frame; `closedX` is where each stands shut, and
    * each slides away from the middle by `slide` times the opening. */
   leaves: Array<{ object: THREE.Object3D; closedX: number; slide: number }>;
+  /** Leaves out what is too small to see with the player `distance` off: the fittings and the
+   * doors' panes, then the doors. */
+  setDetail(distance: number): void;
   /** Puts out the lanterns of the spots searched, and every light outside with the last. */
   setSearched(searched: ReadonlySet<string>): void;
   /** Sets the lanterns, the door's lamp, the sign and the windows for the hour (0 day to 1
@@ -393,6 +397,13 @@ export interface PlaceModel {
   setCutaway(cut: boolean): void;
   dispose(): void;
 }
+
+/** The fittings inside are drawn within this, seen through the windows; past it the
+ * windows are dark, which at that distance they would look anyway. */
+const INSIDE_REACH = 80;
+/** A door's leaves are drawn within this: past it their bars are under a pixel wide, and
+ * the doorway is as dark without them. */
+const LEAF_REACH = 150;
 
 /** Light colour of a lit tube, and what it throws. */
 const TUBE_LIT = new THREE.Color(0xeaf6ef);
@@ -547,24 +558,25 @@ export function* buildPlaceModelJob(place: WorldPlace, layout: PlaceLayout, grou
   const leafWidth = door.width / 2;
   const leafCount = door.state === 'smashed' ? 1 : 2;
   const bar = 0.07;
-  const barGeometries = [
+  // One frame, not four bars: a street of diners was two in three of Istanbul's draw calls.
+  const frameGeometry = mergeGeometries([
     new THREE.BoxGeometry(leafWidth, bar, 0.05).translate(0, door.height / 2 - bar / 2, 0),
     new THREE.BoxGeometry(leafWidth, bar * 2, 0.05).translate(0, -door.height / 2 + bar, 0),
     new THREE.BoxGeometry(bar, door.height, 0.05).translate(-leafWidth / 2 + bar / 2, 0, 0),
     new THREE.BoxGeometry(bar, door.height, 0.05).translate(leafWidth / 2 - bar / 2, 0, 0),
-  ];
+  ]);
   const paneGeometry = new THREE.BoxGeometry(leafWidth - bar * 2, door.height - bar * 3, 0.02).translate(0, -bar / 2, 0);
-  geometries.push(...barGeometries, paneGeometry);
+  geometries.push(frameGeometry, paneGeometry);
+  const panes: THREE.Mesh[] = [];
   for (let index = 0; index < leafCount; index += 1) {
     const side = index === 0 ? -1 : 1;
     const leaf = new THREE.Group();
     leaf.name = 'place:door-leaf';
-    for (const geometry of barGeometries) {
-      const frame = new THREE.Mesh(geometry, sharedLeafFrame());
-      frame.castShadow = true;
-      leaf.add(frame);
-    }
-    leaf.add(new THREE.Mesh(paneGeometry, sharedGlass()));
+    const frame = new THREE.Mesh(frameGeometry, sharedLeafFrame());
+    frame.castShadow = true;
+    const pane = new THREE.Mesh(paneGeometry, sharedGlass());
+    panes.push(pane);
+    leaf.add(frame, pane);
     const closedX = door.x + side * (leafWidth / 2);
     // The two leaves slide in tracks a few centimetres apart, so they pass each other.
     leaf.position.set(closedX, ground.floorY + door.height / 2, frontZ + (index === 0 ? -0.04 : 0.04));
@@ -632,6 +644,11 @@ export function* buildPlaceModelJob(place: WorldPlace, layout: PlaceLayout, grou
       }
     },
     setSearched: loot.setSearched,
+    setDetail(distance) {
+      inside.visible = distance < INSIDE_REACH;
+      for (const pane of panes) pane.visible = distance < INSIDE_REACH;
+      for (const leaf of leaves) leaf.object.visible = distance < LEAF_REACH;
+    },
     setLootView(night, distance) {
       loot.setView(night, distance);
       if (signFace) signFace.emissiveIntensity = loot.signGlow;

@@ -62,6 +62,17 @@ describe('buildPlaceModel', () => {
     expect(forecourt.geometry.boundingBox!.max.y).toBeCloseTo(ground.canopyY + layout.canopy!.clearance + layout.canopy!.thickness, 1);
   });
 
+  it('draws each leaf in two, and leaves out the panes and then the doors from afar', () => {
+    const meshes = (distance: number) => {
+      model.setDetail(distance);
+      let drawn = 0;
+      for (const { object } of model.leaves) object.traverseVisible((child) => { if (child instanceof THREE.Mesh) drawn += 1; });
+      return drawn / model.leaves.length;
+    };
+    expect([200, 100, 20].map(meshes)).toEqual([0, 1, 2]);
+    expect(model.inside.visible).toBe(true);
+  });
+
   it('slides two leaves, or one where the other was smashed out', () => {
     expect(model.leaves.length).toBe(layout.door.state === 'smashed' ? 1 : 2);
   });

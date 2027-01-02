@@ -679,6 +679,7 @@ async function main() {
   try {
     const config = await load('/src/game/config.ts');
     const geo = await load('/src/world/geo.ts');
+    const { originFor } = await load('/src/game/worldOrigin.ts');
     const { createMapLibreProvider } = await load('/src/world/providers/maplibreProvider.ts');
     const { createThreeWorld } = await load('/src/world/threeWorld.ts');
     const { DEFAULT_RENDER_OPTIONS, applyQualityPreset, groundGridSpecFor } = await load('/src/world/render/renderOptions.ts');
@@ -696,15 +697,18 @@ async function main() {
     const report = [];
     for (const [name, [lng, lat]] of places) {
       const center = { lng, lat };
-      const local = geo.lngLatToLocal(config.START_LOCATION, center);
+      // Far from home a place is played from an origin of its own. Measured from Nacka, east
+      // and west in Hong Kong came out at half their length and every grade at twice itself.
+      const origin = originFor(center);
+      const local = geo.lngLatToLocal(origin, center);
       // On the surveyed ground whatever the game's default: most of what it counts is how
       // roads meet a slope.
       const renderOptions = applyQualityPreset({ ...DEFAULT_RENDER_OPTIONS, terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation: 1 } }, 'balanced');
       const signal = new AbortController().signal;
       let world = null;
       try {
-        const attach = startSnapshotElevation(config.START_LOCATION, center, config.WORLD_DATA_RADIUS.terrain, undefined, signal, groundGridSpecFor(renderOptions), { load: () => null });
-        const mapped = await attach(await createMapLibreProvider().load(center, config.WORLD_DATA_RADIUS, signal, config.START_LOCATION, undefined, 'foreground'));
+        const attach = startSnapshotElevation(origin, center, config.WORLD_DATA_RADIUS.terrain, undefined, signal, groundGridSpecFor(renderOptions), { load: () => null });
+        const mapped = await attach(await createMapLibreProvider().load(center, config.WORLD_DATA_RADIUS, signal, origin, undefined, 'foreground'));
         const data = options.played ? applyWorldGeneration(mapped, DEFAULT_WORLD_GENERATION) : mapped;
         const scene = new THREE.Scene();
         world = createThreeWorld(scene);

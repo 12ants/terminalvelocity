@@ -430,7 +430,9 @@ function pick(cut: Cut, watch: ViewWatch, focal: number): void {
     const seen = run < runs && isSeen(watch, far, boxes, at);
     if (seen && from < 0) from = run * perRun;
     if (seen || from < 0) continue;
-    put(corners, from, run * perRun);
+    // The last run is seldom full. Counted as if it were, the range ran past the buffer, and the
+    // graphics card refused the whole upload and kept drawing what it had for the view before.
+    put(corners, from, Math.min(run * perRun, corners.length));
     from = -1;
   }
   cut.count = count;

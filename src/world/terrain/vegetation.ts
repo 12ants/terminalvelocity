@@ -41,7 +41,8 @@ export interface TreePlacement {
   yaw: number;
   /** 0..1 position within the foliage palette, so a stand of trees is not one colour. */
   tint: number;
-  /** Grown in a wood, among others: from afar its crown comes down to meet its neighbours'. */
+  /** Grown in a wood, among others, and drawn simply close up too: from afar its crown comes
+   * down to meet its neighbours'. A garden's small trees are drawn so as well. */
   stand?: boolean;
   /** The ground's rise a metre along x and along z, for the shade at its roots to lie on.
    * Asked only for the trees near the player; absent, level. */

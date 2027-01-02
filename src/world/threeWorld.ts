@@ -123,6 +123,7 @@ import {
 import { createBodySilhouettes, type SilhouetteRenderer } from '@/world/props/bodySilhouettes';
 import { matchStorefrontsJob, type StorefrontMatch } from '@/world/buildings/storefrontFrontage';
 import { placeDoorway } from '@/world/places/placeLayout';
+import { gardenTrees } from '@/world/terrain/gardenTrees';
 import { streetTrees } from '@/world/terrain/streetTrees';
 import { mappedTrees, scatterTrees, treeFormOf, undergrowthAt, type Bush, type TreePlacement } from '@/world/terrain/vegetation';
 import { buildGrassGroundJob, type GrassGround } from '@/world/terrain/grassGround';
@@ -4530,6 +4531,15 @@ export function createThreeWorld(
             water: data.water,
           });
           if (lined.length) scatteredTrees = [...scatteredTrees, ...lined];
+          const gardens = yield* gardenTrees(data.buildings, {
+            limit: effective.treeInstances - mappedTreesPlaced.length - scatteredTrees.length,
+            groundHeight: groundAt,
+            focus: { x: anchorX, z: anchorZ, radius: effective.skylineDistance + ANCHOR_DRIFT },
+            paved: pavedWays,
+            water: data.water,
+            trees: [...mappedTreesPlaced, ...scatteredTrees],
+          });
+          if (gardens.length) scatteredTrees = [...scatteredTrees, ...gardens];
         }
       }
       if (keepOut || onTrack) {

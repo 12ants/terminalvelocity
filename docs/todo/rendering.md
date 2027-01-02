@@ -105,14 +105,16 @@ a `logs/` entry.
     `docs/logs/2026-12-23-ground-per-region.md`.)
   - A tall building in Oak Park, Chicago (-87.796, 41.892) hangs in the air with nothing
     under it.
-  - **Monuments are office blocks**: the pyramids at Giza have rows of windows, since the
-    tiles say only how tall a building is. (The Eiffel Tower is a landmark model now.)
+  - ~~**Monuments are office blocks**~~: pyramids have slopes since 2027-01-02
+    ([log](../logs/2027-01-02-gardens-and-pyramids.md)).
   - A falling river can end up to about a metre over the lake it runs into (Årsta).
 - From the big cities (2027-01-02, `docs/logs/2027-01-02-big-cities-take-shape.md`):
-  - Heights are cut at 350 m, so Burj Khalifa is short (`providers/maplibreNormalize.ts`).
   - Metro entrances look like cottages (Shibuya).
-  - Hong Kong's flyovers dig a few streets up to 11 m down.
-  - Every city logs `bufferSubData: srcOffset + length too large` while it loads.
+  - Hong Kong's flyovers dig 16 streets more than 2 m down, 5.7 m at the most, 473 m in all
+    (surveyed 2027-01-02 from an origin of its own).
+  - Nobody can climb a pyramid: it is solid to 3 m and a roof over that.
+- From the gardens (2027-01-02, `docs/logs/2027-01-02-gardens-and-pyramids.md`): no hedges, and the
+  new trees are not timed on a phone.
 - Water sheets have no vertex wave motion. They come from a `ShapeGeometry` with a handful
   of triangles, so there is nothing to displace — doing it properly means tessellating
   them, with its own cost.
