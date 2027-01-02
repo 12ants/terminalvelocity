@@ -45,6 +45,13 @@ describe('facade finish', () => {
     expect(share(finishes('villa', '#C8A35C', 'nordic', { levels: 1 }), painted)).toBe(0);
   });
 
+  it('stripes a bright wall in its own hue, never in grey', () => {
+    const striped = finishes('modern', '#9A5B45').filter(({ zone }) => zone === 'columns' || zone === 'rows');
+    expect(striped.length).toBeGreaterThan(50);
+    const allowed = new Set(['#C48D6C', '#D5C2A2', '#D2BC8C', '#C69C92', '#A08A66']);
+    expect(striped.filter(({ paint }) => !allowed.has(PAINT_COLORS[paint]))).toEqual([]);
+  });
+
   it('hangs shutters in the south, and only where a wall has room beside its windows', () => {
     expect(share(finishes('classic', '#E2DED2', 'nordic'), ({ shutters }) => shutters)).toBe(0);
     const south = finishes('classic', '#E2DED2', 'mediterranean').filter(({ shutters }) => shutters);

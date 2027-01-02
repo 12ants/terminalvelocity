@@ -149,8 +149,9 @@ function paintSuits(wall: Hsl, paint: Hsl, striped: boolean): boolean {
   // Repeated over a whole front, what sets off a ground storey is a deck chair.
   if (tone < 0.06 || tone > (striped ? 0.2 : 0.3)) return false;
   // Strips and stripes run up to the glass: a dark one is taken for more window.
-  // A grey one on a bright wall is an awning.
-  if (striped && (paint.l < 0.5 || Math.abs(wall.s - paint.s) > 0.3)) return false;
+  if (striped && paint.l < 0.5) return false;
+  // A grey one on a bright wall is an awning: that wall wants its own hue.
+  if (striped && wall.s > 0.3) return hueApart(wall, paint) < 0.07 && paint.s >= NEUTRAL;
   return wall.s < NEUTRAL || paint.s < NEUTRAL || hueApart(wall, paint) < 0.07;
 }
 
