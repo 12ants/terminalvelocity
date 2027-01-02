@@ -45,11 +45,11 @@ body:has(.fuel-gauge) .hud-speech { bottom: 196px; }
 @media (pointer: coarse) and (orientation: portrait) {
   .fuel-gauge {
     left: max(20px, env(safe-area-inset-left));
-    bottom: calc(max(20px, env(safe-area-inset-bottom)) + 126px);
+    bottom: calc(max(20px, env(safe-area-inset-bottom)) + 126px + var(--touch-lift, 0px));
     transform: none;
     align-items: flex-start;
   }
-  body:has(.fuel-gauge) .hud-speech { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 260px); }
+  body:has(.fuel-gauge) .hud-speech { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 260px + var(--touch-lift, 0px)); }
 }
 @media (pointer: coarse) and (orientation: landscape) {
   .fuel-gauge { bottom: max(52px, calc(env(safe-area-inset-bottom) + 40px)); }
