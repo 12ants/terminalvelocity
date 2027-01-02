@@ -35,8 +35,9 @@ export {
 /** Fetches up to this many nearest tiles for the terrain radius. */
 const MAX_TILE_FETCHES = 32;
 
-/** A corridor is a thin ribbon rather than a disc, so it can afford more tiles. */
-const MAX_CORRIDOR_TILE_FETCHES = 48;
+/** A corridor is a thin ribbon rather than a disc, so it can afford more tiles. Enough for
+ * the widest auto drive asks for, round by the bridges in town (busCorridor.ts). */
+const MAX_CORRIDOR_TILE_FETCHES = 96;
 
 /** Zoom the world is built from. OpenFreeMap's planet tiles top out here. */
 const TILE_ZOOM = 14;

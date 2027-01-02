@@ -15,15 +15,18 @@ import type { LngLat } from '@/world/types';
  * otherwise have it stop, ask and set off again for good. */
 export const MAX_REROUTES = 3;
 
-export type RouteResolver = (start: LngLat, destination: LngLat, signal: AbortSignal) => Promise<BusRouteResult>;
+/** `heading` is the way the vehicle points as it asks, radians. */
+export type RouteResolver = (
+  start: LngLat, destination: LngLat, signal: AbortSignal, heading: number,
+) => Promise<BusRouteResult>;
 
 export type RerouteRequest = 'asking' | 'already-asking' | 'out-of-tries';
 
 export interface AutoDriveRerouter {
-  /** Asks for a route from `from` to `destination`, unless one is in flight already or the
+  /** Asks for a route from `from`, facing `heading`, to `destination`, unless one is in flight already or the
    * drive has used its tries. `onAnswer` hears the planner's result, once, unless `reset`
    * comes first. */
-  request(from: LngLat, destination: LngLat, onAnswer: (result: BusRouteResult) => void): RerouteRequest;
+  request(from: LngLat, heading: number, destination: LngLat, onAnswer: (result: BusRouteResult) => void): RerouteRequest;
   readonly pending: boolean;
   /** A new drive, or none: drops any answer still to come and gives the tries back. */
   reset(): void;
@@ -33,7 +36,7 @@ export function createAutoDriveRerouter(resolve: RouteResolver): AutoDriveRerout
   let controller: AbortController | null = null;
   let tries = 0;
   return {
-    request(from, destination, onAnswer) {
+    request(from, heading, destination, onAnswer) {
       if (controller) return 'already-asking';
       if (tries >= MAX_REROUTES) return 'out-of-tries';
       tries += 1;
@@ -45,7 +48,7 @@ export function createAutoDriveRerouter(resolve: RouteResolver): AutoDriveRerout
         controller = null;
         onAnswer(result);
       };
-      resolve(from, destination, mine.signal).then(answer, () => answer({ ok: false, reason: 'fetch-failed' }));
+      resolve(from, destination, mine.signal, heading).then(answer, () => answer({ ok: false, reason: 'fetch-failed' }));
       return 'asking';
     },
     get pending() {

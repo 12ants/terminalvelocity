@@ -69,6 +69,17 @@ describe('findRouteSignalStops', () => {
     expect(findRouteSignalStops([{ x: 0, z: -60 }, { x: 0, z: 60 }], [near])).toHaveLength(0);
     expect(findRouteSignalStops([{ x: -60, z: 12 }, { x: 60, z: 12 }], [near])).toHaveLength(0);
   });
+
+  it('waits for one light where a slanting street\'s line lies on its own', () => {
+    const slant = { x: -2, z: 0.3, dirX: Math.cos(0.35), dirZ: Math.sin(0.35), acrossStart: 0.5, acrossEnd: 4 };
+    const crossing = signal({ group: 1, stops: [slant] });
+    for (const signals of [[near, crossing], [crossing, near]]) {
+      expect(findRouteSignalStops(eastbound, signals).map((stop) => stop.signal)).toEqual([near]);
+    }
+    // Another junction's a few metres on is a light of its own.
+    const other = signal({ group: 1, offsetSeconds: 7, stops: [slant] });
+    expect(findRouteSignalStops(eastbound, [near, other])).toHaveLength(2);
+  });
 });
 
 describe('nextBlockingSignalStop', () => {

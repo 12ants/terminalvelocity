@@ -14,9 +14,9 @@ const route: BusRouteResult = {
 /** A planner that answers when told to, and the requests it has had. */
 function deferredPlanner() {
   const calls: Array<{ signal: AbortSignal; answer: (result: BusRouteResult) => void; fail: () => void }> = [];
-  const resolve: RouteResolver = (_start, _destination, signal) => new Promise((done, failed) => {
+  const resolve = vi.fn<RouteResolver>((_start, _destination, signal) => new Promise((done, failed) => {
     calls.push({ signal, answer: done, fail: () => failed(new Error('offline')) });
-  });
+  }));
   return { resolve, calls };
 }
 
@@ -27,10 +27,11 @@ describe('auto drive rerouter', () => {
     const planner = deferredPlanner();
     const rerouter = createAutoDriveRerouter(planner.resolve);
     const onAnswer = vi.fn();
-    expect(rerouter.request(here, there, onAnswer)).toBe('asking');
-    expect(rerouter.request(here, there, onAnswer)).toBe('already-asking');
+    expect(rerouter.request(here, 0.5, there, onAnswer)).toBe('asking');
+    expect(rerouter.request(here, 0.5, there, onAnswer)).toBe('already-asking');
     expect(rerouter.pending).toBe(true);
     expect(planner.calls).toHaveLength(1);
+    expect(planner.resolve).toHaveBeenCalledWith(here, there, expect.any(AbortSignal), 0.5);
     planner.calls[0].answer(route);
     await settle();
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith(route);
@@ -41,7 +42,7 @@ describe('auto drive rerouter', () => {
     const planner = deferredPlanner();
     const rerouter = createAutoDriveRerouter(planner.resolve);
     const onAnswer = vi.fn();
-    rerouter.request(here, there, onAnswer);
+    rerouter.request(here, 0.5, there, onAnswer);
     planner.calls[0].fail();
     await settle();
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith({ ok: false, reason: 'fetch-failed' });
@@ -51,7 +52,7 @@ describe('auto drive rerouter', () => {
     const planner = deferredPlanner();
     const rerouter = createAutoDriveRerouter(planner.resolve);
     const onAnswer = vi.fn();
-    rerouter.request(here, there, onAnswer);
+    rerouter.request(here, 0.5, there, onAnswer);
     rerouter.reset();
     expect(planner.calls[0].signal.aborted).toBe(true);
     planner.calls[0].answer(route);
@@ -62,12 +63,12 @@ describe('auto drive rerouter', () => {
   it('gives one drive a few tries, and a new drive its own', async () => {
     const rerouter = createAutoDriveRerouter(async () => route);
     for (let attempt = 0; attempt < MAX_REROUTES; attempt += 1) {
-      expect(rerouter.request(here, there, () => {})).toBe('asking');
+      expect(rerouter.request(here, 0.5, there, () => {})).toBe('asking');
       await settle();
     }
-    expect(rerouter.request(here, there, () => {})).toBe('out-of-tries');
+    expect(rerouter.request(here, 0.5, there, () => {})).toBe('out-of-tries');
     rerouter.reset();
-    expect(rerouter.request(here, there, () => {})).toBe('asking');
+    expect(rerouter.request(here, 0.5, there, () => {})).toBe('asking');
   });
 });
 

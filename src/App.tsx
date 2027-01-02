@@ -462,6 +462,8 @@ export default function App({ newGame = false }: {
   /** Where the bus planner starts from — the player's position, captured when the
    * overlay opens. See handleBusAction. */
   const [busStart, setBusStart] = useState<LngLat>(WORLD_ORIGIN);
+  /** Which way the vehicle pointed then, so auto drive does not begin by turning round. */
+  const [driveHeading, setDriveHeading] = useState<number | null>(null);
   /** Where the player was when the teleport map opened, which it opens on: with the whole
    * globe to pick from, the start of the game can be a continent away. */
   const [mapStart, setMapStart] = useState<LngLat>(WORLD_ORIGIN);
@@ -1315,6 +1317,7 @@ export default function App({ newGame = false }: {
         const currentMode = modeRef.current;
         if (currentMode === 'car' || currentMode === 'horse' || currentMode === 'vehicle') {
           setBusStart(runtimeRef.current?.getPlayerLngLat() ?? WORLD_ORIGIN);
+          setDriveHeading(runtimeRef.current?.getPlayerHeading() ?? null);
           toggleOverlay('autodrive');
         }
       }
@@ -1514,6 +1517,7 @@ export default function App({ newGame = false }: {
     const currentMode = modeRef.current;
     if (currentMode === 'car' || currentMode === 'horse' || currentMode === 'vehicle') {
       setBusStart(runtimeRef.current?.getPlayerLngLat() ?? WORLD_ORIGIN);
+      setDriveHeading(runtimeRef.current?.getPlayerHeading() ?? null);
       openOverlay('autodrive', trigger);
     }
   }, [openOverlay]);
@@ -2333,6 +2337,7 @@ export default function App({ newGame = false }: {
           <BusOverMap
             initialLng={busStart.lng}
             initialLat={busStart.lat}
+            initialHeading={driveHeading}
             mode={mode === 'vehicle' && (vehicleKind === 'helicopter' || vehicleKind === 'airplane') ? 'fly' : 'drive'}
             onGo={(path: LocalPoint[], signalStops) => {
               runtimeRef.current?.startAutoDrive(path, signalStops);

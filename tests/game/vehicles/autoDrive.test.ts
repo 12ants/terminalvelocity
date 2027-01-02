@@ -374,3 +374,47 @@ describe('ground auto drive going round', () => {
     expect(read).toEqual({ clearance: null });
   });
 });
+
+describe('ground auto drive in tight places', () => {
+  /** The bicycle model with reverse, and a wall across z = `wall` for x under `gapAt`. */
+  function drivePast(wall: number, gapAt: number, seconds: number, reverses = true) {
+    const path = Array.from({ length: 101 }, (_, index) => ({ x: 0, z: index }));
+    const state = createAutoDrive('ground', path, { y: 0 }, { reverses });
+    const pose = { x: gapAt - 0.4, y: 0, z: 0, heading: 0, speed: 0, vy: 0 };
+    for (let step = 0; step < seconds / DT; step += 1) {
+      const { controls: c, lost } = stepAutoDrive(state, pose, step * DT);
+      if (lost) break;
+      pose.speed = c.brake ? 0 : Math.max(-4, Math.min(12, pose.speed + c.forward * 3 * DT));
+      pose.heading += c.turn * pose.speed * 0.2 * DT;
+      const z = pose.z + Math.cos(pose.heading) * pose.speed * DT;
+      pose.x += Math.sin(pose.heading) * pose.speed * DT;
+      if (z > wall && pose.z <= wall && pose.x < gapAt) pose.speed = 0;
+      else pose.z = z;
+    }
+    return { state, pose };
+  }
+
+  it('backs off a corner it has driven into, and gets round it', () => {
+    const { state, pose } = drivePast(3, -2, 60);
+    expect(state.lost).toBe(false);
+    expect(pose.z).toBeGreaterThan(90);
+  });
+
+  it('is lost, and asks for another way, when backing off does not help', () => {
+    const { state, pose } = drivePast(3, 1e3, 60);
+    expect(pose.z).toBeLessThanOrEqual(3);
+    expect(state.lost).toBe(true);
+    // A horse does not back, but does not push at a wall for good either.
+    expect(drivePast(3, 1e3, 60, false).state.lost).toBe(true);
+  });
+
+  it('does not take the way back beside it for the way out', () => {
+    const path = [{ x: 0, z: 0 }, { x: 0, z: 60 }, { x: 3, z: 60 }, { x: 3, z: 0 }];
+    const state = createAutoDrive('ground', path, { y: 0 });
+    // Nearer the way back than the way out, heading out.
+    stepAutoDrive(state, { x: 2, y: 0, z: 50, heading: 0, speed: 8, vy: 0 }, 0);
+    state.traveled = 45;
+    stepAutoDrive(state, { x: 2, y: 0, z: 50, heading: 0, speed: 8, vy: 0 }, DT);
+    expect(state.traveled).toBeCloseTo(50, 5);
+  });
+});

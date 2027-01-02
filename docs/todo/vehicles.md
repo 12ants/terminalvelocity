@@ -60,8 +60,8 @@ a `logs/` entry.
 destination, and the vehicle follows the road network obeying signals (car, horse) or flies a straight line
 (helicopter, airplane).
 
-- Playtest car, horse, helicopter and airplane in the browser; the tests drive a model,
-  not the real physics. Aircraft take-off from rest is unverified.
+- Playtest horse, helicopter and airplane in the browser; the tests drive a model,
+  not the real physics. The sedan was driven through town on 2027-01-02. Aircraft take-off from rest is unverified.
 - The airplane circles over the destination; it does not land.
 - Going round only passes something standing (parked, broken down, a person), one lane to
   the left or else the right, judged by three short rays; moving traffic is followed, never
@@ -70,7 +70,10 @@ destination, and the vehicle follows the road network obeying signals (car, hors
   beside it (see `autoDriveSensor.ts`). Aircraft do not look. Signals are honoured on
   ground routes only. Tuned on a bicycle model: the standoffs want a playtest on real
   steering.
-- Lost (45 m off the route), it stands braked while the map's planner finds a new route to
+- It does not look behind when it backs off something.
+- Planning a drive that goes a long way round takes seconds on the main thread; a worker would
+  keep the map smooth meanwhile.
+- Lost (30 m off the route, or stuck for good), it stands braked while the map's planner finds a new route to
   the same destination, up to three times a drive. The wait is the planner's road-data
   fetch, seconds on a slow link, and the vehicle stops for it rather than driving on.
 - A HUD indicator beyond the legend chip and the touch button, and a Playwright spec.
