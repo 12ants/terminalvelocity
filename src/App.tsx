@@ -1308,7 +1308,7 @@ export default function App({ newGame = false }: {
       const weapon = armed && /^[1-9]$/.test(key) ? WEAPON_ORDER[Number(key) - 1] : undefined;
       if (weapon) runtimeRef.current?.selectWeapon(weapon);
       // Q, or the right mouse button: the scope of a gun that has one. Q sinks the free camera.
-      if (key === 'q' && armed && !aboardRef.current && cameraModeRef.current !== 'freecam') runtimeRef.current?.toggleScope();
+      if (key === 'q' && armed && cameraModeRef.current !== 'freecam') runtimeRef.current?.toggleScope();
       // L: switches the active vehicle's headlights off or on.
       if (key === 'l') runtimeRef.current?.toggleHeadlights();
       // U: auto drive / autopilot destination picker when in a controllable vehicle, or
@@ -2414,7 +2414,7 @@ export default function App({ newGame = false }: {
           cameraMode={cameraMode}
           vehicleKind={vehicleKind}
           onInput={(state) => runtimeRef.current?.setInputSourceState('touch', state)}
-          onLook={(dx, dy) => runtimeRef.current?.addLookDelta(dx, dy)}
+          onLook={(dx, dy) => runtimeRef.current?.addLookDelta(dx, dy, true)}
           onRelease={releaseInput}
           onInteract={() => runtimeRef.current?.toggleVehicle()}
           interact={hint?.startsWith(INTERACT_HINT_PREFIX) ? hint.slice(INTERACT_HINT_PREFIX.length) : null}

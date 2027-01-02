@@ -61,6 +61,9 @@ interface Built {
   cut: boolean;
   /** Its tubes are all out and have been set so: nothing to set again until the power. */
   dark: boolean;
+  /** What its lanterns were last set by: the state, and how many spots it had searched. */
+  lanternsFor: PlaceState | null;
+  lanternsSearched: number;
 }
 
 export interface PlaceSpotTarget {
@@ -78,6 +81,8 @@ export interface PlaceLayerUpdate {
   groundAt: (x: number, z: number) => number;
   /** The ground model the heights come from: a new one has every place's ground checked. */
   terrain: unknown;
+  /** How dark the hour is, 0 by day to 1 at night, for the lights on what can be searched. */
+  night: number;
 }
 
 export interface PlaceSummary {
@@ -242,7 +247,7 @@ export function createPlaceLayer(
     const doorGroundY = doorOutsideGround(place, layout, ground.groundAt);
     const entry: Built = {
       place, layout, ground, model, stepSurface, doorGroundY,
-      bodies: null, doorBodies: [], doorBodiesAt: null, stale: false, cut: false, dark: false,
+      bodies: null, doorBodies: [], doorBodiesAt: null, stale: false, cut: false, dark: false, lanternsFor: null, lanternsSearched: 0,
     };
     if (previous) {
       const hadBodies = !!previous.bodies;
@@ -289,7 +294,7 @@ export function createPlaceLayer(
 
   return {
     group,
-    update({ places, t, player, groundAt: ground, terrain }) {
+    update({ places, t, player, groundAt: ground, terrain, night }) {
       groundAt = ground;
       lastPlayer = player;
       if (places !== lastPlaces) {
@@ -350,6 +355,12 @@ export function createPlaceLayer(
           entry.model.commitTubes();
           entry.dark = !state.power;
         }
+        if (entry.lanternsFor !== state || entry.lanternsSearched !== state.searched.size) {
+          entry.lanternsFor = state;
+          entry.lanternsSearched = state.searched.size;
+          entry.model.setSearched(state.searched);
+        }
+        entry.model.setLootView(night, distance);
         const cut = insidePlace(entry.place, player.x, player.z, 0.3) && player.y < entry.ground.floorY + entry.layout.ceiling;
         if (cut !== entry.cut) {
           entry.cut = cut;

@@ -40,7 +40,7 @@ describe('RemoteAvatars', () => {
   });
 
   it('puts on the body each peer says it wears, the default for one that does not, and swaps it', async () => {
-    const body = () => ({ group: new THREE.Group(), play: vi.fn(), update: vi.fn(), dispose: vi.fn() }) as unknown as BoxmanModel;
+    const body = () => ({ group: new THREE.Group(), play: vi.fn(), update: vi.fn(), setGrounded: vi.fn(), tuckLegs: vi.fn(), dispose: vi.fn() }) as unknown as BoxmanModel;
     const made: Record<string, BoxmanModel> = {};
     const avatars = new RemoteAvatars((id) => { made[id] = body(); return Promise.resolve(made[id]); }, noVehicle);
     const [quiet, signe] = [peer('p1'), { ...peer('p2'), character: 'signe' as const }];
@@ -60,6 +60,23 @@ describe('RemoteAvatars', () => {
 
   const loaded = (): LoadedVehicle => ({ scene: new THREE.Group(), driver: { x: 0.4, y: 0.7, z: 0.2 }, length: 4.2 });
   const settle = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
+
+  it('sits a driver in the seat as the vehicle tips it, legs over its floor, and not drawn as one who stands', async () => {
+    const body = { group: new THREE.Group(), play: vi.fn(), update: vi.fn(), setGrounded: vi.fn(), tuckLegs: vi.fn(), dispose: vi.fn() };
+    const model = { ...loaded(), driver: { x: 0, y: 0, z: 3, footwell: { floor: -0.2 } } };
+    const avatars = new RemoteAvatars(() => Promise.resolve(body as unknown as BoxmanModel), () => Promise.resolve(model));
+    const driver = peer('p1', 'vehicle', 'traffic');
+    driver.buffer = new SnapshotBuffer();
+    driver.buffer.push({ t: 0, x: 0, y: 0, z: 0, h: 0, p: -0.3 });
+    const peers = new Map([['p1', driver]]);
+    avatars.update(peers, INTERPOLATION_DELAY_MS, 0);
+    await settle();
+    avatars.update(peers, INTERPOLATION_DELAY_MS, 0);
+    expect(body.group.position.y).toBeCloseTo(3 * Math.sin(0.3), 5);
+    expect(body.setGrounded).toHaveBeenLastCalledWith(false);
+    expect(body.tuckLegs).toHaveBeenLastCalledWith({ floor: -0.2 }, 0, 1);
+    avatars.dispose();
+  });
 
   it('draws nothing solid for a vehicle with a model, not even while it loads', () => {
     const avatars = new RemoteAvatars(noBody, noVehicle);

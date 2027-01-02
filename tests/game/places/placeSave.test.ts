@@ -75,7 +75,7 @@ describe('a place remembered', () => {
     const written = new Map<string, ReturnType<typeof placeMemoryOf>>();
     const memory = { read: (id: string) => written.get(id), write: (id: string, value: ReturnType<typeof placeMemoryOf>) => { written.set(id, value); } };
     const first = createPlaceLayer(null, { budgetMs: Infinity, memory });
-    const update = (layer: typeof first) => layer.update({ places: [station], t: 0, player: { x: 0, y: 0, z: 0 }, groundAt: () => 0, terrain: 'flat' });
+    const update = (layer: typeof first) => layer.update({ places: [station], t: 0, player: { x: 0, y: 0, z: 0 }, groundAt: () => 0, terrain: 'flat', night: 1 });
     update(first);
     update(first);
     const fridge = first.spotAt(...(() => {

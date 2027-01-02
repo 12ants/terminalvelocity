@@ -351,7 +351,7 @@ import { CHARACTERS, DEFAULT_CHARACTER, type CharacterId } from '@/game/player/c
 import {
   createBoxmanAnimator, stepBoxmanAnimator, type BoxmanMotion,
 } from '@/game/player/boxmanAnimation';
-import { chooseVehicleRemovalExit, chooseVehicleExit, createVehicleInteraction, nearestDriverEntrance, occupantWorldPose, requestVehicleExit, stepVehicleInteraction, vehiclePointVelocity, type VehicleInteraction } from '@/game/vehicles/gtaVehicleInteraction';
+import { chooseVehicleRemovalExit, chooseVehicleExit, createVehicleInteraction, nearestDriverEntrance, occupantWorldPose, requestVehicleExit, seatedShare, stepVehicleInteraction, vehiclePointVelocity, type VehicleInteraction } from '@/game/vehicles/gtaVehicleInteraction';
 import { freecamMove, integrateFreecamLook, seedFreecamLook } from '@/game/freecamFlight';
 import {
   applyLookDelta, createLookState, LOOK, recentreLook, steerWalker, type LookState,
@@ -536,7 +536,9 @@ export interface TerminalVelocityRuntime {
   /** A look drag, in pixels: the mouse over the view or the touch look pad. It swings the
    * view off the body's heading and comes back behind it a moment after the drag stops;
    * on foot, walking forward turns the walker toward the view (lookControls.ts). */
-  addLookDelta(dx: number, dy: number): void;
+  /** `touch` for the touch look pad, whose drag turns a walker as it does with a weapon
+   * drawn, rather than swinging the camera off them. */
+  addLookDelta(dx: number, dy: number, touch?: boolean): void;
   /** Swaps between 'foot' and 'blob' at the same spot, facing the same way. A no-op in
    * any other mode, and a no-op if the blob's GLB has not finished loading yet — see
    * blobModel.ts. */
@@ -1026,6 +1028,7 @@ interface PeerSeatOffer {
 /** Where the touch RIDE button floats: over a peer's vehicle, which has no Object3D of its
  * own on this page that the runtime holds. */
 const _peerSeatAnchor = new THREE.Object3D();
+const _seatEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _carcassAnchor = new THREE.Object3D();
 
 /**
@@ -1269,6 +1272,8 @@ interface RuntimeControl {
    * through SceneApi.applyCharacter. */
   character: CharacterId;
   input: ReturnType<typeof createPlayerInputController>;
+  /** The last drag came from the touch look pad. */
+  touchLook: boolean;
   /** Look drag not yet spent, pixels; see addLookDelta. Summed between frames and taken
    * whole by the next one, so a fast drag between two slow frames is not lost. */
   lookDelta: { x: number; y: number };
@@ -2987,7 +2992,8 @@ function WorldScene({
           return out;
         };
         const carBox = vehicle.group.children[0] ? boxInCar(vehicle.group.children[0]) : new THREE.Box3();
-        const riderBox = boxInCar(person);
+        // The body alone: the ball it curls up into hangs, hidden, under the same walker.
+        const riderBox = boxInCar(boxmanRef.current?.group ?? person);
         return {
           model: vehicle.modelFile ?? '', headY: riderBox.max.y, feetY: riderBox.min.y,
           roofY: carBox.max.y, floorY: carBox.min.y, seatY: current.state.seat.position.y, phase: current.state.phase,
@@ -4527,6 +4533,7 @@ function WorldScene({
         heading = ride.h;
       }
       control.seat = null;
+      person.rotation.set(0, heading, 0);
       const ground = settleOnSurface(x, z, person.position.y + 1).y;
       placePerson(x, ground, z, heading);
       personVerticalRef.current.verticalVelocity = 0;
@@ -4558,7 +4565,8 @@ function WorldScene({
       // Pending: the board does not list the claim yet. Keep the seat, where the ride puts it.
       if (!ride) return;
       seatWorldPosition(ride, claim.i, person.position);
-      person.rotation.set(0, ride.h, 0);
+      // Tipped as the vehicle is, or on a hill the passenger goes out through its floor or roof.
+      person.quaternion.setFromEuler(_seatEuler.set(ride.p, ride.h, ride.l, 'YXZ'));
       personHeadingRef.current = ride.h;
       person.visible = true;
       motion.scripted = 'sitting';
@@ -6664,7 +6672,8 @@ function WorldScene({
       // Getting in or out, the script has placed the body itself: nothing held at all.
       // Weapon drawn, a drag turns the walker itself rather than swinging the camera off
       // it, so the shot goes where the view looks (combat/weapons.ts aims along the body).
-      if (combatRef.current?.weapon.drawn && !approaching && !scriptHolds && !ball.active) {
+      // A touch drag does the same with empty hands.
+      if ((combatRef.current?.weapon.drawn || control.touchLook) && !approaching && !scriptHolds && !ball.active) {
         personHeadingRef.current = wrapAngle(personHeadingRef.current + lookRef.current.yaw);
         lookRef.current.yaw = 0;
       }
@@ -7521,6 +7530,11 @@ function WorldScene({
         cabin.previousPosition.copy(occupant.position);
         cabinRotation(occupant, cabin.previousRotation);
         if (occupant.phase === 'walking' && control.cameraMode !== 'freecam') {
+          // A drag turns the walker as it does on the ground (see there).
+          if (control.touchLook || (occupant.onRoof && combatRef.current?.weapon.drawn)) {
+            occupant.heading = wrapAngle(occupant.heading + lookRef.current.yaw);
+            lookRef.current.yaw = 0;
+          }
           // Steered in the camper's frame, as the rider is in the bus's: 0 faces its nose.
           const move = steerWalker(
             occupant.heading, lookRef.current, input.brake ? 0 : input.forward, input.brake ? 0 : input.turn,
@@ -7635,11 +7649,20 @@ function WorldScene({
       // at their authored pace, which its phases are timed by. They go through the
       // animator as scripted clips so that whatever follows starts fresh rather than
       // finishing a transition begun before the vehicle.
-      const vehicleClip = vehicleInteractionRef.current?.state.clip;
+      const getting = vehicleInteractionRef.current;
+      const vehicleClip = getting?.state.clip;
       if (vehicleClip) motion.scripted = vehicleClip;
       const pose = stepBoxmanAnimator(boxmanAnimatorRef.current, motion, dt);
       boxman.play(pose.clip, vehicleClip ? 1 : pose.timeScale);
       boxman.update(dt);
+      const seated = getting ? seatedShare(getting.state) : 0;
+      // On the street: not in a seat, nor afoot in a cabin, on a deck or down a bus's aisle.
+      boxman.setGrounded(control.mode === 'foot' ? !control.seat && !insideBusRef.current
+        : !!getting && seated === 0 && !getting.vehicle.boat && !camperCabinRef.current);
+      // From where the body is, which on the way in is not yet at the seat.
+      if (getting?.state.seat.footwell) boxman.tuckLegs(getting.state.seat.footwell, getting.state.localPosition.y, seated);
+      const ridden = control.seat && control.board?.rides.get(control.seat.o)?.driver;
+      if (ridden?.footwell) boxman.tuckLegs(ridden.footwell, ridden.y, 1);
     }
     recordTick(histories.bus, bus);
     recordTick(histories.person, person);
@@ -7890,6 +7913,7 @@ function WorldScene({
         player: { x: around.x, y: around.y, z: around.z },
         groundAt: (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndexRef.current),
         terrain: terrainIndexRef.current,
+        night: nightFactorRef.current,
       });
     }
     // What the ENTER button floats over this frame, if anything — set below alongside the
@@ -8527,7 +8551,10 @@ function WorldScene({
     const scoped = combatRef.current?.weapon;
     if (scoped?.scoped && !viewStill) {
       const mounted = control.mode === 'horse';
-      const heading = mounted ? horseStateRef.current.heading : personHeadingRef.current;
+      const deck = camperCabinRef.current;
+      // On an RV's roof the walker's heading is kept in the RV's frame.
+      const heading = mounted ? horseStateRef.current.heading
+        : deck ? bodyHeading(deck.vehicle.body) + deck.occupant.heading : personHeadingRef.current;
       const forward = aimDirection(heading + lookRef.current.yaw, aimPitchFromLook(lookRef.current.pitchDeg), _scopeForward);
       state.camera.position.copy(mounted ? active.position : person.position);
       state.camera.position.y += mounted ? MOUNTED_SCOPE_HEIGHT : SCOPE_HEIGHT;
@@ -9369,6 +9396,7 @@ export function createTerminalVelocityRuntime({
     titleShown: false,
     initialStamina: initialStamina ?? null,
     trigger: false,
+    touchLook: false,
     enemies: false,
     weaponRequests: [],
     inventoryRequests: [],
@@ -9544,7 +9572,8 @@ export function createTerminalVelocityRuntime({
     clearVehicles() {
       return sceneApi?.applyClearVehicles() ?? 0;
     },
-    addLookDelta(dx, dy) {
+    addLookDelta(dx, dy, touch = false) {
+      control.touchLook = touch;
       control.lookDelta.x += dx;
       control.lookDelta.y += dy;
     },

@@ -8,6 +8,7 @@
  * the game's own (scripts/build-rv.mjs) and has no markers; rvModel.ts declares the same things for it.
  */
 
+import type { Footwell } from './gtaVehicleModel';
 export const GTA_VEHICLE_KINDS = ['helicopter', 'airplane', 'rv'] as const;
 /** The three the spawn menu lists by hand, plus 'traffic': the ambient parked cars drawn
  * from the model library (trafficVehicles.ts) and streamed along the roads, and 'boat': the
@@ -52,10 +53,12 @@ interface GtaVehicleDefinition {
   handling: 'car' | 'helicopter' | 'airplane' | 'boat';
   /** What the scene is multiplied by to be in metres. */
   scale: number;
+  /** GtaSeat.footwell, for a model whose own markers do not say. */
+  footwell?: Footwell;
 }
 
 export const GTA_VEHICLES: Record<GtaVehicleKind, GtaVehicleDefinition> = {
-  helicopter: { kind: 'helicopter', label: 'Helicopter', mass: 1400, handling: 'helicopter', scale: GTA_VEHICLE_SCALE },
+  helicopter: { kind: 'helicopter', label: 'Helicopter', mass: 1400, handling: 'helicopter', scale: GTA_VEHICLE_SCALE, footwell: { floor: -0.66, ahead: 0.36 } },
   airplane: { kind: 'airplane', label: 'Airplane', mass: 700, handling: 'airplane', scale: GTA_VEHICLE_SCALE },
   // A loaded motorhome of its length is five tonnes and more. Its scene arrives in metres already
   // (rvModel.ts), so nothing is left to scale.

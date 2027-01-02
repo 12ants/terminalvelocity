@@ -44,8 +44,18 @@ export interface GtaDoor {
   side: number;
 }
 
+/** Where a sitter's feet have to stay. */
+export interface Footwell {
+  /** The height of the floor, in the body frame, metres. */
+  floor: number;
+  /** How far ahead of the seat there is room for a heel, metres; left out, as far as legs reach. */
+  ahead?: number;
+}
+
 export interface GtaSeat extends GtaEntrance {
   driver: boolean;
+  /** Where the seat is so low that the seated clip's legs would hang through the floor. */
+  footwell?: Footwell;
   entrances: GtaEntrance[];
   door: GtaDoor | null;
 }
@@ -76,7 +86,7 @@ const _position = new THREE.Vector3();
  * Reads the metadata off one instance of a vehicle scene. `scene` must be unparented and
  * untransformed, which a fresh clone is. Hides the collision nodes as it goes.
  */
-export function readGtaVehicleMetadata(scene: THREE.Object3D, scale: number): GtaVehicleMetadata {
+export function readGtaVehicleMetadata(scene: THREE.Object3D, scale: number, footwell?: Footwell): GtaVehicleMetadata {
   const metadata: GtaVehicleMetadata = {
     seats: [],
     colliders: [],
@@ -112,7 +122,7 @@ export function readGtaVehicleMetadata(scene: THREE.Object3D, scale: number): Gt
           return object ? [transform(object)] : [];
         });
         const door = typeof node.userData.door_object === 'string' ? scene.getObjectByName(node.userData.door_object) : undefined;
-        metadata.seats.push({ ...seat, driver: node.userData.seat_type === 'driver', entrances,
+        metadata.seats.push({ ...seat, driver: node.userData.seat_type === 'driver', footwell, entrances,
           door: door ? { node: door, closedRotation: door.quaternion.clone(), side: seat.position.x >= 0 ? -1 : 1 } : null });
         break;
       }
