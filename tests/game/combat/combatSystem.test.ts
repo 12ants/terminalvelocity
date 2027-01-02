@@ -325,33 +325,33 @@ describe('guns', () => {
 
   it('wrecks a vehicle once its health is gone, and throws it up', () => {
     const body = createBody({
-      id: 'vehicle:sedan', mass: 1250, colliders: [collider(box(0.9, 0.7, 2.1), new THREE.Vector3(0, 0.7, 0))],
+      id: 'vehicle:car', mass: 1250, colliders: [collider(box(0.9, 0.7, 2.1), new THREE.Vector3(0, 0.7, 0))],
       position: new THREE.Vector3(0, 0, 10),
     });
-    const sedan: CombatVehicle = { id: 'gta-sedan-1', kind: 'sedan', body, wrecked: false };
-    const { combat, wreck, run } = setup({ vehicles: [sedan] });
+    const car: CombatVehicle = { id: 'gta-car-1', kind: 'traffic', body, wrecked: false };
+    const { combat, wreck, run } = setup({ vehicles: [car] });
     combat.selectWeapon('pistol');
-    const shots = Math.ceil(VEHICLE_HEALTH.sedan / WEAPONS.pistol.damage);
+    const shots = Math.ceil(VEHICLE_HEALTH.traffic / WEAPONS.pistol.damage);
     run(WEAPONS.pistol.cooldown * (shots - 1) + DT * 2, { trigger: true });
     expect(wreck).toHaveBeenCalledTimes(1);
-    expect(sedan.wrecked).toBe(true);
+    expect(car.wrecked).toBe(true);
     expect(body.linearVelocity.y).toBeGreaterThan(1);
   });
 
   it('wrecks a vehicle from a crash out of the same health gunfire wears down', () => {
     const body = createBody({
-      id: 'vehicle:sedan', mass: 1250, colliders: [collider(box(0.9, 0.7, 2.1), new THREE.Vector3(0, 0.7, 0))],
+      id: 'vehicle:car', mass: 1250, colliders: [collider(box(0.9, 0.7, 2.1), new THREE.Vector3(0, 0.7, 0))],
       position: new THREE.Vector3(0, 0, 10),
     });
-    const sedan: CombatVehicle = { id: 'gta-sedan-1', kind: 'sedan', body, wrecked: false };
-    const { combat, wreck, run } = setup({ vehicles: [sedan] });
+    const car: CombatVehicle = { id: 'gta-car-1', kind: 'traffic', body, wrecked: false };
+    const { combat, wreck, run } = setup({ vehicles: [car] });
     combat.selectWeapon('pistol');
     run(DT * 2, { trigger: true });
-    expect(sedan.wrecked).toBe(false);
-    expect(combat.damageVehicle(sedan, VEHICLE_HEALTH.sedan - WEAPONS.pistol.damage - 1)).toBe(false);
-    expect(combat.damageVehicle(sedan, 1)).toBe(true);
+    expect(car.wrecked).toBe(false);
+    expect(combat.damageVehicle(car, VEHICLE_HEALTH.traffic - WEAPONS.pistol.damage - 1)).toBe(false);
+    expect(combat.damageVehicle(car, 1)).toBe(true);
     expect(wreck).toHaveBeenCalledTimes(1);
-    expect(combat.damageVehicle(sedan, 50)).toBe(false);
+    expect(combat.damageVehicle(car, 50)).toBe(false);
     // Heard with the next tick, which comes after the crash.
     const result = combat.tick({
       now: 99, dt: DT, position: new THREE.Vector3(), aimYaw: 0, aimPitch: 0, walkerBody: null,

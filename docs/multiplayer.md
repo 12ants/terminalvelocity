@@ -1,6 +1,6 @@
 # Multiplayer
 
-Players in the same room see each other: on foot as the character each chose, in a sedan, helicopter,
+Players in the same room see each other: on foot as the character each chose, in a car, helicopter,
 airplane or RV as that model, in anything else as a box the size of what they ride,
 each with their name over them. They can chat, find each other on the teleport map and
 go to one another. Nothing else is shared: no collisions between players, no shared
@@ -14,7 +14,7 @@ no game server to run. (The first slice had its own Node relay; it was dropped f
 The title screen's MULTIPLAYER (`StartScreen.tsx`) asks for a name and a room code. JOIN
 ROAD TRIP joins that room; HOST A NEW ROAD TRIP makes a code. Either then starts as MAP's
 WALK does (`App.startRoadTrip` over `startAt(null, 'foot')`): on foot at the start, no
-intro and no sedan spawned. Everyone starts at the same spot and can grab a parked car or
+intro and no car spawned. Everyone starts at the same spot and can grab a parked car or
 spawn a vehicle from the garage. An invite link (`?room=`) opens the title on this screen
 with the code filled in. The host's
 HUD says the code; the game menu's Multiplayer section copies the link, chats, and has GO
@@ -47,7 +47,7 @@ own `WORLD_ORIGIN`, and two players in one room can have booted onto different o
 Everything below rides the one `client-state` frame, so the 8-a-second budget does not grow.
 
 - **Seats.** One player drives; the others sit in seats numbered from 1, a pair to a row behind
-  the driver (`vehicleSeats.ts`). Capacity follows the vehicle: sedan 4, RV 6,
+  the driver (`vehicleSeats.ts`). Capacity follows the vehicle: RV 6,
   helicopter 4, airplane 2, and the scattered cars by length (under 5 m 4, under 9 m 6,
   longer 10). A passenger walks up to a driven vehicle and presses E; the claim is `s: {o, i}`
   (driver's id, seat) on its own state. Nobody decides a contested seat: every page applies
@@ -56,8 +56,8 @@ Everything below rides the one `client-state` frame, so the 8-a-second budget do
   (`seatWorldPosition`), the same call on every page, and gets out when the driver does.
 - **The vehicle outlives the driver.** `c` is the vehicle last driven, standing where it was
   left, so a peer who gets out leaves the car in the world for everyone.
-- **Tilt and model.** `p`/`l` are pitch and roll, `v` the scattered car's model (index into
-  `TRAFFIC_MODELS`). The physics hull of a model is hidden when it is drawn for a peer.
+- **Tilt and model.** `p`/`l` are pitch and roll, `v` the scattered car's model (`trafficVariantOf`:
+  its place in `TRAFFIC_MODELS` plus 14, the older cars that stood before it). The physics hull of a model is hidden when it is drawn for a peer.
 - **Boarding.** On foot within reach of a driven vehicle with a free seat, the prompt reads
   `E · RIDE WITH <NAME>` and the touch button `RIDE`; seated, `E · GET OUT` and `EXIT`.
 - **Collisions.** Each page owns its own car and body. It gives the peers it draws a carried

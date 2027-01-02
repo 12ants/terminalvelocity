@@ -73,7 +73,6 @@ export const PROP_HEALTH: Record<PropKind, number> = {
 
 /** Hit points of each spawnable vehicle before it is wrecked. */
 export const VEHICLE_HEALTH: Record<GtaVehicleKind, number> = {
-  sedan: 150,
   helicopter: 120,
   airplane: 100,
   rv: 260,

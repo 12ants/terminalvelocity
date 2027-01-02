@@ -17,7 +17,7 @@ Needs Node 22.12+ (or 20.19+). Re-running the bootstrap is cheap.
 
 ## Controls
 
-You play as the boxman, with a chase camera behind whatever you are. Drag the view (mouse
+You play as one of four characters, with a chase camera behind whatever you are. Drag the view (mouse
 or touch look pad) to look around; it swings back behind you a moment after you let go.
 
 | Key | Does |
@@ -25,10 +25,10 @@ or touch look pad) to look around; it swings back behind you a moment after you 
 | `X` | Wake up on the bus, from the start screen |
 | `W` `A` `S` `D` / arrows | Walk, drive, fly, or move the freecam |
 | `Shift` | Run / boost / airplane throttle / helicopter dash |
-| `Space` | Jump; helicopter up; sedan and airplane brake; freecam rise |
+| `Space` | Jump; helicopter up; car and airplane brake; freecam rise |
 | `Q` | Freecam drop |
 | `E` | Get in or out of a vehicle, talk, listen |
-| `N` | Spawn a vehicle: car, sedan, helicopter or airplane |
+| `N` | Spawn a vehicle: a car, helicopter, airplane, boat or horse |
 | `B` | Get off the bus, or open the bus route planner |
 | `C` | Cycle camera: chase, cinematic, freecam |
 | `O` / `P` | World inspector / performance overlay |
@@ -94,7 +94,7 @@ from (in Sweden, Lantmäteriet's). All rendered geometry is generated locally fr
 
 | | |
 | --- | --- |
-| ![Gamla Stan on foot, chase camera, noon](docs/sc1.jpg) | ![Sergels Torg in a sedan, chase camera, dusk](docs/sc2.jpg) |
+| ![Gamla Stan on foot, chase camera, noon](docs/sc1.jpg) | ![Sergels Torg in a 90s car, chase camera, dusk](docs/sc2.jpg) |
 | ![Djurgården in a helicopter, cinematic camera, morning](docs/sc3.jpg) | ![Sickla in a Winnebago, freecam, night](docs/sc4.jpg) |
 
 Regenerate them with [`scripts/screenshots.sh`](scripts/screenshots.sh) (800×600, software WebGL, a few minutes per shot).

@@ -34,7 +34,7 @@ export interface UserSettings {
    * doesn't have to reselect it every session. */
   blobControlScheme: BlobControlScheme;
   /** Which body the walker wears (characterCatalog.ts). A character dropped from the
-   * catalog since it was saved falls back to the boxman rather than to nothing. */
+   * catalog since it was saved falls back to the default one rather than to nothing. */
   character: CharacterId;
   timeOfDay: number;
   /** Run the clock on its own (see timeOfDayPace) instead of holding still. */

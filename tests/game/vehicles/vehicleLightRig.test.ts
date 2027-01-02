@@ -52,7 +52,7 @@ describe('vehicle lamp fixtures and state', () => {
   it('starts ambient roadside cars dark and turns their headlights on once entered', () => {
     const prepared = prepareTrafficScene(makeBoxScene(), 4.2);
     const ambient = createTrafficVehicle(
-      prepared.scene, 'ambient-1', prepared.metadata, [], 'car_volkswagen_golf.glb',
+      prepared.scene, 'ambient-1', prepared.metadata, [], 'car_90s_hatch.glb',
       { headlightsOn: false, entered: false },
     );
     expect(ambient.headlightsOn).toBe(false);

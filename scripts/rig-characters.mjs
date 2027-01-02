@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 /**
- * Bakes the player characters in src/assets/models/player onto the boxman's skeleton, so
+ * Bakes the player characters into src/assets/models/player/rigged, onto the boxman's skeleton, so
  * every one of them walks, runs, jumps, sits and gets into cars with the boxman's 34 clips
  * (boxmanAnimation.ts) and nothing in the game has to know which body it is driving.
  *
- * The source models come rigged every which way (Rigify, Mixamo, a three-bone-per-limb
- * humanoid, a bird's rig on a janitor, no rig at all), and a clip only means something on
- * the skeleton it was keyed on. So rather than retarget 34 clips onto six rigs at runtime,
+ * A source model can come rigged any which way, or not at all, and a clip only means
+ * something on the skeleton it was keyed on. So rather than retarget 34 clips at runtime,
  * each mesh is moved onto a copy of the boxman's fourteen bones, once, here:
  *
  * 1. The mesh is measured in its bind pose and scaled to BOXMAN_HEIGHT, feet on 0.
@@ -32,10 +31,10 @@
  * glTF-Transform is not a dependency of the project; point --tools at a directory it is
  * installed in, the same one scripts/compress-models.mjs uses:
  *
- *   node scripts/rig-characters.mjs --tools /tmp/gltf-tools [--source <dir>] [--out <dir>] [id ...]
+ *   node scripts/rig-characters.mjs --tools /tmp/gltf-tools --source <dir> [--out <dir>] [id ...]
  *
- * `--source` is where the models to bake are, for the main characters, which are built
- * (build-main-characters.mjs) rather than kept.
+ * `--source` is where the models to bake are: they are built (build-main-characters.mjs)
+ * rather than kept.
  *
  * Every output is then compressed with compress-models.mjs's steps (meshopt, WebP).
  */
@@ -49,8 +48,7 @@ import { MeshoptDecoder as ThreeMeshoptDecoder } from 'three/examples/jsm/libs/m
 import { CHARACTER_RIGS } from './lib/characterRigs.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const BOXMAN_PATH = join(ROOT, 'src/assets/models/gta/boxman.glb');
-const SOURCE_DIR = join(ROOT, 'src/assets/models/player');
+const BOXMAN_PATH = join(ROOT, 'scripts/assets/boxman.glb');
 /** boxmanModel.ts's BOXMAN_HEIGHT: baked at the size the game shows it, so the loader's
  * own measure-and-scale is a no-op. */
 const HEIGHT = 1.75;
@@ -64,13 +62,13 @@ const WEIGHTED = new Set(['body_lower', 'body_upper', 'head', 'arm_upperL', 'arm
 const SIDES = [['L', 1], ['R', -1]];
 
 function usage() {
-  return 'Usage: node scripts/rig-characters.mjs --tools <dir> [--source <dir>] [--out <dir>] [--no-compress] [id ...]';
+  return 'Usage: node scripts/rig-characters.mjs --tools <dir> --source <dir> [--out <dir>] [--no-compress] [id ...]';
 }
 
 const argv = process.argv.slice(2);
 let tools = null;
-let outDir = join(SOURCE_DIR, 'rigged');
-let sourceDir = SOURCE_DIR;
+let outDir = join(ROOT, 'src/assets/models/player/rigged');
+let sourceDir = null;
 let compress = true;
 const only = [];
 for (let index = 0; index < argv.length; index += 1) {
@@ -84,7 +82,7 @@ for (let index = 0; index < argv.length; index += 1) {
     process.exit(0);
   } else only.push(arg);
 }
-if (!tools) {
+if (!tools || !sourceDir) {
   console.error(usage());
   process.exit(1);
 }
@@ -259,7 +257,7 @@ async function readSource(rig) {
   // The bind pose is the one the mesh was modelled in. The file's node pose need not be
   // (player_1 is saved mid-stride), and the weights only mean what they say in this one.
   // But the bind pose is in the skin's own frame, which need not be upright: player_1's
-  // and the janitor's are z-up, and show upright only because their bones carry the turn.
+  // are z-up, and show upright only because their bones carry the turn.
   // The turn is whichever of the 24 axis-aligned ones best lays the bind pose's vertices
   // over the file pose's: a stride's lean is no axis turn, so it is not taken along.
   gltf.scene.updateMatrixWorld(true);

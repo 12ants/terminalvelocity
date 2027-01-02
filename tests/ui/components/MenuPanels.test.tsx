@@ -6,7 +6,7 @@ import { CharacterPanel, SavesPanel } from '@/ui/components/MenuPanels';
 import { MultiplayerPanel } from '@/ui/components/MultiplayerPanel';
 
 describe('CharacterPanel', () => {
-  function renderPanel(character: Parameters<typeof CharacterPanel>[0]['character'] = 'boxman') {
+  function renderPanel(character: Parameters<typeof CharacterPanel>[0]['character'] = 'maja') {
     const onCharacter = vi.fn();
     render(<CharacterPanel mode="foot" character={character} onCharacter={onCharacter} onToggleBlobForm={vi.fn()}
       blobControlScheme="direct" onToggleBlobControlScheme={vi.fn()} onClose={vi.fn()} />);
@@ -14,15 +14,15 @@ describe('CharacterPanel', () => {
   }
 
   it('lists every character, the worn one pressed', () => {
-    renderPanel('diver');
+    renderPanel('elias');
     const pressed = CHARACTER_IDS.map((id) => [id, screen.getByRole('button', { name: CHARACTERS[id].label }).getAttribute('aria-pressed')]);
-    expect(pressed).toEqual(CHARACTER_IDS.map((id) => [id, String(id === 'diver')]));
+    expect(pressed).toEqual(CHARACTER_IDS.map((id) => [id, String(id === 'elias')]));
   });
 
   it('asks for the character pressed', () => {
     const onCharacter = renderPanel();
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Character' })).getByRole('button', { name: 'Janitor' }));
-    expect(onCharacter).toHaveBeenCalledWith('janitor');
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Character' })).getByRole('button', { name: 'Signe' }));
+    expect(onCharacter).toHaveBeenCalledWith('signe');
   });
 });
 

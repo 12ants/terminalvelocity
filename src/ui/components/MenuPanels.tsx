@@ -50,7 +50,7 @@ export function CharacterPanel({ mode, character, onCharacter, onToggleBlobForm,
           <kbd>V</kbd>
         </button>
       ) : null}
-      <CharacterPicker value={character} onChoose={onCharacter} others />
+      <CharacterPicker value={character} onChoose={onCharacter} />
     </MenuPanel>
   );
 }

@@ -164,17 +164,14 @@ export function readGtaVehicleMetadata(scene: THREE.Object3D, scale: number): Gt
   return metadata;
 }
 
-/** The kinds that come from a file: a boat is built in code (boatModel.ts). */
-export type FileVehicleKind = Exclude<GtaVehicleKind, 'boat'>;
+/** The kinds with one file each: a boat is built in code (boatModel.ts), and the street's
+ * cars load through trafficVehicles.ts. */
+export type FileVehicleKind = Exclude<GtaVehicleKind, 'boat' | 'traffic'>;
 
 const MODEL_URLS: Record<FileVehicleKind, string> = {
-  sedan: new URL('../../assets/models/gta/car.glb', import.meta.url).href,
   helicopter: new URL('../../assets/models/gta/heli.glb', import.meta.url).href,
   airplane: new URL('../../assets/models/gta/airplane.glb', import.meta.url).href,
   rv: new URL('../../assets/models/vehicles/rv.glb', import.meta.url).href,
-  // The ambient cars load through trafficVehicles.ts, never here; this only satisfies the
-  // record. instantiateGtaVehicleScene is never called with 'traffic'.
-  traffic: new URL('../../assets/models/vehicles/car_toyota_ae86.glb', import.meta.url).href,
 };
 
 const templates = new Map<FileVehicleKind, Promise<GLTF>>();

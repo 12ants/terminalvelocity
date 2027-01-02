@@ -13,8 +13,8 @@ budget protects. Working agreements and the command reference are in
 | `src/ui/components/`, `src/ui/hooks/`, `src/ui/styles/` | React overlays (loading curtain, teleport map, bus planner, inspector, phone, touch controls), small UI hooks, HUD CSS. |
 | `src/game/` | The runtime (`terminalVelocityRuntime.tsx`: canvas, loop, world streaming), config, input, settings, reset, spawn. |
 | `src/game/camera/` | Camera modes, rigs, follow camera, the cinematic director and opening. |
-| `src/game/vehicles/` | The bus (model, routing over drawn roads, driver, lifecycle, suspension), car, horse, and the spawnable sedan, helicopter and airplane (`gta*.ts`). |
-| `src/game/player/` | The pill (the code's name for the walker, drawn as the boxman), ball and blob forms, climbing, swimming, stamina and its save. |
+| `src/game/vehicles/` | The bus (model, routing over drawn roads, driver, lifecycle, suspension), car, horse, and the spawnable helicopter and airplane (`gta*.ts`). |
+| `src/game/player/` | The pill (the code's name for the walker, drawn as a character), ball and blob forms, climbing, swimming, stamina and its save. |
 | `src/game/wildlife/` | Gulls, deer and foxes: where they live, what they do, their shapes and the one mesh they are drawn in. |
 | `src/game/quests/` | Story-linked places and items: bonfire camp, phone, phone pickup. |
 | `src/game/combat/` | Enemies (bearmen that chase the walker; zombies, stalkers, wolves and hazmat men at night), weapons (crowbar, pistol, shotgun, AK-47, sniper rifle, RPG, grenades, chainsaw), health and the damage done to props and vehicles; `combatSystem.ts` is what the runtime ticks. |

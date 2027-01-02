@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { WORLD_READY_TIMEOUT } from './worldReady';
+import { openFromMenu, WORLD_READY_TIMEOUT } from './worldReady';
 
 const snapshot = (page: Page) => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get() ?? null);
 
@@ -20,7 +20,8 @@ const HOME = { lng: 18.176857, lat: 59.309383 };
 test('a far place is played from an origin of its own, and the map in play goes back home', async ({ page }) => {
   test.setTimeout(600_000);
   // The resume a far jump leaves before its reload (App's jumpFar), left once: the reload
-  // back home must not find it again.
+  // back home must not find it again. In the sedan, as a page from before it was removed
+  // left it: that is one of the street's cars now.
   await page.addInitScript((place) => {
     if (sessionStorage.getItem('e2e:far-start')) return;
     sessionStorage.setItem('e2e:far-start', '1');
@@ -32,17 +33,17 @@ test('a far place is played from an origin of its own, and the map in play goes 
   // Straight there, past the title, measured from Paris rather than from Nacka.
   await expect(page.getByRole('navigation', { name: 'Title' })).toHaveCount(0);
   expect(await playedFrom(page)).toEqual({ origin: PARIS, atHome: false });
-  // At the wheel of the sedan the jump was made in, parked where the player was set down,
+  // At the wheel of the car the jump was made in, parked where the player was set down,
   // which is the origin itself.
   await expect.poll(async () => (await snapshot(page))?.mode, { timeout: 90_000 }).toBe('vehicle');
   const there = (await snapshot(page))!;
-  expect(there.vehicles?.map((vehicle) => vehicle.kind)).toEqual(['sedan']);
+  expect(there.vehicles?.map((vehicle) => vehicle.kind)).toEqual(['traffic']);
   expect(Math.hypot(there.person.x, there.person.z)).toBeLessThan(30);
 
   // Home through the map in play: Gamla Stan is a continent away from this origin, so the
   // page reloads onto the home one.
   await page.keyboard.press('z');
-  await page.getByRole('button', { name: 'Open map' }).click();
+  await openFromMenu(page, 'Map');
   // The map is a lazy chunk, with maplibre behind it: slow the first time on a busy dev server.
   await expect(page.getByRole('dialog')).toBeVisible({ timeout: 90_000 });
   await Promise.all([

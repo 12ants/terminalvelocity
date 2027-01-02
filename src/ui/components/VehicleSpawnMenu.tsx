@@ -2,13 +2,12 @@ import { useRef } from 'react';
 import { seatCapacity } from '@/game/multiplayer/vehicleSeats';
 import { GTA_VEHICLE_KINDS, GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import { BOAT_MODELS } from '@/game/vehicles/boatCatalog';
-import { libraryModelNames, TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
+import { TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
 import { Icon } from '@/ui/components/Icon';
 import { useDialogFocus } from '@/ui/hooks/useDialogFocus';
 
 /** What each vehicle is flown or driven with, as the menu tells it before you get in. */
 const HOW_TO: Record<GtaVehicleKind, string> = {
-  sedan: 'WASD drive, Shift boost, Space handbrake, L lights',
   helicopter: 'Space up, X down, W/S lean, A/D turn, Shift dash, L lights',
   airplane: 'Shift throttle, W/S pitch, A/D roll, Space brake, L lights',
   rv: 'E at its side door to step in, and at the wheel to drive. A locker, a stove, a workbench, a TV and a hatch to the roof inside',
@@ -16,15 +15,14 @@ const HOW_TO: Record<GtaVehicleKind, string> = {
   boat: 'On the nearest water: WASD steer, Shift boost, Space slow down',
 };
 
-const LIBRARY_NAMES = libraryModelNames();
 /** The 90s cars first: they are what the streets are parked with. */
 const LIBRARY_ORDER = TRAFFIC_MODELS.map((model, index) => ({ model, index }))
   .sort((a, b) => Number(b.model.authored ?? false) - Number(a.model.authored ?? false));
 
 /**
  * The vehicle spawn menu: the game's own car and the horse, which are recalled rather than
- * duplicated, gta11's vehicles, and every model in the vehicle library (the 90s
- * cars parked along the streets, then the cars, motorhomes and buses found only here), any number of which can be
+ * duplicated, then the aircraft and the motorhome, the boats, and every model in the vehicle
+ * library (the 90s cars parked along the streets, then the SL bus), any number of which can be
  * parked. Each spawn lands in front of the player; E gets in.
  */
 export function VehicleSpawnMenu({
@@ -76,8 +74,8 @@ export function VehicleSpawnMenu({
         ))}
         {LIBRARY_ORDER.map(({ model, index }) => (
           <div className="render-option" key={model.file}>
-            <span>{LIBRARY_NAMES[index]}<small>{HOW_TO.traffic} · {seatCapacity('traffic', model.length)} seats</small></span>
-            <button type="button" aria-label={`Spawn ${LIBRARY_NAMES[index]}`} onClick={() => onSpawnVehicle('traffic', index)}>
+            <span>{model.label}<small>{HOW_TO.traffic} · {seatCapacity('traffic', model.length)} seats</small></span>
+            <button type="button" aria-label={`Spawn ${model.label}`} onClick={() => onSpawnVehicle('traffic', index)}>
               Spawn
             </button>
           </div>

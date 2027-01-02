@@ -9,7 +9,7 @@ a `logs/` entry.
 
 - Passenger seats and seat switching remain unimplemented; the animated interaction is driver-only.
 
-- Spawned vehicles ignore water: the sedan drives on it and the aircraft land on it.
+- Spawned vehicles ignore water: a car drives on it and the aircraft land on it.
 - Optional pointer lock on desktop, as gta11 has, behind a setting (the HUD sits over the
   canvas, so it cannot simply be on).
 - Spawned vehicles are not saved across a reload.

@@ -10,7 +10,7 @@ export const CRASH = {
    * bump at a jog's pace (about 20 km/h) dents nothing. */
   safeSpeed: 6,
   /** Hit points off the vehicle per m/s past that. A head-on into a wall at 20 m/s (72
-   * km/h) is 84, a sedan's 150 in two. */
+   * km/h) is 84, a car's 150 in two. */
   hpPerMps: 6,
   /** The change of speed past which the people inside are hurt too, and how much per m/s:
    * a 25 m/s wall is 39 off a player's 100. */

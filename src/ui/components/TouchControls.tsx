@@ -58,7 +58,7 @@ interface TouchControlsProps {
 }
 
 /** The interact button's word for a prompt: its verb, which is all a thumb-sized button
- * has room for ('ENTER CAR' and 'ENTER SEDAN' are both ENTER). */
+ * has room for ('ENTER CAR' and 'ENTER BOAT' are both ENTER). */
 /** The RV's prompts, whose first word alone would not say what the button does. */
 const RV_WORDS: Record<string, string> = {
   'OPEN THE LOCKER': 'LOCKER', 'USE THE WORKBENCH': 'CRAFT', 'CLIMB TO THE ROOF': 'ROOF', 'CLIMB BACK IN': 'GO IN',

@@ -2,6 +2,12 @@
 
 Part of the [progress folder](README.md). 
 
+- **Old vehicles and bodies removed** (2026-12-28): the GTA sedan, the fourteen older library
+  cars and motorhomes, and the eight bodies before the four main characters. The garage's library
+  is the twelve 90s cars and the SL bus; entries below that name the others are history. The small CRT television that stood beside
+  the newest sedan went with it; the RV has its own
+  ([log](../logs/2026-12-28-old-vehicles-and-bodies-out.md)).
+
 - **New vehicles, rigged Dude, and Bearman enemy** (2026-12-07): replaced the three removed
   traffic library vehicles with Muscle car, Peugeot 504 (stripping `KHR_materials_transmission`
   in `fixTrafficMaterial` so glass stays single-pass), and Volkswagen Golf II, and updated
@@ -49,11 +55,6 @@ Part of the [progress folder](README.md).
   - the CRT television, on while someone is aboard; E switches it
   - a ladder and a hatch to a roof deck that is walked like the cabin
   - the driver's seat; E at the wheel, at a stand, gets up again
-
-- A small low-poly CRT television stands beside the newest sedan (2026-11-29), on its
-  passenger side, playing a clip muted on repeat behind a scanline screen shader. One TV,
-  moved to each sedan spawned (the vehicle menu), removed with it. A dynamic
-  body a shot knocks about; the sedan and the walker pass over a set this small.
 
 - The boxman (gta11's character) is the default on-foot body, animated from its own clips
   over this game's walk physics. Since 2026-10-29 (later the same day) A/D turn it and W/S

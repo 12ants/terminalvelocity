@@ -12,7 +12,7 @@ export interface SeatPoint { x: number; y: number; z: number }
 /** The SL bus is the longest thing with a model: eight seats in a car-sized layout is
  * already a crowd, and a bus carries a good deal more than anyone needs in a road trip. */
 const BUS_LENGTH = 9;
-/** Rows of the layout this far apart along the vehicle, metres: a sedan's back seat. */
+/** Rows of the layout this far apart along the vehicle, metres: a saloon's back seat. */
 const ROW_GAP = 0.95;
 /** A driver this close to the centreline (a helicopter's, an aeroplane's) has its partner
  * beside it rather than mirrored through it. */
@@ -25,7 +25,6 @@ const SIDE_GAP = 0.9;
  * ambient cars (kind 'traffic') and the boats vary in. */
 export function seatCapacity(kind: string | null, length = 4.2): number {
   switch (kind) {
-    case 'sedan': return 4;
     case 'rv': return 6;
     case 'helicopter': return 4;
     case 'airplane': return 2;

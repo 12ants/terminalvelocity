@@ -32,7 +32,7 @@ export interface TrafficModel {
   /** Leftward fraction of width from centre for the driver's seat (default 0.16). */
   seatSide?: number;
   /** Built for this game by scripts/build-90s-cars.mjs: in metres, nose to +z, and marked
-   * the way the sedan is, with wheels that turn, a driver's door and its own lamps. */
+   * the way gta11's vehicles are, with wheels that turn, a driver's door and its own lamps. */
   authored?: boolean;
   /** An authored car's colours, commonest first; carPaint.ts adds the patched-up ones. */
   colors?: readonly number[];
@@ -40,22 +40,8 @@ export interface TrafficModel {
 
 /** Every library model. The garage lists them all; the streets are parked with STREET_MODELS. */
 export const TRAFFIC_MODELS: readonly TrafficModel[] = [
-  { file: 'car_toyota_ae86.glb', label: 'Toyota AE86', length: 4.2 },
-  { file: 'car_volkswagen_golf.glb', label: 'Volkswagen Golf', length: 4.0 },
-  { file: 'car_volkswagen_golf2.glb', label: 'Volkswagen Golf II', length: 4.0 },
-  { file: 'car_peugeot_504.glb', label: 'Peugeot 504', length: 4.5 },
-  { file: 'car_muscle.glb', label: 'Muscle car', length: 4.7 },
-  { file: 'car_toyota_carina_1984.glb', label: 'Toyota Carina', length: 4.4 },
-  { file: 'car_1984_toyota_carina.glb', label: 'Toyota Carina', length: 4.4 },
-  { file: 'car_dmc_delorean_1981.glb', label: 'DeLorean', length: 4.2 },
-  { file: 'car_saab_9009_old.glb', label: 'Saab 9009', length: 4.5 },
-  { file: 'car_shenmue.glb', label: 'Shenmue car', length: 4.5 },
-  { file: 'car_1991_mitsubishi_space_wagon.glb', label: 'Space Wagon', length: 4.5 },
-  { file: 'car_rv_toyota.glb', label: 'Toyota RV', length: 5.4 },
-  { file: 'rv_generic.glb', label: 'Motorhome', length: 6.0 },
-  { file: 'rv_ps1_spec.glb', label: 'Motorhome', length: 5.6 },
   { file: 'bus_sl_red.glb', label: 'SL bus', length: 11.0, seatForward: 0.37, seatSide: 0.24 },
-  // Last, because a room names a car by its place in this list (multiplayer/protocol.ts).
+  // A room names a car by its place in this list (multiplayer/protocol.ts): add at the end.
   { file: 'car_90s_saloon.glb', label: '90s saloon', length: 4.7, authored: true,
     colors: [CAR_COLORS.navy, CAR_COLORS.white, CAR_COLORS.maroon, CAR_COLORS.silver, CAR_COLORS.green] },
   { file: 'car_90s_estate.glb', label: '90s estate', length: 4.75, authored: true,
@@ -82,48 +68,31 @@ export const TRAFFIC_MODELS: readonly TrafficModel[] = [
     colors: [CAR_COLORS.olive, CAR_COLORS.white, CAR_COLORS.orange, CAR_COLORS.red, CAR_COLORS.brown] },
 ];
 
-/** The models left standing in the streets: the cars of the 90s and the older ones still
- * about then. The rest of the library is the garage's alone. */
+/** The models left standing in the streets: the cars. The bus is the garage's alone. */
 export const STREET_MODELS: readonly number[] = TRAFFIC_MODELS.flatMap((model, index) => model.authored ? [index] : []);
 
 /** Models a variant can name. A room carries a car as one number up to 255
  * (multiplayer/protocol.ts): this many models, times the eight liveries of carPaint.ts. */
 const VARIANT_MODELS = 32;
+/** The numbers before the bus's were fourteen older cars, gone since 2026-12-28. Left unused,
+ * so a page still open from before then and this one name the same car by the same number. */
+const FIRST_VARIANT = 14;
 
-/** The number a room knows a library car by. Unpainted it is the model's place in the list,
- * as it was before cars had liveries. */
+/** The number a room knows a library car by. */
 export function trafficVariantOf(modelIndex: number, paint: number): number {
-  return modelIndex + paint * VARIANT_MODELS;
+  return FIRST_VARIANT + modelIndex + paint * VARIANT_MODELS;
 }
 
 /** The car a room's number means; no model for a number this page's library has not got. */
 export function trafficOfVariant(variant: number | null): { model: TrafficModel | undefined; paint: number } {
   const value = variant ?? 0;
-  return { model: TRAFFIC_MODELS[value % VARIANT_MODELS], paint: Math.floor(value / VARIANT_MODELS) };
-}
-
-/**
- * A name for each library model as the garage lists it: its label, with a numeral after a
- * label already used, since two authors' Carinas (and two motorhomes, two buses) would
- * otherwise be two buttons of the same name.
- */
-export function libraryModelNames(models: readonly TrafficModel[] = TRAFFIC_MODELS): string[] {
-  const seen = new Map<string, number>();
-  return models.map((model) => {
-    const count = (seen.get(model.label) ?? 0) + 1;
-    seen.set(model.label, count);
-    return count === 1 ? model.label : `${model.label} ${toRoman(count)}`;
-  });
+  return { model: TRAFFIC_MODELS[value % VARIANT_MODELS - FIRST_VARIANT], paint: Math.floor(value / VARIANT_MODELS) };
 }
 
 /** Human-readable title for an ambient traffic model file, or null if unknown. */
 export function trafficModelLabel(modelFile: string | null): string | null {
   if (!modelFile) return null;
   return TRAFFIC_MODELS.find((model) => model.file === modelFile)?.label ?? null;
-}
-
-function toRoman(value: number): string {
-  return ['', 'I', 'II', 'III', 'IV', 'V'][value] ?? String(value);
 }
 
 const urls = import.meta.glob<string>('../../assets/models/vehicles/*.glb', {
@@ -147,8 +116,8 @@ export const TRAFFIC_SPAWN_RADIUS = 170;
 export const TRAFFIC_DESPAWN_RADIUS = 240;
 export const TRAFFIC_MIN_PLAYER_DISTANCE = 18;
 export const TRAFFIC_SPAWN_INTERVAL_MS = 900;
-/** How much longer the first car waits once a loaded world has settled. The landmarks and the
- * sedans by the road are let go in that same frame, and are downloads and parses of their own. */
+/** How much longer the first car waits once a loaded world has settled. The landmarks
+ * are let go in that same frame, and are downloads and parses of their own. */
 export const TRAFFIC_START_DELAY_MS = 1500;
 
 /** The side of the world the ambient cars are seeded on, in metres. A cell either has a
@@ -263,55 +232,22 @@ export function resolveTrafficCellSpot(
 const templates = new Map<string, Promise<GLTF>>();
 
 /**
- * The library's models come from several sources and three of their material choices draw
- * wrong in this world. Fixed once per template, so every copy shares the result:
- * - Unlit (KHR_materials_unlit) bodies ignore the sun, the shadow map and the night, so
- *   they glow flat at dusk beside every lit car: drawn Lambert, with the same map.
- * - A body exported with alpha BLEND (the Sharan) is sorted as glass and drawn see-through
- *   from most angles: cut out with an alpha test instead, writing depth like a solid.
- * - KHR_materials_pbrSpecularGlossiness is no longer read by three.js, so its colour is
- *   lost and the body draws white (the Shenmue car): its diffuse factor is the colour.
+ * What a library model's materials need in this world, once per template, so every copy
+ * shares the result: see-through glass, and paint and glass that the rain wets.
  */
 export function fixTrafficMaterial(
   material: THREE.Material, fixed: Map<THREE.Material, THREE.Material> = new Map(),
 ): THREE.Material {
   const known = fixed.get(material);
   if (known) return known;
-  let result: THREE.Material = material;
-  if (material instanceof THREE.MeshBasicMaterial) {
-    const lit = new THREE.MeshLambertMaterial({
-      name: material.name, color: material.color, map: material.map, side: material.side,
-      transparent: material.transparent, alphaTest: material.alphaTest, opacity: material.opacity,
-      vertexColors: material.vertexColors,
-    });
-    material.dispose();
-    result = lit;
-  }
-  const specGloss = (material.userData.gltfExtensions as Record<string, { diffuseFactor?: number[] }> | undefined)
-    ?.KHR_materials_pbrSpecularGlossiness;
-  if (specGloss?.diffuseFactor && 'color' in result && result.color instanceof THREE.Color) {
-    const [r, g, b] = specGloss.diffuseFactor;
-    result.color.setRGB(r, g, b, THREE.SRGBColorSpace);
-  }
-  // Transmission triggers a second full-scene render pass in three.js every frame; keep
-  // transmissive car glass (Peugeot 504) as plain alpha-blended transparency instead.
-  if (result instanceof THREE.MeshPhysicalMaterial && result.transmission > 0) {
-    result.transmission = 0;
-    result.transparent = true;
-    result.opacity = Math.min(result.opacity, 0.35);
-    result.depthWrite = false;
-  }
-  if (result.transparent && result.opacity >= 0.99) {
-    result.transparent = false;
-    result.alphaTest = Math.max(result.alphaTest, 0.5);
-    result.depthWrite = true;
-  } else if (result.transparent && result.opacity > 0.35 && !result.userData.tinted) {
+  if (material.transparent && material.opacity > 0.35 && !material.userData.tinted) {
     // Dark-tinted GLB glass that is not meant to be (`tinted` in the material's extras) hides the seated driver
     // from outside and dims the cab view; keep it at saloon-window clarity.
-    result.opacity = 0.35;
-    result.depthWrite = false;
+    material.opacity = 0.35;
+    material.depthWrite = false;
   }
-  fixed.set(material, rainedOn(result));
+  const result = rainedOn(material);
+  fixed.set(material, result);
   return result;
 }
 
@@ -356,7 +292,7 @@ export interface PreparedTrafficScene {
   width: number;
   height: number;
   /** The model's own wheel nodes, wrapped so they can spin and steer. Empty for the models
-   * whose wheels are part of the body mesh (all but the DeLorean, the Shenmue and the SL bus). */
+   * whose wheels are part of the body mesh (all but the SL bus). */
   visualWheels: VisualWheel[];
 }
 
@@ -403,7 +339,7 @@ export function prepareTrafficModel(root: THREE.Object3D, model: TrafficModel): 
 }
 
 /** A car built for this game is already in metres in the body's frame: its markers are read
- * as the sedan's are, and nothing about it is guessed. */
+ * as gta11's are, and nothing about it is guessed. */
 function prepareAuthoredScene(root: THREE.Object3D): PreparedTrafficScene {
   _box.setFromObject(root).getSize(_size);
   const metadata = readGtaVehicleMetadata(root, 1);
@@ -449,7 +385,7 @@ export function prepareTrafficScene(
   root.updateMatrixWorld(true);
   _box.setFromObject(root);
   _box.getCenter(_center);
-  // Centred over the body's origin, which is its centre of mass: the motorhomes were
+  // Centred over the body's origin, which is its centre of mass: two motorhomes were
   // authored with the origin at the back bumper, and with the mass there one sat back on
   // its tail and could not be driven.
   root.position.x -= _center.x;
@@ -527,9 +463,9 @@ export function prepareTrafficScene(
     hullBottom: bottom,
   };
 
-  // The models that carry their own wheel nodes (the DeLorean, the Shenmue and the SL bus) get them
-  // wrapped in a pivot at the hub, so they can spin and the front pair steer. The rest draw
-  // their wheels as part of the body mesh and have none.
+  // A model that carries its own wheel nodes (the SL bus) gets them
+  // wrapped in a pivot at the hub, so they can spin and the front pair steer. One that draws
+  // its wheels as part of the body mesh has none.
   const visualWheels: VisualWheel[] = [];
   const wheelNodes: THREE.Object3D[] = [];
   root.traverse((node) => {

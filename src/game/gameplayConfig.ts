@@ -61,8 +61,8 @@ export const CHARACTER = {
 } as const;
 
 /**
- * The on-foot forms beyond the boxman. Off for now: the blob (G) and the ball it and the
- * boxman curl into (hold X) are switched off at their entry points and out of the menus,
+ * The on-foot forms beyond the character. Off for now: the blob (G) and the ball it and the
+ * character curl into (hold X) are switched off at their entry points and out of the menus,
  * not removed, so the models, controls and tests stay ready to flip back on.
  */
 export const PLAYER_FORMS = { blob: false, ball: false } as const;

@@ -50,7 +50,7 @@ const captured: {
   onPickup?: (pickup: { max: number; grew: boolean; key: number }) => void;
   onPhoneFound?: () => void;
   onGpsFound?: () => void;
-  onVehicleKind?: (kind: 'sedan' | 'helicopter' | 'airplane' | null) => void;
+  onVehicleKind?: (kind: 'traffic' | 'helicopter' | 'airplane' | null) => void;
   onHeadlights?: (on: boolean) => void;
   onAutoDrive?: (active: boolean) => void;
   onOpeningHold?: (holding: boolean) => void;
@@ -529,14 +529,12 @@ describe('App', () => {
     expect(runtime.setCharacter).toHaveBeenLastCalledWith('signe');
   });
 
-  it('goes back from the characters with nothing started, and shows the other looks on asking', () => {
+  it('goes back from the characters with nothing started', () => {
     showTitle();
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'New game' }));
-    expect(screen.queryByRole('button', { name: 'Janitor' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Other looks' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Janitor' }));
-    expect(runtime.setCharacter).toHaveBeenLastCalledWith('janitor');
+    fireEvent.click(screen.getByRole('button', { name: 'Amir' }));
+    expect(runtime.setCharacter).toHaveBeenLastCalledWith('amir');
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByRole('navigation', { name: 'Title' })).toBeInTheDocument();
     expect(runtime.startOpeningRide).not.toHaveBeenCalled();
@@ -2761,11 +2759,11 @@ describe('App', () => {
   });
 
   it('puts the walker in the body the player saved, from the start', () => {
-    localStorage.setItem(USER_SETTINGS_STORAGE_KEY, JSON.stringify({ character: 'janitor' }));
+    localStorage.setItem(USER_SETTINGS_STORAGE_KEY, JSON.stringify({ character: 'elias' }));
     render(<App />);
-    // Before the scene loads a body, not after: otherwise the boxman is loaded only to be
+    // Before the scene loads a body, not after: otherwise the default one is loaded only to be
     // swapped straight out.
-    expect(runtime.setCharacter).toHaveBeenCalledWith('janitor');
+    expect(runtime.setCharacter).toHaveBeenCalledWith('elias');
   });
 
   it('offers a reset that is disabled until a dial has actually been moved', () => {
@@ -2833,7 +2831,7 @@ describe('App', () => {
       revealHud();
       act(() => {
         captured.onMode?.('vehicle');
-        captured.onVehicleKind?.('sedan');
+        captured.onVehicleKind?.('traffic');
       });
       fireEvent.click(menuButton('Map'));
       await screen.findByRole('dialog');
@@ -2844,7 +2842,7 @@ describe('App', () => {
       expect(runtime.teleportTo).not.toHaveBeenCalled();
       const settings = JSON.parse(localStorage.getItem(USER_SETTINGS_STORAGE_KEY) ?? '{}') as { timeOfDay?: number };
       const resume = readResume(localStorage);
-      expect(resume).toMatchObject({ place: PARIS, vehicle: 'sedan' });
+      expect(resume).toMatchObject({ place: PARIS, vehicle: 'traffic' });
       if (settings.timeOfDay !== undefined) expect(resume?.timeOfDay).toBe(settings.timeOfDay);
     });
 
@@ -2941,7 +2939,7 @@ describe('App multiplayer', () => {
   // A road trip puts its room in the address bar, which the next test would read as an invite.
   afterEach(() => window.history.replaceState({}, '', '/'));
 
-  it('starts a road trip from the title: a new room, on foot with no sedan', async () => {
+  it('starts a road trip from the title: a new room, on foot with no car', async () => {
     showTitle();
     render(<App />);
     showWorld();
@@ -2989,7 +2987,7 @@ describe('App multiplayer', () => {
     render(<App />);
     revealHud();
     act(() => {
-      captured.onVehicleKind?.('sedan');
+      captured.onVehicleKind?.('traffic');
       captured.onMode?.('vehicle');
     });
     const legend = document.querySelector('.control-hint') as HTMLElement;

@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { gltfLoader } from '@/game/gltfLoaders';
 import {
-  fixTrafficMaterial, libraryModelNames, prepareTrafficModel, prepareTrafficScene, resolveTrafficCellSpot, SEATED_HEAD_HEIGHT, trafficCellHasCar, trafficHash,
+  fixTrafficMaterial, prepareTrafficModel, prepareTrafficScene, resolveTrafficCellSpot, SEATED_HEAD_HEIGHT, trafficCellHasCar, trafficHash,
   TRAFFIC_MODELS, trafficModelLabel,
 } from '@/game/vehicles/trafficVehicles';
 import { liveriesOf } from '@/game/vehicles/carPaint';
@@ -29,8 +29,6 @@ const DRIVE: GtaVehicleControls = { forward: 1, turn: 0, boost: false, brake: fa
 /** The models that carry their own wheel nodes, parsed in Node (textures fail fast, as
  * in gtaVehicles.test.ts; only geometry and node names are read). */
 const WHEEL_MODELS = [
-  { file: 'car_dmc_delorean_1981.glb', length: 4.2 },
-  { file: 'car_shenmue.glb', length: 4.5 },
   { file: 'bus_sl_red.glb', length: 11 },
 ];
 const parsedWheels = new Map<string, THREE.Object3D>();
@@ -84,25 +82,6 @@ describe('prepareTrafficScene', () => {
     const prepared = prepareTrafficScene(boxScene(2.5, 3.3, 11), 11);
     const seat = prepared.metadata.seats[0].position;
     expect(seat.y - prepared.metadata.hullBottom).toBeLessThanOrEqual(prepared.height * 0.34 + 1e-6);
-  });
-
-  it('draws unlit, see-through and spec-gloss bodies as solid lit paint', () => {
-    const unlit = fixTrafficMaterial(new THREE.MeshBasicMaterial({ color: 0xff0000 }));
-    expect(unlit).toBeInstanceOf(THREE.MeshLambertMaterial);
-    const glassy = fixTrafficMaterial(new THREE.MeshStandardMaterial({ transparent: true }));
-    expect(glassy.transparent).toBe(false);
-    expect(glassy.alphaTest).toBe(0.5);
-    const window = fixTrafficMaterial(new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.4 }));
-    expect(window.transparent).toBe(true);
-    const transmissive = fixTrafficMaterial(new THREE.MeshPhysicalMaterial({ transmission: 0.8, opacity: 1 })) as THREE.MeshPhysicalMaterial;
-    expect(transmissive.transmission).toBe(0);
-    expect(transmissive.transparent).toBe(true);
-    expect(transmissive.opacity).toBeLessThanOrEqual(0.35);
-    const specGloss = new THREE.MeshStandardMaterial();
-    specGloss.userData.gltfExtensions = { KHR_materials_pbrSpecularGlossiness: { diffuseFactor: [0, 0, 1, 1] } };
-    const painted = fixTrafficMaterial(specGloss) as THREE.MeshStandardMaterial;
-    expect(painted.color.b).toBeCloseTo(1);
-    expect(painted.color.r).toBeCloseTo(0);
   });
 
   it('turns a model authored longer in x so its length runs along z', () => {
@@ -215,13 +194,9 @@ describe('every library model, as the garage spawns it', () => {
   }
 
   it('names each one apart in the garage', () => {
-    const names = libraryModelNames();
+    const names = TRAFFIC_MODELS.map((model) => model.label);
     expect(names).toHaveLength(TRAFFIC_MODELS.length);
     expect(new Set(names).size).toBe(names.length);
-    expect(names).toContain('Toyota Carina II');
-    expect(names).toContain('Muscle car');
-    expect(names).toContain('Peugeot 504');
-    expect(names).toContain('Volkswagen Golf II');
     expect(names).toContain('SL bus');
   });
 });
@@ -240,10 +215,9 @@ describe('the 90s cars', () => {
     return scene;
   };
 
-  it('are twelve, and leave every older car its place in the list a room names it by', () => {
+  it('are twelve, after the bus', () => {
     expect(cars).toHaveLength(12);
     expect(TRAFFIC_MODELS.slice(-12)).toEqual(cars);
-    expect(TRAFFIC_MODELS.findIndex((model) => model.file === 'bus_sl_red.glb')).toBe(14);
   });
 
   it('are all that is parked in the streets, in every colour they come in', () => {
@@ -295,7 +269,7 @@ describe('the 90s cars', () => {
       }
     });
 
-    it(`reads ${model.file} as the sedan is read, and stands it on its tyres`, async () => {
+    it(`reads ${model.file} as gta11's are read, and stands it on its tyres`, async () => {
       const prepared = prepareTrafficModel(await parse(model.file), model);
       const { metadata } = prepared;
       expect(Math.abs(prepared.length - model.length)).toBeLessThan(0.06);
@@ -417,9 +391,9 @@ describe('visual wheels on the real models', () => {
     expect(darkGlass.depthWrite).toBe(false);
   });
 
-  it('resolves display titles for traffic models like Peugeot 504', () => {
-    expect(trafficModelLabel('car_peugeot_504.glb')).toBe('Peugeot 504');
-    expect(gtaVehicleDisplayLabel({ kind: 'traffic', modelFile: 'car_peugeot_504.glb' })).toBe('Peugeot 504');
-    expect(gtaVehicleDisplayLabel({ kind: 'sedan', modelFile: null })).toBe('Sedan');
+  it('resolves display titles for traffic models like the Saab 900', () => {
+    expect(trafficModelLabel('car_saab_900.glb')).toBe('Saab 900');
+    expect(gtaVehicleDisplayLabel({ kind: 'traffic', modelFile: 'car_saab_900.glb' })).toBe('Saab 900');
+    expect(gtaVehicleDisplayLabel({ kind: 'helicopter', modelFile: null })).toBe('Helicopter');
   });
 });

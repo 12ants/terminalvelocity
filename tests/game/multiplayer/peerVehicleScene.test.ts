@@ -22,8 +22,8 @@ vi.mock('@/game/vehicles/gtaVehicleModel', async (importOriginal) => {
 import { loadVehicleScene } from '@/game/multiplayer/remoteAvatars';
 
 describe("a peer's vehicle model", () => {
-  it('hides the physics hull, so no solid box shows inside the car', async () => {
-    const model = await loadVehicleScene('sedan');
+  it('hides the physics hull, so no solid box shows inside the cabin', async () => {
+    const model = await loadVehicleScene('helicopter');
     expect(model).not.toBeNull();
     const hull = model!.scene.getObjectByName('hull')!;
     expect(hull.visible).toBe(false);

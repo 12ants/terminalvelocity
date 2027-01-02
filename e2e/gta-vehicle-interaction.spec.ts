@@ -2,32 +2,18 @@ import { expect, test } from '@playwright/test';
 import { START_LOCATION } from '../src/game/config';
 import { localToLngLat } from '../src/world/geo';
 import { CAR } from '../src/game/gameplayConfig';
-import { startFromOpening } from './worldReady';
+import { gotoWorldReady, skipTitle } from './worldReady';
 
-for (const [kind, label] of [['sedan', 'Sedan'], ['helicopter', 'Helicopter'], ['airplane', 'Airplane']] as const) {
+for (const [kind, label] of [['traffic', '90s saloon'], ['helicopter', 'Helicopter'], ['airplane', 'Airplane']] as const) {
   test(`${label} animates boarding, shows the driver, and returns to walking`, async ({ page }) => {
-    // Off the opening bus and waiting for it to pull away, then a full board and exit: each
-    // case ran 4.9-5.0 minutes under software WebGL, against the 300 s default, and timed
-    // out a different vehicle each run. The other opening-ride specs allow 480 s.
+    // A full board and exit, minutes of wall clock under software WebGL.
     test.setTimeout(480_000);
-    await page.goto('/?dev=1');
-    await expect(page.locator('.world-curtain')).toHaveCount(0, { timeout: 240_000 });
+    // On foot at a saved place: the driver lets nobody off the opening bus until spoken to.
+    await skipTitle(page);
+    await gotoWorldReady(page, '/?dev=1', { start: false });
     const snapshot = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
-    // The opening ride can board after the curtain lifts; until it is started, B is
-    // swallowed by the film.
-    await startFromOpening(page);
-    if ((await snapshot()).mode === 'bus') {
-      await page.keyboard.press('b');
-      await expect.poll(async () => (await snapshot()).mode, { timeout: 120_000 }).toBe('foot');
-      // Set down beside the bus, the sedan would be spawned with its driver's door against
-      // the bus's flank, and the exit rightly refused as blocked. Let the bus pull away,
-      // gone once it starts to: its 80m drive is minutes of wall clock under software WebGL.
-      await page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.sendBusAway());
-      await expect.poll(async () => (await snapshot()).phase, { timeout: 180_000 }).toBe('hidden');
-    }
-    // Keep the sedan at the initial origin to guard against a hidden bus collider.
     const staging = localToLngLat(START_LOCATION, { x: 32, z: 32 });
-    if (kind !== 'sedan') await page.evaluate(({ lng, lat }) => window.__TERMINALVELOCITY_BUS_RIDER__!.teleport(lng, lat), staging);
+    if (kind !== 'traffic') await page.evaluate(({ lng, lat }) => window.__TERMINALVELOCITY_BUS_RIDER__!.teleport(lng, lat), staging);
     await page.keyboard.press('n');
     await page.getByRole('button', { name: `Spawn ${label}`, exact: true }).click();
     await expect.poll(async () => (await snapshot()).vehicles?.some((vehicle) => vehicle.kind === kind), { timeout: 30_000 }).toBe(true);
@@ -58,16 +44,11 @@ for (const [kind, label] of [['sedan', 'Sedan'], ['helicopter', 'Helicopter'], [
 }
 
 test('removing a vehicle during boarding releases the walker', async ({ page }) => {
-  await page.goto('/?dev=1');
-  await expect(page.locator('.world-curtain')).toHaveCount(0, { timeout: 240_000 });
+  await skipTitle(page);
+  await gotoWorldReady(page, '/?dev=1', { start: false });
   const snapshot = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
-  await startFromOpening(page);
-  if ((await snapshot()).mode === 'bus') {
-    await page.keyboard.press('b');
-    await expect.poll(async () => (await snapshot()).mode, { timeout: 120_000 }).toBe('foot');
-  }
   await page.keyboard.press('n');
-  await page.getByRole('button', { name: 'Spawn Sedan', exact: true }).click();
+  await page.getByRole('button', { name: 'Spawn 90s saloon', exact: true }).click();
   await expect.poll(async () => (await snapshot()).vehicles?.length, { timeout: 30_000 }).toBe(1);
   const before = await snapshot();
   const [x, , z] = before.vehicles![0].entrances[0];
