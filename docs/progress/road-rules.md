@@ -43,6 +43,10 @@ rule holds everywhere. A place that looks wrong gets a better rule, not an excep
 | A joint between two pieces of one street is no end of its pavement: no nose is cut there. | `taken` in `roads/bridgeDecks.ts` |
 | Two decks that end on one line are railed along it: a railing is open only where the other deck goes on past it. | `carriesOnPastRailing` in `roads/bridgeRailings.ts` |
 | A cutting's walls and shoulders stay out of the lanes of the street it leaves. **Under the edge of that street's asphalt the wall's bare face stays**, with no coping or railing, so that there is never an opening between two roads at different heights. A shorter stretch than 6 m between two such faces has no railing either. | `streetsLeft`, `clearOfRoad`, `lipsOf` in `roads/gores.ts` |
+| **Whatever a cutting opens in the ground is covered.** What its lanes, shoulders, wall tops, pavements and the streets over it leave is paved, from the road's height up to the ground's, and goes on in under what is round it. | `cuttingBedsJob` in `roads/cuttingBeds.ts` |
+| Where a street's asphalt ends over a cutting it goes down to the shoulder in a slope, not in a bare step. Never in the lanes, and not where a bridge begins. | `cuttingBedsJob`, `lowDeckPaths` |
+| A wall's top goes on in under the ground behind it, and stops where another road's wall stands close behind. A low wall ends in a riser. | `addCoping`, `addStepsAtEnds` in `roads/tunnelGeometry.ts` |
+| Where one deck ends on the next, in a bend too, nothing stands across the sidewalk. | `EDGE_ON_CUT` in `roads/bridgeDecks.ts` |
 | A ramp's cut through the pavement carries on into its next piece of map while the ramp is under 0.5 m up. | `cutsCarriedOn` in `roads/surfaceWays.ts` |
 | **A bridge that runs through a hill gets an open cutting there.** | `runsThroughHill` in `roads/tunnelPlan.ts` |
 | **A platform with no track above ground by it is under the ground** if it is over 90 m long or a street runs through it. | `platformsAtStreetLevel` in `providers/maplibreNormalize.ts` |

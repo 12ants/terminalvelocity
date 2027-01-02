@@ -641,6 +641,25 @@ describe('deck sheets', () => {
       expect(across).toEqual([]);
     });
 
+    it('has no railing across where one deck\'s goes on as the next one\'s, in a bend as well', () => {
+      // The spur is level with the second and passes over the first: the two are two sheets.
+      const spur = [{ x: 80, z: -10 }, { x: 30, z: -10 }, { x: 0, z: -30 }, { x: -40, z: -20 }, { x: -50, z: 20 }];
+      const climbing = (along: number) => 6 + Math.max(0, Math.min(6, (along - 50) * 0.2));
+      for (const by of [0, 0.02, 0.04, 0.06, 0.08, 0.1]) {
+        // Bending off at once: the outline has its corners a few centimetres off the cut.
+        const bend = (to: number) => Array.from({ length: 41 }, (_, step) => ({ x: to * step * 2, z: by * Math.min(step, 4) ** 2 + by * 8 * Math.max(0, step - 4) }));
+        const walked = (id: string, points: LocalPoint[]): DeckWay => ({ ...deck(id, points, 6), sidewalks: [points] });
+        const sheets = plan([
+          walked('first', bend(-1).reverse()), walked('second', bend(1)),
+          { ...deck('spur', spur, 6, 6, 6), heightAt: climbing, liftAt: climbing },
+        ]);
+        expect(sheets.length).toBeGreaterThan(1);
+        const across = sheets.flatMap((sheet) => sheet.railingLines).flatMap((points) => points.slice(1).map((b, index) => [points[index], b]))
+          .filter(([a, b]) => Math.abs(a.x) < 1.5 && Math.abs(b.x) < 1.5 && Math.abs(a.z - b.z) > 1.5);
+        expect(across, `${by}`).toEqual([]);
+      }
+    });
+
     it('lies along the outside of a bridge\'s two one-way carriageways, not between them', () => {
       // Kerbs 1m apart, each its own way, both with houses along them.
       const oneWay = (id: string, points: LocalPoint[]): DeckWay => ({

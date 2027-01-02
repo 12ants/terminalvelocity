@@ -328,6 +328,10 @@ const polygonPaths = (polygons: readonly Polygon[]) => ringsToPaths(polygons.fla
 
 /** An edge of a sheet this near the line its way was cut on is the cut, metres. */
 const ON_CUT = 0.06;
+/** And an edge of its outline, which the joining and the rounding leave a few centimetres
+ * out where the way bends into the cut: two centimetres past the reach of it, the sidewalk's
+ * end west of Fridhemsplan was no cut, and both decks had a railing across the sidewalk. */
+const EDGE_ON_CUT = 0.15;
 /** At a cut the next deck carries the road on, and a sheet has no wall there: its concrete
  * was a pale line across the asphalt. The asphalt runs on under the next one instead, this
  * far and this much lower, so no light comes through between the two. Further on the outside
@@ -2155,8 +2159,8 @@ export function* planDeckSheetsJob(
     const onOutline = outlineProbe(polygons, 0.02);
     /** The cut an outline edge lies on: both its ends on the line, within the deck's width. */
     const cutUnder = (a: number, b: number) => cutLines.find((cut) => [a, b].every((at) => (
-      Math.abs((x[at] - cut.x) * cut.dx + (z[at] - cut.z) * cut.dz) < ON_CUT
-        && Math.abs((x[at] - cut.x) * cut.dz - (z[at] - cut.z) * cut.dx) < cut.half + CLOSE_RADIUS)));
+      Math.abs((x[at] - cut.x) * cut.dx + (z[at] - cut.z) * cut.dz) < EDGE_ON_CUT
+        && Math.abs((x[at] - cut.x) * cut.dz - (z[at] - cut.z) * cut.dx) < cut.half + CLOSE_RADIUS + EDGE_ON_CUT)));
     const onBand = band.length ? outlineProbe(band, 0.05) : () => false;
     /** Whether an outline edge is the end of a sidewalk across the way, with the ground's
      * pavement before it: nobody's railing. */

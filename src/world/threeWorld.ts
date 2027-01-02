@@ -25,6 +25,7 @@ import { bakeLanduseLevels, bakeTile, doorPavingKey, type SurfaceBake, type Surf
 import { besideRoundabout, findRoundaboutsJob, islandAreas, liesOnGround, type Roundabout } from '@/world/roads/roundabouts';
 import { clearOfRoad, cuttingGoresJob, inAnyGore, streetsLeft, type CuttingGore, type SunkWay } from '@/world/roads/gores';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
+import { cuttingBedsJob, lowDeckPaths } from '@/world/roads/cuttingBeds';
 import { cuttingWalksJob } from '@/world/roads/cuttingWalks';
 import { approachPavementsJob } from '@/world/roads/approachPavements';
 import { pavementTapersJob } from '@/world/roads/pavementTapers';
@@ -5096,12 +5097,20 @@ export function createThreeWorld(
       staging.surfacePlanning = null;
       // The pavements that go on through the dips under the decks (cuttingWalks.ts), round
       // the streets on the ground that come into them.
+      const overCuttings: Polygon[] = cuttingGores.flatMap(({ polygons }) => polygons);
       if (density && staging.tunnelPlan) {
         const roadsById = new Map(visibleRoads.map((road) => [road.id, road]));
         deckSidewalks.push(...yield* cuttingWalksJob(staging.tunnelPlan, (roadId, point) => {
           const road = roadsById.get(roadId);
           return !!road && takesPavement(road) && densityAt(density, point.x, point.z) >= PAVEMENT_MIN_DENSITY;
-        }, surfacePlan.tiles, cuttingGores.flatMap(({ polygons }) => polygons)));
+        }, surfacePlan.tiles, overCuttings.slice(), overCuttings));
+      }
+      // And whatever is still open to the sky over them (cuttingBeds.ts).
+      if (staging.tunnelPlan) {
+        yield;
+        deckSidewalks.push(...yield* cuttingBedsJob(staging.tunnelPlan, surfacePlan.tiles, overCuttings,
+          (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndex()), (x, z) => roadGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, terrainIndex()),
+          lowDeckPaths(visibleRoads, roadElevationProfiles)));
       }
       // The surface itself: the carriageway and the paths, a mesh a block of tiles. Built
       // over the relief and, with real elevation, cut onto the ground's own triangles like

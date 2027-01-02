@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ringsToPaths } from '@/world/roads/polygonOps';
 import * as THREE from 'three';
 import { buildRoadElevationProfiles } from '@/world/roads/roadElevationProfile';
 import { planTunnels, TUNNEL_HEADROOM, TUNNEL_SHOULDER, TUNNEL_WALL_THICKNESS } from '@/world/roads/tunnelPlan';
@@ -155,13 +156,40 @@ describe('buildTunnelGeometry', () => {
 
   it('caps a cutting\'s walls out to where the ground is cut', () => {
     const faces = faceNormals(buildTunnelGeometry(fixture()).cuttingWalls!);
-    const caps = faces.filter(({ normal }) => normal.y > 0.99);
+    const caps = faces.filter(({ normal }) => normal.y > 0.9999);
     expect(caps.some(({ centre }) => centre.x > WIDTH / 2 + TUNNEL_SHOULDER)).toBe(true);
     expect(caps.some(({ centre }) => centre.x < -(WIDTH / 2 + TUNNEL_SHOULDER))).toBe(true);
     for (const { centre } of caps) {
       expect(Math.abs(centre.x)).toBeGreaterThan(WIDTH / 2 + TUNNEL_SHOULDER - 1e-6);
       expect(Math.abs(centre.x)).toBeLessThan(WIDTH / 2 + TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS + 1e-6);
     }
+  });
+
+  it('closes a low wall\'s end across the shoulder, but not where the cutting goes on past it', () => {
+    const plan = fixture();
+    const side = WIDTH / 2 + TUNNEL_SHOULDER;
+    const low = { ...plan.walls.find(({ kind }) => kind === 'cutting')!, side: -1 as const, across: undefined, points: [{ x: side, z: 0 }, { x: side, z: 20 }], floor: [-0.5, -0.5], top: [0, 0] };
+    const risers = (to: number) => faceNormals(buildTunnelGeometry({
+      ...plan, walls: [low], floors: [], corners: [], ceilings: [], ends: [],
+      cuttings: ringsToPaths([[{ x: -side, z: 0 }, { x: side, z: 0 }, { x: side, z: to }, { x: -side, z: to }]]),
+    }).cuttingWalls!).filter(({ normal, centre }) => Math.abs(normal.z) > 0.99 && Math.abs(centre.x) < side).map(({ centre }) => Math.round(centre.z));
+    expect(new Set(risers(20))).toEqual(new Set([0, 20]));
+    expect(new Set(risers(40))).toEqual(new Set([0]));
+  });
+
+  it('goes on in under the ground behind a wall, and not over another road\'s lanes', () => {
+    const plan = fixture();
+    const behind = (x: number) => faceNormals(buildTunnelGeometry(plan).cuttingWalls!)
+      .filter(({ normal, centre }) => normal.y > 0.9 && Math.sign(centre.x) === Math.sign(x) && Math.abs(centre.x) > Math.abs(x));
+    const back = WIDTH / 2 + TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS;
+    expect(behind(back).length).toBeGreaterThan(0);
+    expect(behind(-back).length).toBeGreaterThan(0);
+    // A second cutting just behind the +1 wall: its shoulder is where the wall's top would reach.
+    const beside = WIDTH / 2 + TUNNEL_SHOULDER + 0.1 + 4;
+    const floor = plan.floors.find(({ kind }) => kind === 'cutting')!;
+    plan.floors.push({ ...floor, roadId: 'beside', halfWidth: 4, points: [{ x: beside, z: -500 }, { x: beside, z: 500 }], heights: [-5, -5], across: undefined });
+    expect(behind(WIDTH / 2 + TUNNEL_SHOULDER + 0.11)).toEqual([]);
+    expect(behind(-back).length).toBeGreaterThan(0);
   });
 
   it('shades the top of a wall as the paving where it has not risen yet', () => {
