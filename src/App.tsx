@@ -496,6 +496,9 @@ export default function App({ newGame = false }: {
   const [headlightsOn, setHeadlightsOn] = useState(true);
   /** Whether autopilot is currently driving or flying the active vehicle, mirrored from onAutoDrive. */
   const [autoDriveOn, setAutoDriveOn] = useState(false);
+  const [aboard, setAboard] = useState<'cabin' | 'roof' | null>(null);
+  const aboardRef = useRef(aboard);
+  useEffect(() => { aboardRef.current = aboard; }, [aboard]);
   const autoDriveRef = useRef(false);
   /** The mouse drag that aims the view: the pointer it belongs to and where it last was. */
   const lookDragRef = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -863,6 +866,7 @@ export default function App({ newGame = false }: {
         inventorySaveThrottleRef.current?.request();
       },
       onCabinStation: openCabinStation,
+      onAboard: setAboard,
       initialRvStore,
       onCombatSound: (sound) => combatSoundsRef.current?.play(sound),
       onRainSound: (amount, sheltered) => rainSoundRef.current?.set(amount, sheltered),
@@ -1300,11 +1304,11 @@ export default function App({ newGame = false }: {
       if (key === 'f' && hasPhoneRef.current) setFlashlight((on) => !on);
       // 1 to 8: a weapon each, in WEAPON_ORDER, or put away the one in hand. On foot or horseback
       // only, which also keeps them off the driver's 1 and 2 (DriverDialogue), asked aboard the bus.
-      const armed = modeRef.current === 'foot' || modeRef.current === 'horse';
+      const armed = modeRef.current === 'foot' || modeRef.current === 'horse' || aboardRef.current === 'roof';
       const weapon = armed && /^[1-9]$/.test(key) ? WEAPON_ORDER[Number(key) - 1] : undefined;
       if (weapon) runtimeRef.current?.selectWeapon(weapon);
       // Q, or the right mouse button: the scope of a gun that has one. Q sinks the free camera.
-      if (key === 'q' && armed && cameraModeRef.current !== 'freecam') runtimeRef.current?.toggleScope();
+      if (key === 'q' && armed && !aboardRef.current && cameraModeRef.current !== 'freecam') runtimeRef.current?.toggleScope();
       // L: switches the active vehicle's headlights off or on.
       if (key === 'l') runtimeRef.current?.toggleHeadlights();
       // U: auto drive / autopilot destination picker when in a controllable vehicle, or
@@ -2433,6 +2437,7 @@ export default function App({ newGame = false }: {
           headlightsOn={headlightsOn}
           onToggleHeadlights={() => runtimeRef.current?.toggleHeadlights()}
           autoDriveOn={autoDriveOn}
+          aboard={aboard}
           onAutoDrive={() => handleAutoDriveAction()}
         />
       ) : null}
