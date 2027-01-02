@@ -74,7 +74,8 @@ corridor's tile cap went from 48 to 96 for it.
 - In the built game, in software rendering: 1.5 km through town in the sedan, with lights, from
   Kungsgatan: arrived, never more than 1.3 m off its line, 0.05 m at the median.
 - Started from a spot wedged between walls it could not get out, and handed back.
-- CHECKS
+- `pnpm lint` 0 errors, `pnpm typecheck` clean, Vitest 492 files: 5403 passed, 3 skipped.
+- Playwright `@lean`: 13 passed.
 
 ## Follow-ups
 
