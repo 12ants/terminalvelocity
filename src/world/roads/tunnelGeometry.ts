@@ -495,7 +495,7 @@ export function* buildTunnelGeometryJob(
     if (index % WALLS_PER_YIELD === WALLS_PER_YIELD - 1) yield;
     const wall = plan.walls[index];
     addWall(wall.kind === 'cutting' ? cutting : throatRoads.has(wall.roadId) ? throatWalls : tube, wall);
-    if (wall.kind === 'cutting') {
+    if (wall.kind === 'cutting' && !wall.lip) {
       addCoping(cutting, wall);
       const line = wall.points.map((point, at) => ({ x: point.x, y: wall.top[at], z: point.z, lift: wall.top[at] - wall.floor[at] }));
       parapetLines.push(offTheAsphalt(line, asphalt));

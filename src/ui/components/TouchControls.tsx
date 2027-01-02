@@ -52,12 +52,22 @@ interface TouchControlsProps {
   /** Whether auto drive is steering the vehicle or horse the player is in. */
   autoDriveOn?: boolean;
   /** Opens the auto drive destination picker, or stops auto drive while it is on. */
+  /** On foot in an RV (the runtime's onAboard). */
+  aboard?: 'cabin' | 'roof' | null;
   onAutoDrive?: () => void;
 }
 
 /** The interact button's word for a prompt: its verb, which is all a thumb-sized button
  * has room for ('ENTER CAR' and 'ENTER BOAT' are both ENTER). */
+/** The RV's prompts, whose first word alone would not say what the button does. */
+const RV_WORDS: Record<string, string> = {
+  'OPEN THE LOCKER': 'LOCKER', 'USE THE WORKBENCH': 'CRAFT', 'CLIMB TO THE ROOF': 'ROOF', 'CLIMB BACK IN': 'GO IN',
+  'CLIMB THE LADDER': 'CLIMB', 'CLIMB DOWN THE LADDER': 'LADDER', 'STEP OUT': 'STEP OUT',
+  'TURN THE TV ON': 'TV ON', 'TURN THE TV OFF': 'TV OFF',
+};
+
 function interactWord(prompt: string): string {
+  if (RV_WORDS[prompt]) return RV_WORDS[prompt];
   const verb = prompt.split(' ')[0];
   return verb === 'GET' ? 'GET OFF' : verb;
 }
@@ -226,6 +236,7 @@ export function TouchControls({
   onToggleHeadlights,
   autoDriveOn = false,
   onAutoDrive,
+  aboard = null,
 }: TouchControlsProps) {
   useEffect(() => {
     document.addEventListener('visibilitychange', onRelease);
@@ -240,7 +251,7 @@ export function TouchControls({
   const freecam = cameraMode === 'freecam';
   const handling = mode === 'vehicle' && vehicleKind ? GTA_VEHICLES[vehicleKind].handling : null;
   const vehicleName = mode === 'vehicle' && vehicleKind ? GTA_VEHICLES[vehicleKind].label : 'vehicle';
-  const walking = mode === 'foot' || mode === 'blob';
+  const walking = mode === 'foot' || mode === 'blob' || !!aboard;
   const hold = (field: keyof Pick<PlayerInputState, 'boost' | 'brake' | 'jump' | 'crouch' | 'attack'>) =>
     (pressed: boolean) => onInput({ [field]: pressed });
   const vertical = (value: number) => (pressed: boolean) => onInput({ vertical: pressed ? value : 0 });
@@ -257,7 +268,7 @@ export function TouchControls({
     enter = <button type="button" className="touch-button" aria-label="Get off the train" onClick={onInteract}>GET OFF</button>;
   } else if (mode === 'blob') {
     enter = <button type="button" className="touch-button" aria-label="Back to normal" onClick={onToggleBlobForm}>NORMAL</button>;
-  } else if (mode === 'foot') {
+  } else if (mode === 'foot' || aboard) {
     if (interact) {
       enter = (
         <button type="button" className="touch-button touch-interact" aria-label={interactName(interact)} onClick={onInteract}>
@@ -281,6 +292,7 @@ export function TouchControls({
 
   let use: ReactNode;
   if (freecam) use = <HoldButton label="Move down" onChange={vertical(-1)}>DOWN</HoldButton>;
+  else if (aboard) use = null;
   else if (walking) use = PLAYER_FORMS.ball ? <HoldButton label="Ball" onChange={hold('crouch')}>BALL</HoldButton> : null;
   else if (mode === 'horse' || mode === 'bus' || mode === 'train') use = null;
   else if (handling === 'helicopter') use = <HoldButton label="Descend" onChange={hold('crouch')}>DOWN</HoldButton>;
@@ -296,12 +308,12 @@ export function TouchControls({
 
   let jump: ReactNode = null;
   if (freecam) jump = <HoldButton label="Move up" className="touch-button touch-jump" onChange={vertical(1)}>UP</HoldButton>;
-  else if (walking || mode === 'horse') jump = <HoldButton label="Jump" className="touch-button touch-jump" onChange={hold('jump')}>JUMP</HoldButton>;
+  else if (!aboard && (walking || mode === 'horse')) jump = <HoldButton label="Jump" className="touch-button touch-jump" onChange={hold('jump')}>JUMP</HoldButton>;
   else if (handling === 'helicopter') {
     jump = <HoldButton label="Ascend" className="touch-button touch-jump" onChange={hold('jump')}>UP</HoldButton>;
   }
 
-  const lightsButton = !freecam && mode === 'vehicle' && onToggleHeadlights ? (
+  const lightsButton = !freecam && !aboard && mode === 'vehicle' && onToggleHeadlights ? (
     <button
       type="button"
       className="touch-button"
@@ -331,13 +343,13 @@ export function TouchControls({
 
   // On foot and on horseback: the weapon button names what is in hand (ARM when nothing is), and FIRE is up
   // while something is. Not for the blob, which has no hands.
-  const armed = (mode === 'foot' || mode === 'horse') && !freecam;
+  const armed = (mode === 'foot' || mode === 'horse' || aboard === 'roof') && !freecam;
   const weaponButton = armed && onCycleWeapon ? (
     <button type="button" className="touch-button" aria-label="Change weapon" onClick={onCycleWeapon}>
       {weapon ? WEAPONS[weapon].label : 'ARM'}
     </button>
   ) : null;
-  const scopeButton = armed && onScope && scopeFov(weapon) !== null ? (
+  const scopeButton = armed && !aboard && onScope && scopeFov(weapon) !== null ? (
     <button type="button" className="touch-button" aria-label="Scope" aria-pressed={scoped} onClick={onScope}>
       SCOPE
     </button>

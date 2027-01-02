@@ -82,8 +82,8 @@ Part of the [progress folder](README.md).
 - Bus routing is `ngraph.path` NBA* over a snapped road graph, with a precomputed
   accelerate/brake speed profile so corners are eased into and the quoted ETA matches the
   ride actually delivered. The bus drives a line laid in its lane along the street
-  (`busDriveLine.ts`), all wheels on the asphalt; auto drive steers by the Douglas-Peucker
-  simplified route.
+  (`busDriveLine.ts`), all wheels on the asphalt; auto drive steers
+  along one laid the same way for a car, over a way of its own choosing (`driveRouting.ts`).
 - The saloon sign shows the street the bus is currently on plus distance remaining, and
   faces back down the bus at the seats; the front blind shows where the service
   terminates and faces the street from outside the windscreen. Both hold their last

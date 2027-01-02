@@ -56,9 +56,32 @@ describe('levelStreetMouthsJob', () => {
     expect(level([climbing, slanting])('side', Math.hypot(5, 5))).toBeCloseTo(8.2, 6);
   });
 
-  it('makes no street steeper than it was where it is steep already', () => {
+  it('makes a steep street a little steeper rather than leave a step, and no street a wall', () => {
+    const rises = (height: ReturnType<typeof level>) => Array.from({ length: 59 }, (_, at) => height('side', at) - height('side', at + 1));
     const height = level([bridge(), side(60, 0.12)]);
-    for (let along = 0; along <= 60; along += 5) expect(height('side', along)).toBeCloseTo(6 - along * 0.12, 6);
+    // It was 0.6 m.
+    expect(6 - height('side', 5)).toBeLessThan(0.15);
+    for (const rise of rises(height)) expect(rise).toBeLessThanOrEqual(0.15 + 1e-6);
+    // At more than that already it is left as it was.
+    const steep = level([bridge(), side(60, 0.16)]);
+    for (let along = 0; along <= 60; along += 5) expect(steep('side', along)).toBeCloseTo(6 - along * 0.16, 6);
+  });
+
+  it('meets a small roundabout level, whose ring turns at the node', () => {
+    // 35 degrees at the point where the street comes in.
+    const west = way('ring', [-60, 42], [0, 0], () => 6, 10);
+    const east = way('ring', [0, 0], [60, 0], () => 6, 10);
+    const bend = west.samples[west.samples.length - 1].distanceAlong;
+    const ring = { ...west, samples: [...west.samples, ...east.samples.slice(1).map((sample) => ({ ...sample, distanceAlong: sample.distanceAlong + bend }))] };
+    const height = level([ring, way('side', [0, 0], [0, -60], (along) => 6 - along * 0.07)]);
+    expect(height('side', 5)).toBeCloseTo(6, 6);
+  });
+
+  it('is raised over a road that passes under it, and not under one that passes over', () => {
+    const crossing = (id: string): RoadCrossing => ({ roadId: id, otherRoadId: 'side', distanceAlong: 50, otherDistanceAlong: 10, point: { x: 0, z: 10 }, resolution: 'other' });
+    const at = (id: string, up: number) => way(id, [-50, 10], [50, 10], () => up);
+    expect(level([bridge(), side(), at('under', -2)], [crossing('under')])('side', 5)).toBeCloseTo(6, 6);
+    expect(level([bridge(), side(), at('over', 11)], [crossing('over')])('side', 5)).toBeCloseTo(6 - 5 * 0.07, 6);
   });
 
   it('stops at the next junction, and under what crosses it', () => {

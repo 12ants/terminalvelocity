@@ -3,7 +3,7 @@
  * alone. Pure, so it is tested against the real physics steps without a scene; the runtime
  * only feeds it the pose each tick and applies what it returns in place of the keyboard.
  *
- * Ground vehicles follow a road route (busCorridor's `resolveBusRoute`) by pure pursuit, at
+ * Ground vehicles follow a line down the road (busCorridor's `resolveDriveRoute`) by pure pursuit, at
  * the speed the route's corners and the signals on it allow, and stop at its end. Aircraft
  * fly the straight line to the destination at a cruise altitude: no road to follow, and no
  * landing, so they hold over the destination until the player takes over.
@@ -17,7 +17,6 @@ import type { PlayerInputState } from '@/game/player/playerInput';
 import {
   buildRideProfile,
   profileSpeedLimit,
-  sampleRide,
   stoppingSpeedLimit,
   type RideProfile,
 } from './busRouting';
@@ -52,6 +51,8 @@ export interface AutoDriveOptions {
   /** Aircraft: metres above the start to cruise at. */
   altitude?: number;
   signalStops?: readonly RouteSignalStop[];
+  /** Ground: whether it can back off what it is stuck against; a horse does not. */
+  reverses?: boolean;
 }
 
 export interface AutoDriveState {
@@ -85,6 +86,14 @@ export interface AutoDriveState {
   /** Ground: going round an obstacle, on which side (+1 left), from where along the route,
    * the gap it set out with, and since when it has been stuck doing it. */
   pass: { side: 1 | -1; from: number; gap: number; stuckSince: number | null } | null;
+  reverses: boolean;
+  /** Ground: since when it has been pushing without moving, seconds, or null. */
+  pushingSince: number | null;
+  /** Ground: until when it is backing off what it was pushing against, seconds, or null. */
+  backingUntil: number | null;
+  /** Ground: how often it has backed off since `backedFrom`, metres along the route. */
+  backedOff: number;
+  backedFrom: number;
 }
 
 export interface AutoDriveStep {
@@ -96,13 +105,23 @@ export interface AutoDriveStep {
 const GROUND_CRUISE = 14;
 /** The route profile's corner speeds are set for the bus; a car takes a corner this much
  * faster. */
-const CORNER_SCALE = 1.2;
+const CORNER_SCALE = 1.35;
 /** Braking the planner may count on, m/s^2: under what any road car manages. */
 const PLAN_BRAKE = 3.5;
 /** Metres short of a red light's stop line to stand at. */
 const SIGNAL_MARGIN = 3;
-/** Metres off the route past which the vehicle is no longer following it. */
-const LOST_DISTANCE = 45;
+/** Metres off the route past which the vehicle is no longer following it. Past the lane beside
+ * a pass and a corner overshot, and short of the next street over. */
+const LOST_DISTANCE = 30;
+/** Metres of the route ahead it may have got to since the last tick: enough for any speed, and
+ * short of where a route that comes back past itself, round a block or a ramp, does so. Far
+ * off the route it looks the longer way, since it may have cut a bend. */
+const PROGRESS_WINDOW = 25;
+const REJOIN_WINDOW = 120;
+const REJOIN_DISTANCE = 10;
+/** Metres a leg running against the vehicle's nose counts as further away than it is: the way
+ * back, a lane over, after turning round. */
+const AGAINST_PENALTY = 8;
 /** Metres to stand off an obstacle ahead: enough that a stop that overshoots by a car's
  * length still leaves a gap, and that a lead car braking late is not rear-ended. */
 const OBSTACLE_STANDOFF = 4;
@@ -126,6 +145,15 @@ const PASS_LENGTH = 16;
 const PASS_SPEED = 7;
 /** Stuck this long mid-pass (oncoming car, a gap that closed) and it gives up and goes back. */
 const PASS_GIVE_UP = 5;
+/** Slower than this while it means to drive is pushing against something: a wall, a tree, a
+ * kerb too high. */
+const PUSHING_SPEED = 0.4;
+/** Seconds of that before it backs off, and how long it backs for: some four metres. */
+const PUSHING_SECONDS = 2.5;
+const BACKING_SECONDS = 2.6;
+/** Backed off this often within BACKED_PROGRESS metres, it is not getting through. */
+const MAX_BACKED_OFF = 4;
+const BACKED_PROGRESS = 15;
 const MIN_LOOKAHEAD = 4;
 const MAX_LOOKAHEAD = 30;
 const ARRIVE_DISTANCE = 3;
@@ -167,6 +195,11 @@ export function createAutoDrive(
     obstacleSpeed: null,
     blockedSince: null,
     pass: null,
+    reverses: options.reverses ?? true,
+    pushingSince: null,
+    backingUntil: null,
+    backedOff: 0,
+    backedFrom: 0,
   };
 }
 
@@ -179,7 +212,7 @@ export function rerouteAutoDrive(
   signalStops: readonly RouteSignalStop[] = [],
 ): AutoDriveState {
   return createAutoDrive(state.kind, path, { y: state.startY }, {
-    cruise: state.cruise, altitude: state.altitude, signalStops,
+    cruise: state.cruise, altitude: state.altitude, signalStops, reverses: state.reverses,
   });
 }
 
@@ -206,32 +239,61 @@ export function obstacleSenseRange(speed: number): number {
   return clamp(stop + OBSTACLE_STANDOFF + 8, 15, 50);
 }
 
+/** Index of the point that ends the leg `along` metres into the route. A search, not a walk:
+ * a route has a point every metre, and this is asked twice a tick. */
+function legAt({ cumulative }: RideProfile, along: number): number {
+  let low = 1;
+  let high = cumulative.length - 1;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (cumulative[middle] < along) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/** Where the route is `along` metres in, and which way it runs there. */
+function routeAt({ path, profile }: AutoDriveState, along: number): { x: number; z: number; heading: number } {
+  const index = legAt(profile, along);
+  const a = path[index - 1];
+  const b = path[index];
+  const length = profile.cumulative[index] - profile.cumulative[index - 1];
+  const t = length > 0 ? clamp((along - profile.cumulative[index - 1]) / length, 0, 1) : 1;
+  return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, heading: Math.atan2(b.x - a.x, b.z - a.z) };
+}
+
 /** Moves `traveled` to where the vehicle is along the path, looking a little behind it and
- * well ahead, and reports how far off the path it is. */
+ * on ahead, and reports how far off the path it is. */
 function advance(state: AutoDriveState, pose: AutopilotPose): number {
-  const { path, profile } = state;
-  let best = Infinity;
-  let bestAlong = state.traveled;
-  for (let index = 1; index < path.length; index += 1) {
-    const end = profile.cumulative[index];
-    if (end < state.traveled - 15) continue;
+  const near = nearestAlong(state, pose, PROGRESS_WINDOW);
+  const found = near.away > REJOIN_DISTANCE ? nearestAlong(state, pose, REJOIN_WINDOW) : near;
+  state.traveled = Math.max(state.traveled, found.along);
+  return found.away;
+}
+
+function nearestAlong({ path, profile, traveled }: AutoDriveState, pose: AutopilotPose, window: number): { away: number; along: number } {
+  let least = Infinity;
+  const found = { away: Infinity, along: traveled };
+  const noseX = Math.sin(pose.heading);
+  const noseZ = Math.cos(pose.heading);
+  for (let index = legAt(profile, Math.max(0, traveled - 15)); index < path.length; index += 1) {
     const start = profile.cumulative[index - 1];
-    if (start > state.traveled + 120) break;
-    const a = path[index - 1];
-    const b = path[index];
-    const dx = b.x - a.x;
-    const dz = b.z - a.z;
-    const length = end - start;
+    if (start > traveled + window) break;
+    const length = profile.cumulative[index] - start;
     if (length <= 1e-6) continue;
+    const a = path[index - 1];
+    const dx = path[index].x - a.x;
+    const dz = path[index].z - a.z;
     const t = clamp(((pose.x - a.x) * dx + (pose.z - a.z) * dz) / (length * length), 0, 1);
-    const distance = Math.hypot(pose.x - (a.x + dx * t), pose.z - (a.z + dz * t));
-    if (distance < best) {
-      best = distance;
-      bestAlong = start + t * length;
+    const away = Math.hypot(pose.x - (a.x + dx * t), pose.z - (a.z + dz * t));
+    const weighed = away + (dx * noseX + dz * noseZ < 0 ? AGAINST_PENALTY : 0);
+    if (weighed < least) {
+      least = weighed;
+      found.away = away;
+      found.along = start + t * length;
     }
   }
-  state.traveled = Math.max(state.traveled, bestAlong);
-  return best;
+  return found;
 }
 
 export function stepAutoDrive(state: AutoDriveState, pose: AutopilotPose, timeSeconds: number): AutoDriveStep {
@@ -266,11 +328,8 @@ function driveGround(state: AutoDriveState, pose: AutopilotPose, timeSeconds: nu
   // The pass is no more than a line beside the route: pure pursuit aims at the point a lane
   // over, and the lookahead turns the step into a lane change.
   const lookahead = clamp(MIN_LOOKAHEAD + 0.8 * Math.abs(pose.speed), MIN_LOOKAHEAD, MAX_LOOKAHEAD);
-  const sample = sampleRide(state.path, Math.min(state.profile.length, state.traveled + lookahead));
-  const aim = {
-    x: sample.point.x + Math.cos(sample.heading) * offset,
-    z: sample.point.z - Math.sin(sample.heading) * offset,
-  };
+  const sample = routeAt(state, Math.min(state.profile.length, state.traveled + lookahead));
+  const aim = { x: sample.x + Math.cos(sample.heading) * offset, z: sample.z - Math.sin(sample.heading) * offset };
   const error = wrap(Math.atan2(aim.x - pose.x, aim.z - pose.z) - pose.heading);
   const turn = clamp(error * 1.6, -1, 1);
 
@@ -299,9 +358,40 @@ function driveGround(state: AutoDriveState, pose: AutopilotPose, timeSeconds: nu
   // creeps forward on full lock.
   const creeping = Math.abs(error) > 1.8;
   const target = creeping ? Math.min(limit, 3) : limit;
+  if (backOff(state, pose, target, timeSeconds)) {
+    // Backing, the wheel turns the nose the other way.
+    return { forward: -0.6, turn: -Math.sign(error), boost: false, brake: false, climb: 0 };
+  }
+  if (state.lost) return STOPPED;
   const speedError = target - pose.speed;
   if (speedError < -1.5) return { forward: 0, turn, boost: false, brake: true, climb: 0 };
   return { forward: clamp(speedError * 0.5, -0.3, 1), turn: creeping ? Math.sign(error) : turn, boost: false, brake: false, climb: 0 };
+}
+
+/** Whether it is backing off something its rays do not tell it of, a wall or a tree, which it
+ * has been pushing against. Lost, once that has been tried enough in one place. */
+function backOff(state: AutoDriveState, pose: AutopilotPose, target: number, time: number): boolean {
+  if (state.backingUntil !== null) {
+    if (time < state.backingUntil) return true;
+    state.backingUntil = null;
+  }
+  if (target <= 1 || Math.abs(pose.speed) > PUSHING_SPEED) {
+    state.pushingSince = null;
+    return false;
+  }
+  state.pushingSince ??= time;
+  if (time - state.pushingSince < PUSHING_SECONDS) return false;
+  state.pushingSince = null;
+  if (state.traveled > state.backedFrom + BACKED_PROGRESS) state.backedOff = 0;
+  if (state.backedOff === 0) state.backedFrom = state.traveled;
+  state.backedOff += 1;
+  if (state.backedOff > MAX_BACKED_OFF) {
+    state.lost = true;
+    return false;
+  }
+  if (!state.reverses) return false;
+  state.backingUntil = time + BACKING_SECONDS;
+  return true;
 }
 
 /** How fast what is ahead is moving along the route: the vehicle's own speed plus how fast

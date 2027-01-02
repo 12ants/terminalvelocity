@@ -576,7 +576,7 @@ function* buildTunnelsInto(
     lights.name = 'world:tunnel-lights';
     target.add(lights);
   }
-  const onWalls = cuttingLights(plan.walls);
+  const onWalls = cuttingLights(plan.walls.filter((wall) => !wall.lip));
   const fittings = createCuttingLightMesh(onWalls, cuttingLightMaterial);
   if (fittings) {
     fittings.name = 'world:tunnel-cutting-lights';
@@ -4257,7 +4257,12 @@ export function createThreeWorld(
           // What lies between two roads that part on their way down is road, not ground.
           const parting = yield* cuttingGoresFor(visibleRoads, builtProfiles, terrainIndex());
           cuttingGores = parting.gores;
-          clearOfRoad(plan, (x, z) => parting.inStreet(x, z) || cuttingGores.some((gore) => gore.covers(x, z)));
+          clearOfRoad(
+            plan,
+            parting.inStreet,
+            (x, z) => cuttingGores.some((gore) => gore.covers(x, z)),
+            (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndex()),
+          );
           yield;
           if (cuttingGores.length) {
             plan.cuttings = unionPaths([...plan.cuttings, ...cuttingGores.flatMap(({ polygons }) => polygons.flatMap(({ outer, holes }) => polygonPaths(outer, holes)))]);

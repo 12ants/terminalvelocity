@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { WORLD_READY_TIMEOUT } from './worldReady';
+import { openFromMenu, WORLD_READY_TIMEOUT } from './worldReady';
 
 const snapshot = (page: Page) => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get() ?? null);
 
@@ -43,7 +43,7 @@ test('a far place is played from an origin of its own, and the map in play goes 
   // Home through the map in play: Gamla Stan is a continent away from this origin, so the
   // page reloads onto the home one.
   await page.keyboard.press('z');
-  await page.getByRole('button', { name: 'Open map' }).click();
+  await openFromMenu(page, 'Map');
   // The map is a lazy chunk, with maplibre behind it: slow the first time on a busy dev server.
   await expect(page.getByRole('dialog')).toBeVisible({ timeout: 90_000 });
   await Promise.all([

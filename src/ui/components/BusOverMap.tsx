@@ -74,6 +74,8 @@ function directRoute(start: LngLat, destination: LngLat): BusRouteResult {
 interface BusOverMapProps {
   initialLng: number;
   initialLat: number;
+  /** Which way the vehicle points where it stands, for a drive from there. */
+  initialHeading?: number | null;
   mode?: PlannerMode;
   onGo: (path: LocalPoint[], signalStops: RouteSignalStop[]) => void;
   onClose: () => void;
@@ -91,7 +93,7 @@ function formatEta(seconds: number): string {
   return `${minutes} min`;
 }
 
-export function BusOverMap({ initialLng, initialLat, mode = 'bus', onGo, onClose }: BusOverMapProps) {
+export function BusOverMap({ initialLng, initialLat, initialHeading = null, mode = 'bus', onGo, onClose }: BusOverMapProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -125,6 +127,14 @@ export function BusOverMap({ initialLng, initialLat, mode = 'bus', onGo, onClose
   const previewTimerRef = useRef(0);
   const previewedAtRef = useRef<LngLat | null>(null);
   const startRef = useRef<LngLat>({ lng: initialLng, lat: initialLat });
+
+  /** One route over the map's roads. The vehicle's heading only says anything about a start
+   * where the vehicle is. */
+  const routeByRoad = useCallback((from: LngLat, to: LngLat, signal: AbortSignal) => {
+    if (mode !== 'drive') return resolveBusRoute(from, to, signal);
+    const here = from.lng === initialLng && from.lat === initialLat;
+    return resolveDriveRoute(from, to, signal, undefined, here ? initialHeading : null);
+  }, [mode, initialLng, initialLat, initialHeading]);
 
   const clearRoute = useCallback(() => {
     abortRef.current?.abort();
@@ -294,7 +304,7 @@ export function BusOverMap({ initialLng, initialLat, mode = 'bus', onGo, onClose
     const cached = routeCacheRef.current.get(key);
     const result = cached ?? (mode === 'fly'
       ? directRoute(startRef.current, hovered)
-      : await (mode === 'drive' ? resolveDriveRoute : resolveBusRoute)(startRef.current, hovered, controller.signal));
+      : await routeByRoad(startRef.current, hovered, controller.signal));
     if (controller.signal.aborted) return;
     routeCacheRef.current.set(key, result);
     if (!result.ok) {
@@ -316,7 +326,7 @@ export function BusOverMap({ initialLng, initialLat, mode = 'bus', onGo, onClose
     );
     const map = mapRef.current;
     if (map?.getLayer(PREVIEW_LAYER_ID)) map.setLayoutProperty(PREVIEW_LAYER_ID, 'visibility', 'visible');
-  }, [drawLine, hidePreview, mode]);
+  }, [drawLine, hidePreview, mode, routeByRoad]);
 
   /**
    * Realtime preview: the route to wherever the pointer is resting, redrawn as it moves,
@@ -364,7 +374,7 @@ export function BusOverMap({ initialLng, initialLat, mode = 'bus', onGo, onClose
       ? Promise.resolve(cached)
       : mode === 'fly'
         ? Promise.resolve(directRoute(start, destination))
-        : (mode === 'drive' ? resolveDriveRoute : resolveBusRoute)(start, destination, controller.signal);
+        : routeByRoad(start, destination, controller.signal);
     void pending.then((result: BusRouteResult) => {
       if (controller.signal.aborted) return;
       routeCacheRef.current.set(key, result);
@@ -391,7 +401,7 @@ export function BusOverMap({ initialLng, initialLat, mode = 'bus', onGo, onClose
       );
     });
     return () => controller.abort();
-  }, [start, destination, drawLine, hidePreview, mode]);
+  }, [start, destination, drawLine, hidePreview, mode, routeByRoad]);
 
   const beginPickStart = useCallback(() => {
     pickingStartRef.current = true;

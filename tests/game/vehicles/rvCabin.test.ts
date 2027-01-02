@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {
   beginClimb, beginStepIn, beginStepOut, cabinAction, CABIN_DOOR_INSIDE, CABIN_DOOR_OUTSIDE, CABIN_SEAT_STAND,
   CABIN_WALKABLE, HATCH_SIDE, LADDER_FOOT, onLadder, resolveCabinPosition, ROOF_WALKABLE, ROOF_Y, seenCutAway,
-  standingOccupant, stepCabinScript, walkCabin, type CabinOccupant,
+  standingOccupant, stepCabinScript, walkCabin, type CabinOccupant, beginRearClimb, beginRearDescent, REAR_LADDER_FOOT,
 } from '@/game/vehicles/rvCabin';
 
 const DT = 1 / 60;
@@ -153,5 +153,23 @@ describe('walking the RV cabin', () => {
     for (let tick = 0; tick < 100; tick += 1) stepCabinScript(coarse, 1 / 12);
     expect(coarse.phase).toBe('walking');
     expect(coarse.position.distanceTo(fine.position)).toBeLessThan(1e-6);
+  });
+});
+
+describe('the ladder up the tail', () => {
+  const run = (occupant: CabinOccupant) => { for (let tick = 0; tick < 600; tick += 1) stepCabinScript(occupant, 1 / 60); };
+
+  it('is climbed from the ground to the roof and back, never drawn cut away', () => {
+    const occupant = beginRearClimb(new THREE.Vector3(1, -0.82, -5.5), 0);
+    expect(seenCutAway(occupant)).toBe(false);
+    run(occupant);
+    expect(occupant.phase).toBe('walking');
+    expect(occupant.onRoof).toBe(true);
+    expect(cabinAction(occupant)).toBe('climbOff');
+    expect(beginRearDescent(occupant, -0.82)).toBe(true);
+    run(occupant);
+    expect(occupant.phase).toBe('outside');
+    expect(occupant.position.y).toBeCloseTo(-0.82);
+    expect(occupant.position.z).toBeCloseTo(REAR_LADDER_FOOT.z);
   });
 });

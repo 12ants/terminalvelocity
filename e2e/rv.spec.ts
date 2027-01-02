@@ -115,7 +115,8 @@ test('the RV is stepped into, lived in, climbed, driven and stepped out of', asy
   // Up to the front, between the seats, and into the driver's.
   await face(Math.PI / 2);
   await holdUntil(page, 'w', async () => (await snapshot(page)).cabin!.local[0] > -0.05);
-  await face(0);
+  // Leaning away from the side door, whose bay a walk that drifted right would end up in.
+  await holdUntil(page, 'a', async () => { const off = turnBetween(await heading(), 0); return off > 0 && off < 0.25; });
   await holdUntil(page, 'w', async () => (await action()) === 'sit');
   await page.keyboard.press('e');
   await expect.poll(async () => (await snapshot(page)).interaction?.phase, { timeout: 120_000 }).toBe('entering');
