@@ -479,6 +479,8 @@ export interface TerminalVelocityRuntime {
    * so a per-frame callback would be all cost and no benefit. Before the first
    * frame runs this is WORLD_ORIGIN, which is also where the world starts. */
   getPlayerLngLat(): LngLat;
+  /** Which way the player, or what they are in, faces: radians, (sin h, cos h). */
+  getPlayerHeading(): number;
   /** Whether the player was moved: false while a bus ride still holds them, or before
    * the scene exists. A vehicle taken along keeps its heading unless given one. */
   teleportTo(lng: number, lat: number, vehicleHeading?: number): boolean;
@@ -1841,7 +1843,9 @@ function WorldScene({
    * prevents repeating the arrival announcement every tick. */
   const autoDriveArrivedRef = useRef(false);
   /** The way back when the drive is lost, asked of the same planner as the map. */
-  const autoDriveRerouterRef = useRef(createAutoDriveRerouter(resolveDriveRoute));
+  const autoDriveRerouterRef = useRef(createAutoDriveRerouter(
+    (from, to, signal, heading) => resolveDriveRoute(from, to, signal, undefined, heading),
+  ));
   const clearAutoDrive = () => {
     autoDriveRerouterRef.current.reset();
     if (!autoDriveRef.current) return;
@@ -2224,11 +2228,12 @@ function WorldScene({
    * same destination, and then sets off along that. Called every tick it stays lost; only
    * the first asks. An answer for a drive that has since ended or been replaced is dropped.
    */
-  const onAutoDriveLost = (x: number, z: number) => {
+  const onAutoDriveLost = (x: number, z: number, heading: number) => {
     const drive = autoDriveRef.current;
     if (!drive) return;
     const asked = autoDriveRerouterRef.current.request(
       localToLngLat(WORLD_ORIGIN, { x, z }),
+      heading,
       localToLngLat(WORLD_ORIGIN, autoDriveDestination(drive)),
       (result) => {
         if (autoDriveRef.current !== drive) return;
@@ -6255,7 +6260,7 @@ function WorldScene({
       if (mode === 'car' && carVehicleRef.current) {
         next = createAutoDrive('ground', path, { y: carVehicleRef.current.chassis.position.y }, { signalStops });
       } else if (mode === 'horse' && horseStateRef.current.mode === 'mounted') {
-        next = createAutoDrive('ground', path, { y: horseStateRef.current.y }, { cruise: GAIT_SPEED_MPS.canter, signalStops });
+        next = createAutoDrive('ground', path, { y: horseStateRef.current.y }, { cruise: GAIT_SPEED_MPS.canter, signalStops, reverses: false });
       } else if (mode === 'vehicle' && activeVehicleRef.current && !activeVehicleRef.current.wrecked
         && vehicleInteractionRef.current?.state.phase === 'driving') {
         const vehicle = activeVehicleRef.current;
@@ -7390,7 +7395,7 @@ function WorldScene({
           }, tickTime);
           autoHorse = autoDriveHorseInput(result.controls);
           if (result.lost) {
-            onAutoDriveLost(hsNow.x, hsNow.z);
+            onAutoDriveLost(hsNow.x, hsNow.z, hsNow.heading);
           } else if (result.arrived) {
             clearAutoDrive();
             sayRef.current('Arrived.');
@@ -7482,7 +7487,7 @@ function WorldScene({
           const result = stepAutoDrive(autoDriveRef.current, pose, tickTime);
           autoCar = result.controls;
           if (result.lost) {
-            onAutoDriveLost(pose.x, pose.z);
+            onAutoDriveLost(pose.x, pose.z, pose.heading);
           } else if (result.arrived) {
             clearAutoDrive();
             sayRef.current('Arrived.');
@@ -7816,7 +7821,7 @@ function WorldScene({
             }, tickTime);
             riddenControls = result.controls;
             if (result.lost) {
-              onAutoDriveLost(ridden.body.position.x, ridden.body.position.z);
+              onAutoDriveLost(ridden.body.position.x, ridden.body.position.z, heading);
             } else if (result.arrived) {
               if (autoDriveRef.current.kind === 'ground') {
                 clearAutoDrive();
@@ -9911,6 +9916,7 @@ export function createTerminalVelocityRuntime({
     finishSpeedTest: () => sceneApi?.finishSpeedTest() ?? null,
     getSpeed: () => control.speed,
     getPlayerLngLat: () => localToLngLat(WORLD_ORIGIN, control.position),
+    getPlayerHeading: () => control.heading,
     teleportTo(lng, lat, vehicleHeading) {
       return sceneApi?.applyTeleport(lng, lat, vehicleHeading) ?? false;
     },

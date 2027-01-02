@@ -21,8 +21,10 @@ import {
   pathLength,
   sampleRide,
   simplifyPath,
+  type RoadGraph,
 } from './busRouting';
-import { layDriveLine } from './busDriveLine';
+import { CAR_LINE, layDriveLine } from './busDriveLine';
+import { findDriveRoute } from './driveRouting';
 import { WORLD_ORIGIN } from '@/game/worldOrigin';
 import {
   findRouteSignalStops,
@@ -42,6 +44,16 @@ export type BusRouteResult =
  * sideways off the direct line still has road data to detour onto. */
 const CORRIDOR_PADDING = 700;
 
+/** The same for a drive with no good way inside that, as over water: round by a bridge. */
+const WIDE_CORRIDOR_PADDING = 3000;
+/** And where there is still no way at all: some seventy tiles, seconds of work, against the
+ * player being told that there is none. */
+const WIDEST_CORRIDOR_PADDING = 4500;
+/** A way is a poor one, and the map is looked at more widely, when it costs this many times
+ * the straight line and this much more, metres. */
+const POOR_WAY_RATIO = 2.5;
+const POOR_WAY_METRES = 600;
+
 /** Buildings are irrelevant to routing — ask for the smallest radius the provider
  * accepts rather than paying for facade-grade building data we throw away. */
 const CORRIDOR_BUILDING_RADIUS = 1;
@@ -56,17 +68,47 @@ export const resolveBusRoute: RouteResolver = (start, destination, signal, provi
   resolveRoute(start, destination, signal, provider, layDriveLine,
     (path) => estimateRideDuration(easeRideProfile(buildRideProfile(path))));
 
-/** The streets to follow from one pick to the other, down their middle, for a driver that
- * steers towards a route rather than along it (autoDrive.ts). */
-export const resolveDriveRoute: RouteResolver = (start, destination, signal, provider) =>
-  // Without the simplification the ride profile reads the graph's quantization jitter as
-  // tight corners and crawls down a straight road; see PATH_SIMPLIFY_TOLERANCE.
-  resolveRoute(start, destination, signal, provider, (found) => simplifyPath(found),
-    (path) => estimateRideDuration(buildRideProfile(path)));
+/** Metres a car may stand from its line and still just steer onto it, as from the lane it is
+ * in. Further off, the way over to the street is part of the route. */
+const JOIN_REACH = 8;
+
+/** The line a car drives from one pick to the other, for auto drive (autoDrive.ts): the
+ * streets a driver would take, in its own lane. `heading` is the way the car points where it
+ * sets off, radians, so it does not begin by turning round; null where that is not known. */
+export async function resolveDriveRoute(
+  start: LngLat, destination: LngLat, signal: AbortSignal, provider?: WorldDataProvider, heading: number | null = null,
+): Promise<BusRouteResult> {
+  const from = lngLatToLocal(WORLD_ORIGIN, start);
+  const to = lngLatToLocal(WORLD_ORIGIN, destination);
+  const straight = Math.hypot(to.x - from.x, to.z - from.z);
+  let cost = Infinity;
+  const plan = (padMeters: number) => resolveRoute(
+    start, destination, signal, provider,
+    (found, roads, side) => {
+      const line = layDriveLine(found, roads, side, CAR_LINE);
+      return Math.hypot(line[0].x - from.x, line[0].z - from.z) > JOIN_REACH ? [from, ...line] : line;
+    },
+    (path) => estimateRideDuration(buildRideProfile(path)),
+    (graph, a, b, side) => {
+      const found = findDriveRoute(graph, a, b, side, heading);
+      cost = found?.cost ?? Infinity;
+      return found?.path ?? null;
+    },
+    padMeters,
+  );
+  const near = await plan(CORRIDOR_PADDING);
+  const nearCost = cost;
+  if ((!near.ok && near.reason === 'fetch-failed') || nearCost <= straight * POOR_WAY_RATIO + POOR_WAY_METRES) return near;
+  const wide = await plan(WIDE_CORRIDOR_PADDING);
+  if (wide.ok && cost < nearCost) return wide;
+  return near.ok ? near : plan(WIDEST_CORRIDOR_PADDING);
+}
 
 /** resolveDriveRoute for a player on foot or off the streets altogether, who only wants to be
  * shown the way (gps/gpsRoute.ts): see findRouteAcrossGaps. */
 export const resolveGuideRoute: RouteResolver = (start, destination, signal, provider) =>
+  // Without the simplification the ride profile reads the graph's quantization jitter as
+  // tight corners and crawls down a straight road; see PATH_SIMPLIFY_TOLERANCE.
   resolveRoute(start, destination, signal, provider, (found) => simplifyPath(found),
     (path) => estimateRideDuration(buildRideProfile(path)), findRouteAcrossGaps);
 
@@ -77,7 +119,8 @@ async function resolveRoute(
   provider: WorldDataProvider = createMapLibreProvider(),
   lay: (found: LocalPoint[], roads: WorldRoad[], side: DrivingSide) => LocalPoint[],
   duration: (path: LocalPoint[]) => number,
-  find = findRoute,
+  find: (graph: RoadGraph, from: LocalPoint, to: LocalPoint, side: DrivingSide) => LocalPoint[] | null = findRoute,
+  padMeters = CORRIDOR_PADDING,
 ): Promise<BusRouteResult> {
   const startLocal = lngLatToLocal(WORLD_ORIGIN, start);
   const destLocal = lngLatToLocal(WORLD_ORIGIN, destination);
@@ -88,23 +131,23 @@ async function resolveRoute(
   try {
     const data = await provider.load(
       center,
-      { buildings: CORRIDOR_BUILDING_RADIUS, terrain: halfSpan + CORRIDOR_PADDING },
+      { buildings: CORRIDOR_BUILDING_RADIUS, terrain: halfSpan + padMeters },
       signal,
       WORLD_ORIGIN,
       // Providers that understand a corridor fetch only the ribbon along the route; the
       // radius above stays as the fallback for those that don't. Both describe the same
       // area, so a provider honouring either one returns a routable corridor.
-      { from: start, to: destination, padMeters: CORRIDOR_PADDING },
+      { from: start, to: destination, padMeters },
     );
     roads = data.roads;
   } catch {
     return { ok: false, reason: 'fetch-failed' };
   }
 
-  const found = find(buildRoadGraph(roads), startLocal, destLocal);
+  const side = inferDrivingSide(roads) ?? 'right';
+  const found = find(buildRoadGraph(roads), startLocal, destLocal, side);
   if (!found) return { ok: false, reason: 'no-route' };
 
-  const side = inferDrivingSide(roads) ?? 'right';
   const path = lay(found, roads, side);
   const lengthMeters = pathLength(path);
   // Found from the same corridor fetch the route itself used, not the render's own

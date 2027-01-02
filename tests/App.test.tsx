@@ -82,6 +82,7 @@ const runtime = {
   stopPerformanceCapture: vi.fn(() => null),
   getSpeed: () => 0,
   getPlayerLngLat: vi.fn(() => ({ lng: 18.0985, lat: 59.3210 })),
+  getPlayerHeading: vi.fn(() => 0),
   teleportTo: vi.fn(() => true),
   spawnRandomPlace: vi.fn(() => true),
   // The real runtime announces the mode and the seat camera itself rather than
