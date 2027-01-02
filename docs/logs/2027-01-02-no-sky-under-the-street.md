@@ -25,11 +25,11 @@ of wall stood in the lanes at Nackarondellen. Three things were left open by it.
   road is half a metre down already it is an ordinary shoulder.
 
 A stretch of wall under 6 m between two faces has no railing either: two posts stood alone at
-the edge of a slip road in Sollentuna.
+the edge of a slip road at Hjulsta.
 
 ## How the other places were found
 
-A probe in the survey's setup listed every face kept and how high it is, over 44 places: 16 over
+A probe in the survey's setup listed every face kept and how high it is, over 44 places: 13 over
 half a metre, among them local (-8982, -2493), (-9368, 4033), (-6617, -2228), (-6317, -2573) and
 (-15128, -9806). Ten were photographed before and after.
 
@@ -43,7 +43,7 @@ half a metre, among them local (-8982, -2493), (-9368, 4033), (-6617, -2228), (-
 ```
 pnpm typecheck          # clean
 eslint, changed files   # 0 errors
-vitest run              # VITEST
-playwright --grep @lean # LEAN
+vitest run              # 493 files, 5411 passed, 3 skipped
+playwright --grep @lean # 13 passed, in two shards
 road survey, 12 places  # the same as main in every count, as it should be: no road moved
 ```

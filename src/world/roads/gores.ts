@@ -245,7 +245,7 @@ export function clearOfRoad<P extends Pick<TunnelPlan, 'walls' | 'floors'>>(
       ];
       const points = part(wall.points, (end) => end.point);
       // Between two stretches of lanes a short one is face too: a railing two posts long stood
-      // alone at the edge of a slip road in Sollentuna.
+      // alone at the edge of a slip road at Hjulsta.
       const stub = !!ends[0] && !!ends[1] && points.reduce((sum, { x, z }, at) => (at ? sum + Math.hypot(x - points[at - 1].x, z - points[at - 1].z) : 0), 0) < SHORTEST_WALL;
       if (points.length > 1) kept.push({ ...wall, ...(stub ? { lip: true as const } : {}), points, floor: part(wall.floor, (end) => end.floor), top: part(wall.top, (end) => end.top) });
       from = to;
