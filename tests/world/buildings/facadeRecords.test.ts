@@ -5,7 +5,7 @@ import { buildCarriagewayIndex } from '@/world/roads/carriagewayIndex';
 import { buildWalkableIndex } from '@/world/roads/walkableIndex';
 import { DEFAULT_DOOR_BOTTOM, DEFAULT_DOOR_HEIGHT } from '@/world/buildings/doorPlacement';
 import { STOOP_RISER } from '@/world/buildings/doorstep';
-import { STOREY_GROUND_RESERVE, STOREY_ROOF_RESERVE, WINDOW_ARCHETYPES, WINDOW_SILL_HEIGHT } from '@/world/buildings/facadeLayout';
+import { STOREY_GROUND_RESERVE, STOREY_ROOF_RESERVE, WINDOW_SILL_HEIGHT, windowModulesOf } from '@/world/buildings/facadeLayout';
 import { FACADE_VARIANT_SCALES } from '@/world/buildings/buildingFacade';
 import {
   doorZone,
@@ -255,21 +255,18 @@ describe('buildFacadeRecord', () => {
     });
     const scale = (record: ReturnType<typeof buildFacadeRecord>) => FACADE_VARIANT_SCALES[record!.walls[0].variant as 0 | 1 | 2];
 
-    expect(villa?.walls[0].profile.windowWidth).toBeCloseTo(WINDOW_ARCHETYPES.villa.windowWidth * scale(villa));
-    expect(villa?.walls[0].profile.windowSpacingX).toBeCloseTo(WINDOW_ARCHETYPES.villa.windowSpacingX * scale(villa));
-    expect(slab?.walls[0].profile.windowWidth).toBeCloseTo(WINDOW_ARCHETYPES.slab.windowWidth * scale(slab));
+    const widthsOf = (archetype: 'villa' | 'classic' | 'slab') => windowModulesOf(archetype).map(module => module.windowWidth.toFixed(3));
+    expect(widthsOf('villa')).toContain((villa!.walls[0].profile.windowWidth / scale(villa)).toFixed(3));
+    expect(widthsOf('slab')).toContain((slab!.walls[0].profile.windowWidth / scale(slab)).toFixed(3));
     expect(villa?.walls.every(wall => wall.layout.rows === 2)).toBe(true);
     expect(slab?.walls.every(wall => wall.layout.rows === 3)).toBe(true);
 
     // Mid-rise blocks mix classic and slab windows rather than all sharing one.
-    const widths = new Set(Array.from({ length: 40 }, (_, index) => {
+    const widths = new Set(Array.from({ length: 80 }, (_, index) => {
       const record = buildFacadeRecord({ ...rectangle, id: `block-${index}`, height: 15 });
       return record!.walls[0].profile.windowWidth / scale(record);
     }).map(width => width.toFixed(3)));
-    expect(widths).toEqual(new Set([
-      WINDOW_ARCHETYPES.classic.windowWidth.toFixed(3),
-      WINDOW_ARCHETYPES.slab.windowWidth.toFixed(3),
-    ]));
+    expect(widths).toEqual(new Set([...widthsOf('classic'), ...widthsOf('slab')]));
   });
 
   it('leaves a store a shop storey tall enough for its door, transom and fascia', () => {
