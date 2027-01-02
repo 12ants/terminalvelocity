@@ -84,7 +84,7 @@ None in Sweden.
 ```
 eslint (in parts)   # 0 errors
 tsc --noEmit        # clean
-vitest (2 shards)   # 494 files, 5,361 tests, 3 skipped
+vitest (2 shards)   # 495 files, 5,371 passed, 3 skipped
 playwright @lean    # 13 passed
 ```
 
