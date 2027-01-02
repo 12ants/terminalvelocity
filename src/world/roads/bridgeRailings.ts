@@ -85,20 +85,31 @@ const OVERLAP_REACH = 0.6;
 
 /** Whether another deck than `own`, and than those of `besides`, carries the road on past a
  * railing's foot at (x, y, z). At a `joint` the next deck always begins underfoot, and only
- * where it lies all round the foot is the railing out in its lanes. */
+ * where it lies all round the foot is the railing out in its lanes.
+ *
+ * Past it, and not only there: two decks that lie over each other and end on one line each
+ * took the other for more road, and Gullmarsplan's roundabout had no railing for nine metres
+ * of its opening. */
 export function carriesOnPastRailing(
   x: number, y: number, z: number, profiles: Map<string, RoadElevationProfile>, own: string, joint = false,
   besides?: ReadonlySet<string>,
 ): boolean {
   const deckAt = (px: number, pz: number, level: number) =>
     roadElevationAtPoint(px, pz, profiles, RAILING_JUNCTION_MARGIN, y + level, y - level, own, besides) !== null;
-  if (!joint && deckAt(x, z, SEAM_LEVEL)) return true;
-  if (!deckAt(x, z, OVERLAP_LEVEL)) return false;
+  const onOwn = (px: number, pz: number) =>
+    roadElevationAtPoint(px, pz, profiles, RAILING_JUNCTION_MARGIN, y + OVERLAP_LEVEL, y - OVERLAP_LEVEL, undefined, undefined, own) !== null;
+  const touches = !joint && deckAt(x, z, SEAM_LEVEL);
+  if (!touches && !deckAt(x, z, OVERLAP_LEVEL)) return false;
   for (let turn = 0; turn < 8; turn += 1) {
     const angle = (turn * Math.PI) / 4;
-    if (!deckAt(x + Math.cos(angle) * OVERLAP_REACH, z + Math.sin(angle) * OVERLAP_REACH, OVERLAP_LEVEL)) return false;
+    const px = x + Math.cos(angle) * OVERLAP_REACH;
+    const pz = z + Math.sin(angle) * OVERLAP_REACH;
+    const on = deckAt(px, pz, OVERLAP_LEVEL);
+    if (touches && on && !onOwn(px, pz)) return true;
+    if (!touches && !on) return false;
   }
-  return true;
+  // On every side, or, for one that touches, nowhere past the deck it stands on.
+  return !touches;
 }
 
 /** Half-thickness of a post and of each rail, in meters. */

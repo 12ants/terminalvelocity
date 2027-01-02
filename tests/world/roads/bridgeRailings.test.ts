@@ -349,6 +349,17 @@ describe('a parapet where decks meet', () => {
     expect(far(run([at(100), at(130, true)], open))).toBeCloseTo(130, 6);
   });
 
+  it('stands on an edge two decks lie over each other up to and share, and not where one goes on', () => {
+    const deck = (x0: number, x1: number, z0: number, z1: number) => [x0, 6, z0, x1, 6, z0, x1, 6, z1, x0, 6, z0, x1, 6, z1, x0, 6, z1];
+    const open = (theirs: number) => {
+      const profiles = new Map<string, RoadElevationProfile>();
+      attachRoadSurfaces(profiles, [{ id: 'own', triangles: deck(0, 40, 0, 10) }, { id: 'other', triangles: deck(10, 30, theirs, 10) }]);
+      return carriesOnPastRailing(20, 6, 0.3, profiles, 'own');
+    };
+    expect(open(0)).toBe(false);
+    expect(open(-10)).toBe(true);
+  });
+
   it('leaves out a block or two standing alone between two openings', () => {
     expect(run([at(0), at(30)], (x) => x < 13 || x > 17)).toEqual([]);
     expect(run([at(0), at(30)], (x) => x < 8).length).toBeGreaterThan(0);

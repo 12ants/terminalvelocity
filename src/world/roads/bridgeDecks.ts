@@ -51,6 +51,7 @@ import {
   type ClipPaths,
   type Polygon,
 } from './polygonOps';
+import { deckGapsJob, type DeckGap, type GapStrip } from './deckGaps';
 import { closestAlong, DECK_SCRAP, goresJob, streetsBeside } from './gores';
 import { CLOSE_RADIUS, pointInPolygons, type SurfaceWay } from './roadSurface';
 import { SLOPE_ON_ROAD_WEIGHT, SLOPE_WEIGHT } from './roadStyle';
@@ -1328,6 +1329,74 @@ function meetNear(a: DeckWay, b: DeckWay, x: number, z: number): boolean {
   return false;
 }
 
+
+/**
+ * The strips of `group`, each wider by the closing's radius on both sides; `whole` when they are
+ * one buffering's and lie over each other nowhere.
+ *
+ * Square across an end where the deck has come down to the ground and the ground's surface
+ * carries the road on (LANDED): rounded past it, the sheet lay a few centimetres over the
+ * ground's carriageway for half the road's width beyond, a lip across the road. Every other end
+ * is rounded as the ground's are, which is what closes it onto the next way's.
+ */
+function* deckStripsJob(group: readonly DeckWay[]): Generator<void, { strips: Array<ClipPaths[number]>; whole: boolean }, void> {
+  const byWidth = new Map<number, Array<readonly LocalPoint[]>>();
+  /** Lines with an end that lands, each strip of its own, cut square there. */
+  const landing: Array<{ line: readonly LocalPoint[]; width: number; start: boolean; end: boolean }> = [];
+  for (const { points, spans, liftAt, stretch, road } of group) {
+    const width = Math.round((road.width / 2 + CLOSE_RADIUS) * 100) / 100;
+    const along = [0];
+    for (let index = 1; index < points.length; index += 1) {
+      along.push(along[index - 1] + hypot2(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
+    }
+    for (const [from, to] of spans ?? [[0, points.length - 1]]) {
+      if (to <= from) continue;
+      const line = points.slice(from, to + 1);
+      // And at a cut, where the way's next stretch takes over on the line.
+      const start = liftAt(along[from]) <= LANDED || (from === 0 && !!stretch?.cutStart);
+      const end = liftAt(along[to]) <= LANDED || (to === points.length - 1 && !!stretch?.cutEnd);
+      if (start || end) {
+        landing.push({ line, width, start, end });
+        continue;
+      }
+      const lines = byWidth.get(width);
+      if (lines) lines.push(line);
+      else byWidth.set(width, [line]);
+    }
+  }
+  // A slice for each step: an interchange's sheet took one of 30-40ms in one.
+  const strips: Array<ClipPaths[number]> = [];
+  for (const [width, lines] of byWidth) {
+    strips.push(...bufferPolylines(lines, width));
+    yield;
+  }
+  for (const { line, width, start, end } of landing) {
+    // Rounded like any other, then cut square to the road the closing's radius past the
+    // landing, which the closing's offset back takes off again: the end falls on the
+    // landing itself.
+    const beyond: LocalPoint[][] = [];
+    const cutAt = (end: LocalPoint, inner: LocalPoint) => {
+      const length = hypot2(end.x - inner.x, end.z - inner.z);
+      if (!(length > 1e-6)) return;
+      const dx = (end.x - inner.x) / length;
+      const dz = (end.z - inner.z) / length;
+      const at = { x: end.x + dx * CLOSE_RADIUS, z: end.z + dz * CLOSE_RADIUS };
+      const reach = width + 1;
+      beyond.push([
+        { x: at.x - dz * reach, z: at.z + dx * reach },
+        { x: at.x - dz * reach + dx * reach, z: at.z + dx * reach + dz * reach },
+        { x: at.x + dz * reach + dx * reach, z: at.z - dx * reach + dz * reach },
+        { x: at.x + dz * reach, z: at.z - dx * reach },
+      ]);
+    };
+    if (start) cutAt(line[0], line[1]);
+    if (end) cutAt(line[line.length - 1], line[line.length - 2]);
+    const strip = bufferPolylines([line], width);
+    strips.push(...(beyond.length ? differencePaths(strip, ringsToPaths(beyond)) : strip));
+  }
+  return { strips, whole: byWidth.size === 1 && landing.length === 0 };
+}
+
 /**
  * The sheets `ways` make, each with its geometry. A way no other joins is a sheet of its
  * own: its slab is the same slab, cut from the same outline.
@@ -1567,6 +1636,46 @@ export function* planDeckSheetsJob(
   }
   yield;
 
+  // What the sheets leave open between them, from the ways that are level with one of another
+  // sheet somewhere: a group of those that hang together at a time.
+  const gapGroup = new Map<number, number>();
+  const groupOf = (way: number): number => {
+    let at = gapGroup.get(way) ?? way;
+    while ((gapGroup.get(at) ?? at) !== at) at = gapGroup.get(at)!;
+    return at;
+  };
+  for (const { a, b } of links.values()) {
+    if (sheetOf[a] === sheetOf[b]) continue;
+    const from = groupOf(a);
+    const into = groupOf(b);
+    for (const [way, at] of [[a, into], [b, into], [from, into]]) gapGroup.set(way, at);
+  }
+  const strips = new Map<number, GapStrip[]>();
+  for (const way of gapGroup.keys()) {
+    const { points, spans, road, heightAt } = ways[way];
+    if (ways[way].footway) continue;
+    const along = [0];
+    for (let index = 1; index < points.length; index += 1) along.push(along[index - 1] + hypot2(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
+    const at = groupOf(way);
+    const known = strips.get(at) ?? [];
+    for (const [first, last] of spans ?? [[0, points.length - 1]]) {
+      known.push({ sheet: sheetOf[way], line: points.slice(first, last + 1), halfWidth: road.width / 2, heightAt: (far, across) => heightAt(along[first] + far, across) });
+    }
+    strips.set(at, known);
+  }
+  const gapsOf = new Map<number, DeckGap[]>();
+  for (const [at, near] of strips) {
+    const grown = new Map<number, Array<ClipPaths[number]>>();
+    for (const sheet of new Set(near.map((strip) => strip.sheet))) {
+      const of = [...gapGroup.keys()].filter((way) => sheetOf[way] === sheet && groupOf(way) === at && !ways[way].footway);
+      grown.set(sheet, (yield* deckStripsJob(of.map((way) => ways[way]))).strips);
+    }
+    for (const gap of yield* deckGapsJob(near, grown, (rim, heightAt) => offPlane(rim, heightAt) <= SCRAP_LEVEL)) {
+      for (const sheet of gap.sheets) gapsOf.set(sheet, [...(gapsOf.get(sheet) ?? []), gap]);
+    }
+  }
+  yield;
+
   const insides = insidesOf(ways, near);
   yield;
   const lengths = ways.map(({ points }) => lengthOf(points));
@@ -1614,7 +1723,12 @@ export function* planDeckSheetsJob(
       }, inSheet);
       return best;
     };
-    const heightAt = sheetHeights(inSheet);
+    const onWays = sheetHeights(inSheet);
+    const gaps = gapsOf.get(sheetOf[group[0]]) ?? [];
+    const heightAt = gaps.length === 0 ? onWays : (x: number, z: number) => {
+      const gap = gaps.find(({ polygon }) => pointInPolygons([polygon], x, z));
+      return gap ? gap.heightAt(x, z) : onWays(x, z);
+    };
     /** Whether the ground's pavement lies there, at the deck's foot. */
     const onPavement = (x: number, z: number) => {
       if (!pavedAt?.(x, z)) return false;
@@ -1653,6 +1767,13 @@ export function* planDeckSheetsJob(
         const { x, z, dx, dz } = endLine(from[0], from[1], halfWidth);
         const grounded = ways[way].liftAt(closestAlong(runs[way], x, z).along) < NOSE_LIFT;
         const outer = halfWidth + CLOSE_RADIUS;
+        // Another way of the sheet takes it on: a joint in the street and no end of its sidewalk,
+        // with no nose to cut and nothing outside the sheet for it to lead to. At every tile
+        // border a street a little over the ground had a notch of grass in its sidewalk.
+        const taken = walkways.some(({ line: other }) => other !== line && [other, other.slice().reverse()].some(([end, next]) => {
+          const length = hypot2(next.x - end.x, next.z - end.z);
+          return hypot2(end.x - x, end.z - z) <= CARRIES_ON && ((next.x - end.x) * dx + (next.z - end.z) * dz) > CARRIES_ON_TURN * length;
+        }));
         for (const side of [1, -1]) {
           const roadBeside = (px: number, pz: number, ox: number, oz: number) => !!roadAt && grounded
             && BESIDE_PROBES.some((by) => roadAt(px + ox * (halfWidth + by), pz + oz * (halfWidth + by)));
@@ -1667,7 +1788,7 @@ export function* planDeckSheetsJob(
           let back = 0;
           /** Metres since a road last lay beside the edge. */
           let clear = 0;
-          if (PAVED_PROBES.some((by) => roadBeside(x + dx * by, z + dz * by, -dz * side, dx * side))) {
+          if (!taken && PAVED_PROBES.some((by) => roadBeside(x + dx * by, z + dz * by, -dz * side, dx * side))) {
             const inner: LocalPoint[] = [];
             const outside: LocalPoint[] = [];
             const beside = (px: number, pz: number, tx: number, tz: number) => {
@@ -1698,7 +1819,7 @@ export function* planDeckSheetsJob(
           } else {
             const at = (across: number, inwards: number) => ({ x: x - dz * across * side - dx * inwards, z: z + dx * across * side - dz * inwards });
             carriesOn.push([at(0, 0), at(outer, 0), at(outer, 2 * SIDEWALK_NECK), at(0, 2 * SIDEWALK_NECK)]);
-            pavedOn.push(at(halfWidth + DECK_SIDEWALK / 2, SIDEWALK_NECK));
+            if (!taken) pavedOn.push(at(halfWidth + DECK_SIDEWALK / 2, SIDEWALK_NECK));
           }
           ends = Math.imul(ends, 31) + Math.ceil(back);
         }
@@ -1770,6 +1891,7 @@ export function* planDeckSheetsJob(
     let signature = 0;
     if (cache) {
       const mixer = signatureMixer();
+      for (const gap of gaps) for (const { x, z } of gap.polygon.outer) { mixer.mix(x); mixer.mix(z); mixer.mix(gap.heightAt(x, z)); }
       for (const { halfWidth, points } of street) {
         mixer.mix(halfWidth);
         for (const point of points) { mixer.mix(point.x); mixer.mix(point.z); }
@@ -1912,72 +2034,14 @@ export function* planDeckSheetsJob(
     };
 
     // The outline: each way's strip, joined and closed like the carriageway on the ground.
-    // Square across an end where the deck has come down to the ground and the ground's
-    // surface carries the road on (LANDED): rounded past it, the sheet lay a few
-    // centimetres over the ground's carriageway for half the road's width beyond, a lip
-    // across the road. Every other end is rounded as the ground's are, which is what
-    // closes it onto the next way's.
-    const byWidth = new Map<number, Array<readonly LocalPoint[]>>();
-    /** Lines with an end that lands, each strip of its own, cut square there. */
-    const landing: Array<{ line: readonly LocalPoint[]; width: number; start: boolean; end: boolean }> = [];
-    for (const way of group) {
-      const width = Math.round((ways[way].road.width / 2 + CLOSE_RADIUS) * 100) / 100;
-      const { points, spans, liftAt, stretch } = ways[way];
-      const along = [0];
-      for (let index = 1; index < points.length; index += 1) {
-        along.push(along[index - 1] + hypot2(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
-      }
-      for (const [from, to] of spans ?? [[0, points.length - 1]]) {
-        if (to <= from) continue;
-        const line = points.slice(from, to + 1);
-        // And at a cut, where the way's next stretch takes over on the line.
-        const start = liftAt(along[from]) <= LANDED || (from === 0 && !!stretch?.cutStart);
-        const end = liftAt(along[to]) <= LANDED || (to === points.length - 1 && !!stretch?.cutEnd);
-        if (start || end) {
-          landing.push({ line, width, start, end });
-          continue;
-        }
-        const lines = byWidth.get(width);
-        if (lines) lines.push(line);
-        else byWidth.set(width, [line]);
-      }
-    }
-    if (byWidth.size === 0 && landing.length === 0) continue;
-    // A slice for each step: an interchange's sheet took one of 30-40ms in one.
-    const strips: Array<ClipPaths[number]> = [];
-    for (const [width, lines] of byWidth) {
-      strips.push(...bufferPolylines(lines, width));
-      yield;
-    }
-    for (const { line, width, start, end } of landing) {
-      // Rounded like any other, then cut square to the road the closing's radius past the
-      // landing, which the closing's offset back takes off again: the end falls on the
-      // landing itself.
-      const beyond: LocalPoint[][] = [];
-      const cutAt = (end: LocalPoint, inner: LocalPoint) => {
-        const length = hypot2(end.x - inner.x, end.z - inner.z);
-        if (!(length > 1e-6)) return;
-        const dx = (end.x - inner.x) / length;
-        const dz = (end.z - inner.z) / length;
-        const at = { x: end.x + dx * CLOSE_RADIUS, z: end.z + dz * CLOSE_RADIUS };
-        const reach = width + 1;
-        beyond.push([
-          { x: at.x - dz * reach, z: at.z + dx * reach },
-          { x: at.x - dz * reach + dx * reach, z: at.z + dx * reach + dz * reach },
-          { x: at.x + dz * reach + dx * reach, z: at.z - dx * reach + dz * reach },
-          { x: at.x + dz * reach, z: at.z - dx * reach },
-        ]);
-      };
-      if (start) cutAt(line[0], line[1]);
-      if (end) cutAt(line[line.length - 1], line[line.length - 2]);
-      const strip = bufferPolylines([line], width);
-      strips.push(...(beyond.length ? differencePaths(strip, ringsToPaths(beyond)) : strip));
-    }
-    const joined = byWidth.size > 1 || landing.length > 0 ? unionPaths(strips) : strips;
+    const { strips, whole } = yield* deckStripsJob(group.map((way) => ways[way]));
+    if (strips.length === 0) continue;
+    const joined = whole ? strips : unionPaths(strips);
     yield;
     const own = offsetPaths(joined, -CLOSE_RADIUS);
     const gores = street.length ? yield* goresJob(joined, own, street, landed.map((way) => ({ line: ways[way].points, halfWidth: ways[way].road.width / 2 })), heightAt) : [];
-    const lanes = toPolygons(gores.length ? unionPaths([...own, ...offsetPaths(polygonPaths(gores), 0.05)]) : own);
+    const closedToo = [...gores, ...gaps.map(({ polygon }) => polygon)];
+    const lanes = toPolygons(closedToo.length ? unionPaths([...own, ...offsetPaths(polygonPaths(closedToo), 0.05)]) : own);
     const { band, kerbs } = yield* sidewalkBandJob(lanes);
     // The deck: the lanes, and the sidewalks beside them. A hair wider in the joining, or the
     // two could keep a line between them that is on neither.

@@ -706,6 +706,17 @@ describe('deck sheets', () => {
       expect(stub.paved).toHaveLength(0);
     });
 
+    it('goes on over a joint between two ways of the street, whatever road lies beside it there', () => {
+      // A street 0.4 m up, cut in two at a tile's border, with asphalt beside the cut alone.
+      const half = (id: string, from: number, to: number): DeckWay => {
+        const along = [{ x: from, z: 0 }, { x: to, z: 0 }];
+        return { ...deck(id, along, 6), sidewalks: [along], liftAt: () => 0.4 };
+      };
+      const [sheet] = plan([half('west', -60, 0), half('east', 0, 60)], [], undefined, undefined, (x) => Math.abs(x) < 6);
+      const walk = buildSidewalkIndex([sheet.sidewalk!]);
+      for (let x = -20; x <= 20; x += 2) for (const z of [-6.2, 6.2]) expect(walk.topAt(x, z), `${x},${z}`).not.toBeNull();
+    });
+
     it('comes round the corner where a street joins a bridge, on both of them', () => {
       const across = [{ x: 0, z: 0 }, { x: 40, z: 0 }, { x: 80, z: 0 }];
       const up = [{ x: 40, z: 0 }, { x: 40, z: 30 }, { x: 40, z: 60 }];
