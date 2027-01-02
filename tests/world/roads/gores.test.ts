@@ -57,11 +57,53 @@ describe('a cutting beside the street it leaves', () => {
       ],
       floors: [{ kind: 'cutting', points, halfWidth: 4, roadHalfWidth: 3, heights: points.map(({ z }) => -z / 20) }],
     } as unknown as Pick<TunnelPlan, 'walls' | 'floors'>;
-    clearOfRoad(plan, inLanes);
-    expect(plan.walls[0].points.map(({ z }) => z)).toEqual([6, 10, 14]);
-    expect(plan.walls[0].floor).toEqual([-0.3, -0.5, -0.7]);
+    clearOfRoad(plan, inLanes, () => false, () => 0);
+    const [lip, wall, tube] = plan.walls;
+    // On to the street's own edge: the ground is open that far, and the sky showed through it.
+    expect(wall.lip).toBeUndefined();
+    expect(wall.points[0].z).toBeCloseTo(4, 1);
+    expect(wall.floor[0]).toBeCloseTo(-0.2, 1);
+    expect(wall.points.slice(1).map(({ z }) => z)).toEqual([6, 10, 14]);
+    expect(wall.floor.slice(1)).toEqual([-0.3, -0.5, -0.7]);
+    // In the lanes only the face under the asphalt's edge, from the shoulder let down there.
+    expect(lip.lip).toBe(true);
+    expect(lip.points.map(({ z }) => z)).toEqual([0, 2, 6]);
+    expect(lip.floor).toEqual([-0.5, -0.5, -0.5]);
     // A tube's walls are under the street, not in it.
-    expect(plan.walls[1].points).toHaveLength(5);
-    expect(plan.floors[0].drops).toEqual([[0.5, 0.5, 0, 0, 0], [0.5, 0.5, 0, 0, 0]]);
+    expect(tube.points).toHaveLength(5);
+    // Let down as far as the lanes and no further, and never more than out of sight.
+    const { points: stations, drops, heights } = plan.floors[0];
+    expect(stations).toHaveLength(heights.length);
+    stations.forEach(({ z }, at) => {
+      const down = z < 4.02 ? 0.5 - z / 20 : 0;
+      for (const side of drops!) expect(side[at]).toBeCloseTo(down, 2);
+    });
+    expect(stations.filter(({ z }) => z > 3.9 && z < 4.1)).toHaveLength(2);
+  });
+
+  it('keeps nothing of its wall in a gap closed with road, whose asphalt goes down with the two', () => {
+    const points = [0, 2, 6, 10].map((z) => ({ x: 8.5, z }));
+    const plan = {
+      walls: [{ kind: 'cutting', points, floor: points.map(() => -1), top: points.map(() => 0) }],
+      floors: [],
+    } as unknown as Pick<TunnelPlan, 'walls' | 'floors'>;
+    clearOfRoad(plan, () => false, (_, z) => z < 4, () => 0);
+    expect(plan.walls).toHaveLength(1);
+    expect(plan.walls[0].lip).toBeUndefined();
+    expect(plan.walls[0].points[0].z).toBeCloseTo(4, 1);
+  });
+
+  it('has no railing on a short stretch between two of road', () => {
+    const walls = (gap: number) => {
+      const points = [0, 10, 10 + gap / 2, 10 + gap, 30 + gap].map((z) => ({ x: 8.5, z }));
+      const plan = {
+        walls: [{ kind: 'cutting', points, floor: points.map(() => -2), top: points.map(() => 0) }],
+        floors: [],
+      } as unknown as Pick<TunnelPlan, 'walls' | 'floors'>;
+      clearOfRoad(plan, (_, z) => z < 10.5 || z > 9.5 + gap, () => false, () => 0);
+      return plan.walls.filter((wall) => !wall.lip).length;
+    };
+    expect(walls(5)).toBe(0);
+    expect(walls(20)).toBe(1);
   });
 });

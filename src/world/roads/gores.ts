@@ -205,41 +205,158 @@ export function streetsLeft(sunk: readonly SunkWay[], ways: readonly SurfaceWay[
 const UNDER_STREET = 0.5;
 
 /**
- * A cutting's walls without what of them stands where `covers` says there is road, and its
- * floors let down there. The shoulder beside the road down lay as a slab across the lanes of
- * the roundabout at Nackarondellen, which slope to it, with a stub of wall at its end.
+ * A cutting's walls without what of them stands in the lanes of a street (`inStreet`) or in a
+ * gap closed with road (`inGap`), and its floors let down there. The shoulder beside the road
+ * down lay as a slab across the lanes of the roundabout at Nackarondellen, which slope to it,
+ * with a stub of wall at its end.
+ *
+ * In a street's lanes the wall's face stays, as a lip: the asphalt stops over the road down at
+ * the ground's height, and with nothing under its edge the sky showed between the two where
+ * they come together at Liljeholmen.
  */
-export function clearOfRoad<P extends Pick<TunnelPlan, 'walls' | 'floors'>>(plan: P, covers: (x: number, z: number) => boolean): void {
+export function clearOfRoad<P extends Pick<TunnelPlan, 'walls' | 'floors'>>(
+  plan: P,
+  inStreet: (x: number, z: number) => boolean,
+  inGap: (x: number, z: number) => boolean,
+  groundAt: (x: number, z: number) => number,
+): void {
+  const covers = (x: number, z: number) => inStreet(x, z) || inGap(x, z);
+  const mix = (from: number, to: number, t: number) => from + (to - from) * t;
+  const mixPoint = (from: LocalPoint, to: LocalPoint, t: number) => ({ x: mix(from.x, to.x, t), z: mix(from.z, to.z, t) });
   plan.walls = plan.walls.flatMap((wall) => {
     if (wall.kind !== 'cutting') return [wall];
     const inside = wall.points.map(({ x, z }) => covers(x, z));
     if (!inside.includes(true)) return [wall];
-    const kept: TunnelWallLine[] = [];
+    const kept = lipsOf(wall, (x, z) => inStreet(x, z) && !inGap(x, z));
     for (let from = 0; from < inside.length; from += 1) {
       if (inside[from]) continue;
       let to = from;
       while (to + 1 < inside.length && !inside[to + 1]) to += 1;
-      if (to > from) {
-        const part = <T>(values: readonly T[]) => values.slice(from, to + 1);
-        kept.push({ ...wall, points: part(wall.points), floor: part(wall.floor), top: part(wall.top) });
-      }
+      // On to the edge of the road and not to the last point before it. The ground is open as far
+      // as the wall was planned, and at Liljeholmen the sky showed through what was left of that.
+      const ends = ([[from, from - 1], [to, to + 1]] as const).map(([out, within]) => {
+        if (within < 0 || within >= inside.length) return null;
+        const { points, floor, top } = wall;
+        const t = edgeBetween((at) => { const { x, z } = mixPoint(points[out], points[within], at); return covers(x, z); });
+        return { point: mixPoint(points[out], points[within], t), floor: mix(floor[out], floor[within], t), top: mix(top[out], top[within], t) };
+      });
+      const part = <T>(values: readonly T[], endOf: (end: NonNullable<typeof ends[number]>) => T) => [
+        ...(ends[0] ? [endOf(ends[0])] : []), ...values.slice(from, to + 1), ...(ends[1] ? [endOf(ends[1])] : []),
+      ];
+      const points = part(wall.points, (end) => end.point);
+      // Between two stretches of lanes a short one is face too: a railing two posts long stood
+      // alone at the edge of a slip road in Sollentuna.
+      const stub = !!ends[0] && !!ends[1] && points.reduce((sum, { x, z }, at) => (at ? sum + Math.hypot(x - points[at - 1].x, z - points[at - 1].z) : 0), 0) < SHORTEST_WALL;
+      if (points.length > 1) kept.push({ ...wall, ...(stub ? { lip: true as const } : {}), points, floor: part(wall.floor, (end) => end.floor), top: part(wall.top, (end) => end.top) });
       from = to;
     }
     return kept;
   });
   plan.floors = plan.floors.map((floor) => {
     if (floor.kind !== 'cutting') return floor;
-    const { points, halfWidth, roadHalfWidth, heights } = floor;
-    const drops = ([-1, 1] as const).map((side) => points.map((point, index) => {
+    const { points, halfWidth, roadHalfWidth } = floor;
+    const across = points.map((_, index) => {
       const a = points[Math.max(0, index - 1)];
       const b = points[Math.min(points.length - 1, index + 1)];
       const length = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-      const off = (side * (halfWidth + roadHalfWidth)) / 2;
       // Across the road as the plan has it: +1 is to the right of the way it runs.
-      return covers(point.x - ((b.z - a.z) / length) * off, point.z + ((b.x - a.x) / length) * off) ? UNDER_STREET : 0;
-    }));
-    return drops.some((side) => side.some((drop) => drop > 0)) ? { ...floor, heights: heights.slice(), drops: [drops[0], drops[1]] } : floor;
+      return { x: -(b.z - a.z) / length, z: (b.x - a.x) / length };
+    });
+    /** Whether the middle of a side's shoulder is under road, `at` along from point `index`. */
+    const middleOf = (side: number, index: number, at: number) => {
+      const next = Math.min(points.length - 1, index + 1);
+      const middle = mixPoint(points[index], points[next], at);
+      const out = mixPoint(across[index], across[next], at);
+      const off = (side * (halfWidth + roadHalfWidth)) / 2;
+      return { x: middle.x + out.x * off, z: middle.z + out.z * off };
+    };
+    const under = (side: number, index: number, at = 0) => {
+      const { x, z } = middleOf(side, index, at);
+      return covers(x, z);
+    };
+    /** How far down it goes there. Under a street no further than out of its sight: where the
+     * road is that deep already it is the road's own shoulder, with a gutter in its place. */
+    const dropAt = (side: number, index: number, at: number) => {
+      const { x, z } = middleOf(side, index, at);
+      if (inGap(x, z)) return UNDER_STREET;
+      const height = at ? mix(floor.heights[index], floor.heights[index + 1], at) : floor.heights[index];
+      return Math.max(0, Math.min(UNDER_STREET, UNDER_STREET - (groundAt(x, z) - height)));
+    };
+    // Each point, and two a hand apart where a side goes in under the road: let down from one
+    // point to the next, metres on, the shoulder sank away beside the kerb before it got there.
+    const stations: Array<{ index: number; at: number; down: [boolean, boolean] }> = [];
+    points.forEach((_, index) => {
+      const down: [boolean, boolean] = [under(-1, index), under(1, index)];
+      stations.push({ index, at: 0, down });
+      if (index === points.length - 1) return;
+      const length = Math.hypot(points[index + 1].x - points[index].x, points[index + 1].z - points[index].z);
+      if (length < 4 * EDGE_STEP) return;
+      const step = EDGE_STEP / length;
+      const turns = ([-1, 1] as const).flatMap((side, which) => {
+        const begins = down[which];
+        if (under(side, index + 1) === begins) return [];
+        const edge = edgeBetween((at) => under(side, index, at) !== begins);
+        return [{ sides: [which], at: Math.max(step, Math.min(1 - 2 * step, edge)) }];
+      }).sort((a, b) => a.at - b.at);
+      // Both sides at once where they turn within the same hand's width: one after the other,
+      // the second would begin behind where the first had ended.
+      if (turns.length === 2 && turns[1].at - turns[0].at < 2 * step) turns.splice(0, 2, { sides: [0, 1], at: turns[0].at });
+      let now = down;
+      for (const { sides, at } of turns) {
+        stations.push({ index, at, down: now });
+        now = [sides.includes(0) !== now[0], sides.includes(1) !== now[1]];
+        stations.push({ index, at: at + step, down: now });
+      }
+    });
+    if (!stations.some(({ down }) => down[0] || down[1])) return floor;
+    const along = (values: readonly number[]) => stations.map(({ index, at }) => (at ? mix(values[index], values[index + 1], at) : values[index]));
+    const pointsAlong = (values: readonly LocalPoint[]) => stations.map(({ index, at }) => (at ? mixPoint(values[index], values[index + 1], at) : values[index]));
+    const { edgeHeights } = floor;
+    return {
+      ...floor,
+      points: pointsAlong(points),
+      heights: along(floor.heights),
+      ...(floor.across ? { across: pointsAlong(floor.across) } : {}),
+      ...(edgeHeights ? { edgeHeights: [along(edgeHeights[0]), along(edgeHeights[1])] as [number[], number[]] } : {}),
+      drops: [0, 1].map((which) => stations.map(({ index, at, down }) => (down[which] ? dropAt(which ? 1 : -1, index, at) : 0))) as [number[], number[]],
+    };
   });
+}
+
+/** The stretches of `wall` in a street's lanes as the bare face under the asphalt's edge. */
+function lipsOf(wall: TunnelWallLine, inLanes: (x: number, z: number) => boolean): TunnelWallLine[] {
+  const lips: TunnelWallLine[] = [];
+  // One point past the lanes at each end, which the wall goes on from.
+  const near = wall.points.map(({ x, z }) => inLanes(x, z)).map((here, at, all) => here || !!all[at - 1] || !!all[at + 1]);
+  for (let from = 0; from < near.length; from += 1) {
+    if (!near[from]) continue;
+    let to = from;
+    while (to + 1 < near.length && near[to + 1]) to += 1;
+    if (to > from) {
+      const top = wall.top.slice(from, to + 1);
+      const floor = wall.floor.slice(from, to + 1).map((height, at) => Math.min(height, top[at] - UNDER_STREET));
+      lips.push({ ...wall, points: wall.points.slice(from, to + 1), floor, top, lip: true });
+    }
+    from = to;
+  }
+  return lips;
+}
+
+/** The shortest stretch of wall between two of road that has a coping and a railing, metres. */
+const SHORTEST_WALL = 6;
+
+/** Metres between a shoulder at its height and let down under the road. */
+const EDGE_STEP = 0.05;
+
+/** Where between 0 and 1 `inside` comes to be so, false at 0 and true at 1. */
+function edgeBetween(inside: (at: number) => boolean): number {
+  let [out, within] = [0, 1];
+  for (let step = 0; step < 10; step += 1) {
+    const middle = (out + within) / 2;
+    if (inside(middle)) within = middle;
+    else out = middle;
+  }
+  return out;
 }
 
 /** How far outside a gap its paving can still lie over a line, metres. */
