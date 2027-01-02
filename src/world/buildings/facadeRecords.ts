@@ -29,7 +29,7 @@ import {
   type WindowArchetype,
 } from './facadeLayout';
 import { classifyFacadeArea, quarterUnit, type FacadeAreaKind } from './facadePalette';
-import { fitFinish, resolveFacadeFinish, type FacadeFinish } from './facadeFinish';
+import { resolveFacadeFinish, type FacadeFinish } from './facadeFinish';
 import { courtyardsOf } from './courtyards';
 import { sharedWalls } from './partyWalls';
 import { frontageStrip, resolveAwnings, type AwningRecord, type FrontageClear } from './awnings';
@@ -582,7 +582,6 @@ export function solveBaseFacadeGrid(
   const baseAppearance = resolveBaseOrnamentAppearance(ornamentStyle, resolved.profile.wallColor, unit);
   const finish = resolveFacadeFinish({
     style: ornamentStyle,
-    family: resolved.family,
     region: currentRegion(),
     wallColor: resolved.profile.wallColor,
     storeyGrid: storeys !== null,
@@ -728,7 +727,7 @@ export function buildFacadeRecord(
       wallColor: resolved.profile.wallColor,
       unit,
     });
-    wall.finish = fitFinish(base.finish, wall, wall.ornament);
+    wall.finish = base.finish;
   });
 
   // Balconies are off unless asked for: stood out of every period block at once, they read
