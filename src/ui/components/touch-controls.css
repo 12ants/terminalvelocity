@@ -25,8 +25,8 @@
   position: absolute;
   left: max(20px, env(safe-area-inset-left));
   bottom: max(20px, env(safe-area-inset-bottom));
-  width: 112px;
-  height: 112px;
+  width: var(--touch-stick);
+  height: var(--touch-stick);
   border: 1px solid var(--game-ui-border, rgba(255, 255, 255, .28));
   border-radius: 50%;
   background: rgb(22 27 29 / 55%);
@@ -36,11 +36,7 @@
 
 .touch-knob {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 48px;
-  height: 48px;
-  margin: -24px;
+  inset: 30%;
   border: 1px solid var(--game-ui-accent, #deded6);
   border-radius: 50%;
   background: rgb(197 214 192 / 35%);
@@ -92,12 +88,20 @@
    the floating ENTER button it doubles. */
 .touch-interact { border-color: var(--game-ui-accent, #deded6); color: var(--game-ui-accent, #deded6); }
 
+/* On the root, since what stands over the stick needs its size as well. */
 @media (pointer: coarse) {
   .touch-controls { display: block; }
+  /* Narrower only where it would reach the two columns of buttons. */
+  :root { --touch-stick: min(160px, calc(100vw - 182px)); }
+}
+/* Upright, the stick reaches up under the lines along the bottom: how far those, which were
+   laid out over a 112px one, have to rise. On its side there is room between the thumbs. */
+@media (pointer: coarse) and (orientation: portrait) {
+  :root { --touch-lift: calc(var(--touch-stick) - 112px); }
 }
 
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
-  .touch-joystick { width: 96px; height: 96px; }
+  :root { --touch-stick: 136px; }
 }
 
 @media (prefers-contrast: more) {

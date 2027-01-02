@@ -3,7 +3,7 @@
 .combat-hud {
   position: fixed;
   left: 50%;
-  bottom: 160px;
+  bottom: calc(160px + var(--touch-lift, 0px));
   z-index: 24;
   transform: translateX(-50%);
   display: flex;
