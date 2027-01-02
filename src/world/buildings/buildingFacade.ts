@@ -24,7 +24,7 @@ import {
 import { DEFAULT_DOOR_BOTTOM, DEFAULT_DOOR_HEIGHT } from './doorPlacement';
 import { DOOR_PALETTE } from './doorStyle';
 import { WINDOW_SILL_HEIGHT } from './facadeLayout';
-import { PAINT_COLORS, PAINT_ZONES_GLSL, paintUniformColors } from './facadeFinish';
+import { PAINT_COLORS, PAINT_ZONES_GLSL, paintUniformColors, SHUTTER_GAP } from './facadeFinish';
 import { ORNAMENT_BITS, ORNAMENT_METRICS, SHOPFRONT_METRICS, SIGN_PALETTE } from './facadeOrnament';
 import { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP } from './facadeQuad';
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
@@ -244,21 +244,11 @@ export function resolveFacadeProfile(
       windowHeight: base.windowHeight * scale,
       windowSpacingX: base.windowSpacingX * scale,
       windowSpacingY: base.windowSpacingY * scale,
-      wallColor: mappedWallColor ?? jitterWallColor(quietWallColor(unmappedWallColor), context.identity, height),
+      wallColor: mappedWallColor ?? jitterWallColor(unmappedWallColor, context.identity, height),
       windowColor: colors.windowColor,
       doorColor: colors.doorColor,
     },
   };
-}
-
-/** Of a guessed wall's saturation, how much is kept. The sun deepens a wall (see
- * FACADE_SUN_RESPONSE), and at full strength a street of plaster came out as sweets. */
-const WALL_CHROMA = 0.78;
-const _quiet = new THREE.Color();
-
-function quietWallColor(hex: string): string {
-  const { h, s, l } = _quiet.set(hex).getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
-  return `#${_quiet.setHSL(h, s * WALL_CHROMA, l, THREE.SRGBColorSpace).getHexString().toUpperCase()}`;
 }
 
 /**
@@ -625,8 +615,6 @@ ${ORNAMENT_BIT_GLSL}
 
   const vec3 TRIM_STONE = ${glslColor('#E6DECB')};
   const vec3 PLINTH_STONE = ${glslColor('#6E6A65')};
-  // Of a surface's own relief, how much is drawn: all of it, and a front is a pattern first.
-  const float SURFACE_STRENGTH = 0.55;
   const vec3 IRON = ${glslColor('#1C1E20')};
   const vec3 SHOP_FRAME = ${glslColor('#2A2622')};
   // A cold, tired tube rather than a warm display: the shops on these streets are not
@@ -768,7 +756,7 @@ ${ORNAMENT_BIT_GLSL}
       vec2 seam = (0.5 - abs(fract(cell) - 0.5)) * vWindowMetrics.zw;
       float tone = surfaceTone(surface, vec2(xs, y), seam, vec2(pixelX, pixelY), fine);
       if (surface == 3) tone *= 1.0 + 0.1 * (noiseAt(floor(cell) + vFacadeParams.x) - 0.5) * fine;
-      albedo *= mix(1.0, tone, SURFACE_STRENGTH * detailFade);
+      albedo *= mix(1.0, tone, detailFade);
     }
     if (microDetail && surface == 0 && hasBit(bits, B_CLADDING)) {
       // Board and batten: a raised batten every half metre with its shadow beside it.
@@ -1076,6 +1064,17 @@ ${ORNAMENT_BIT_GLSL}
           }
         }
 
+        if (closeDetail && abs(u) > hw && ((finish >> 16) & 1) == 1) {
+          // Open shutters flat against the wall, a leaf each side (fitFinish has the room).
+          float leaf = min(hw, (sx - ww) * 0.5 - surround - ${glsl(SHUTTER_GAP)});
+          float across = abs(u) - hw - surround;
+          float shutter = bandMask(across, leaf, pixelX) * bandMask(v + hh, wh, pixelY);
+          float slats = bandMask(mod(v + hh, 0.11), 0.035, pixelY) * bandMask(across - 0.05, leaf - 0.1, pixelX);
+          float shade = 1.0 - 0.3 * mix(0.3, slats, fine);
+          albedo = mix(albedo, albedo * 0.7, bandMask(across, leaf + 0.04, pixelX) * bandMask(v + hh + 0.05, wh, pixelY) * detailFade);
+          albedo = mix(albedo, joineryColor * shade, shutter * detailFade);
+        }
+
         #ifdef WEATHERED_FACADES
         if (closeDetail) {
           // What the rain washes off a sill runs down from its ends. Gone before the cell
@@ -1107,7 +1106,7 @@ ${ORNAMENT_BIT_GLSL}
         if (microDetail) {
           if (hasBit(bits, B_GLAZING_MULLION)) bars = max(bars, bandMask(u + 0.025, 0.05, pixelX));
           if (hasBit(bits, B_GLAZING_TRANSOM)) bars = max(bars, bandMask(v - (hh - wh * 0.32) + 0.025, 0.05, pixelY));
-          int glazing = (finish >> 16) & 3;
+          int glazing = (finish >> 17) & 3;
           if (glazing == 1) bars = bandMask(abs(u) - ww * 0.18, 0.05, pixelX);
           else if (glazing == 2) {
             vec2 light = vec2(ww, wh) / vec2(ww > 1.5 ? 4.0 : 2.0, 3.0);
@@ -1136,6 +1135,18 @@ ${ORNAMENT_BIT_GLSL}
           uSkyColor * 0.5,
           0.35
         );
+        int dressing = (finish >> 19) & 3;
+        if (closeDetail && dressing > 0 && paneMask > 0.0 && lit < 0.5) {
+          // What hangs behind the glass, no two windows alike and a third of them bare.
+          float hung = noiseAt(vec2(cellX + vFacadeParams.x, cellY * 3.0 + 17.0));
+          float amount = clamp((hung - 0.33) / 0.67, 0.0, 1.0);
+          float cloth = dressing == 1
+            ? above(abs(u), hw - ww * (0.1 + 0.26 * amount), pixelX)
+            : above(v, hh - wh * amount * 0.85, pixelY);
+          float fold = dressing == 1 ? sin(u * 42.0) * 0.12 : bandMask(mod(v, 0.12), 0.03, pixelY) * -0.25;
+          vec3 linen = mix(vec3(0.52, 0.47, 0.39), joineryColor, 0.18) * (1.0 + fold * fine);
+          darkGlass = mix(darkGlass, linen, cloth * step(0.33, hung) * 0.5 * detailFade);
+        }
         vec3 paneColor = mix(darkGlass, litColor, lit);
         vec3 frameColor = joinery > 0 ? joineryColor
           : hasBit(bits, B_LIGHT_FRAMES) ? trim * 0.92 : baseWallColor * 0.34;
