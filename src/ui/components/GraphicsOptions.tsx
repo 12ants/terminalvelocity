@@ -86,7 +86,7 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
       <SliderRow info="drawDistance" label="Draw distance" bounds={SIGHT_BOUNDS} normal={sight(null)} value={sight(renderOptions.sightMeters)}
         format={(value) => `${value} m`}
         onChange={(value) => set({ sightMeters: value === sight(null) ? null : value })} />
-      <SliderRow info="haze" label="Haze" bounds={SLIDER_BOUNDS.haze} value={renderOptions.haze} onChange={(haze) => set({ haze })} />
+      <SliderRow info="haze" label="Haze" bounds={SLIDER_BOUNDS.haze} normal={DEFAULT_RENDER_OPTIONS.haze} value={renderOptions.haze} onChange={(haze) => set({ haze })} />
       <SliderRow info="detailDistance" label="Detail distance" bounds={SLIDER_BOUNDS.detailScale} value={renderOptions.detailScale}
         onChange={(detailScale) => set({ detailScale })} />
       <ChoiceRow info="facadeDistance" label="Full facades" hint="how much of that the buildings are drawn in full" choices={DISTANCES} value={renderOptions.facadeDistance} onPick={(facadeDistance) => set({ facadeDistance })} />
@@ -104,9 +104,7 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
         <ChoiceRow info="artworks" label="Artworks" hint="how elaborate the sculptures at the map’s art points are" choices={ARTWORKS} value={renderOptions.artworks} onPick={(artworks) => set({ artworks })} />
       ) : null}
       <SliderRow info="resolution" label="Resolution" bounds={RESOLUTION_BOUNDS}
-        value={renderOptions.resolution === 'dynamic' ? 1 : renderOptions.resolution}
-        format={(value) => (renderOptions.resolution === 'dynamic' && renderOptions.autoQuality === 'on' ? 'Auto' : `${Math.round(value * 100)}%`)}
-        onChange={(value) => set({ resolution: value === 1 ? DEFAULT_RENDER_OPTIONS.resolution : value })} />
+        value={renderOptions.resolution} onChange={(resolution) => set({ resolution })} />
       <ChoiceRow info="antialias" label="Antialiasing" hint="FXAA: a cheap blur on edges; MSAA: sampled edges, sharper and costlier" choices={ANTIALIAS} value={renderOptions.antialias} onPick={(antialias) => set({ antialias })} />
       <ChoiceRow info="celShaded" label="Cell shading" hint="toon-style lighting with hard edges" choices={CEL_SHADED} value={renderOptions.celShaded ? 'on' : 'off'} onPick={(celShaded) => set({ celShaded: celShaded === 'on' })} />
     </div>

@@ -490,6 +490,42 @@ export interface LampLightBinding {
    * the lenses go by. Leaves `coverageRadius` alone, as putting a lamp out does: where a lamp
    * fails the street gets darker rather than going back to the flat fill. */
   flicker(timeSeconds: number, x: number, z: number): void;
+  /** Starts the pools off at `timeSeconds` as `before` had them, or dark, for `fade` to bring
+   * in: a street layer's lamps come with all their light at once. */
+  fadeFrom(before: LampLightBinding | null, timeSeconds: number): void;
+  /** Takes the pools as far from what was there before as they are due to be by then. */
+  fade(timeSeconds: number): void;
+  /** What the texture holds now, for the next map to start from. */
+  shown(): Uint8Array;
+  map: LampLightMap;
+}
+
+/** Seconds a lamp's light takes to come up, on the ground and round its lens (lampHalos.ts). */
+export const LIGHT_FADE_SECONDS = 2;
+/** Steps it does so in on the ground: each sends the whole map again, a fifth of a megabyte by
+ * default. */
+const POOL_FADE_STEPS = 24;
+
+/** What of `shown`, a texture of `from`, lies on the texels of `to`. Zero where it did not
+ * reach. */
+function resampled(shown: Uint8Array, from: LampLightRect, to: LampLightRect): Uint8Array {
+  const out = new Uint8Array(to.size * to.size * 4);
+  const perTexel = to.extent / to.size;
+  const scale = from.size / from.extent;
+  const columnAt = (at: number, centreTo: number, centreFrom: number) =>
+    Math.floor(((at + 0.5) * perTexel - to.extent / 2 + centreTo - centreFrom + from.extent / 2) * scale);
+  const words = new Uint32Array(out.buffer);
+  const source = new Uint32Array(shown.buffer, shown.byteOffset, from.size * from.size);
+  for (let row = 0; row < to.size; row += 1) {
+    const fromRow = columnAt(row, to.centerZ, from.centerZ);
+    if (fromRow < 0 || fromRow >= from.size) continue;
+    for (let column = 0; column < to.size; column += 1) {
+      const fromColumn = columnAt(column, to.centerX, from.centerX);
+      if (fromColumn < 0 || fromColumn >= from.size) continue;
+      words[row * to.size + column] = source[fromRow * from.size + fromColumn];
+    }
+  }
+  return out;
 }
 
 export function createLampLightBinding(map: LampLightMap): LampLightBinding {
@@ -512,10 +548,14 @@ export function createLampLightBinding(map: LampLightMap): LampLightBinding {
   texture.onUpdate = () => { uploaded = true; };
   const { sources, active, levels, bounds } = map;
   const relightAt = createRelighter(map);
+  /** The fade under way: what was there before, and what is shown meanwhile. */
+  let fading: { before: Uint8Array; shown: Uint8Array; since: number; step: number } | null = null;
   const relight = (index: number) => {
     const own = bounds[index];
     if (!own) return false;
     relightAt(index);
+    // The fade's next step has it, and sends it all.
+    if (fading) return true;
     if (uploaded) {
       for (let row = own.r0; row <= own.r1; row += 1) {
         texture.addUpdateRange((row * rect.size + own.c0) * 4, (own.c1 - own.c0 + 1) * 4);
@@ -523,6 +563,13 @@ export function createLampLightBinding(map: LampLightMap): LampLightBinding {
     }
     texture.needsUpdate = true;
     return true;
+  };
+  const show = (data: Uint8Array) => {
+    (texture.image as { data: Uint8Array }).data = data;
+    // All of it goes, and no row of it alone before then.
+    uploaded = false;
+    texture.clearUpdateRanges();
+    texture.needsUpdate = true;
   };
   /** Changes every active source called `id`: to `color`, or with none out of the map. */
   const change = (id: string, color: { r: number; g: number; b: number } | null) => {
@@ -556,5 +603,35 @@ export function createLampLightBinding(map: LampLightMap): LampLightBinding {
         relight(index);
       }
     },
+    fadeFrom(before, timeSeconds) {
+      const from = before ? resampled(before.shown(), before.map.rect, rect) : new Uint8Array(map.data.length);
+      fading = { before: from, shown: new Uint8Array(from), since: timeSeconds, step: 0 };
+      // The heights are the new map's wherever it has light: one between two is no surface's.
+      for (let at = 3; at < from.length; at += 4) if (map.data[at]) fading.shown[at] = map.data[at];
+      show(fading.shown);
+    },
+    fade(timeSeconds) {
+      if (!fading) return;
+      const due = Math.floor(((timeSeconds - fading.since) / LIGHT_FADE_SECONDS) * POOL_FADE_STEPS);
+      // A clock set back starts nothing over, or the lights would go out for it.
+      if (due >= POOL_FADE_STEPS || due < 0) {
+        fading = null;
+        show(map.data);
+        return;
+      }
+      if (due <= fading.step) return;
+      fading.step = due;
+      const t = due / POOL_FADE_STEPS;
+      const share = Math.round(t * t * (3 - 2 * t) * 256);
+      const { before, shown } = fading;
+      for (let at = 0; at < shown.length; at += 4) {
+        for (let channel = at; channel < at + 3; channel += 1) {
+          shown[channel] = before[channel] + (((map.data[channel] - before[channel]) * share) >> 8);
+        }
+      }
+      show(shown);
+    },
+    shown: () => fading?.shown ?? map.data,
+    map,
   };
 }

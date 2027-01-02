@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { createLampHaloMaterial, createLampHaloMesh, LAMP_HALO_RADIUS, setLampHaloLevel } from '@/world/props/lampHalos';
+import { createLampHaloMaterial, createLampHaloMesh, LAMP_HALO_RADIUS, setLampHaloArrivals, setLampHaloLevel } from '@/world/props/lampHalos';
 import { roadMeshRenderOrder, type RoadStyleKey } from '@/world/roads/roadStyle';
 import { INSPECTION_HIGHLIGHT_RENDER_ORDER } from '@/game/worldInspector';
 
@@ -48,6 +48,16 @@ describe('lamp halos', () => {
     expect([mesh.visible, uniforms.uNight.value]).toEqual([true, 0.5]);
     setLampHaloLevel(mesh, 0);
     expect([mesh.visible, uniforms.uNight.value]).toEqual([false, 0]);
+  });
+
+  it('brings each glow up from when its lamp comes in', () => {
+    const mesh = createLampHaloMesh(2, new THREE.Color(1, 1, 1));
+    const since = mesh.geometry.getAttribute('aSince');
+    expect(since.getX(0)).toBeLessThan(-1e5);
+    setLampHaloArrivals(mesh, [-Infinity, 12]);
+    expect(Number.isFinite(since.getX(0))).toBe(true);
+    expect(since.getX(1)).toBe(12);
+    expect((mesh.material as THREE.ShaderMaterial).vertexShader).toContain('uTime - aSince');
   });
 
   it('draws after every road, ground or deck, and before the inspection highlight', () => {

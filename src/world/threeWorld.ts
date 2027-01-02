@@ -1203,6 +1203,10 @@ const STREET_MAX_LEAD_FRACTION = 0.6;
  * next build is added (effectiveRoadDrawReach). At one, a driver at 60 m/s was within sight
  * of where they stopped by the time the next build went in. */
 const ROAD_SIGHT_REACH = 1.5;
+/** Of the depth where the haze leaves nothing (fogOpaqueDepth), how far the streets must be
+ * built: where it leaves some 3% of one, which is no edge to see. All the way is a third more
+ * road under the default's thin haze, for the last trace of it. */
+const ROAD_FOG_SHARE = 0.76;
 /** Metres the footpaths are drawn past what a player can cover between two builds. */
 const PATH_REACH_MARGIN = 200;
 /** The sidewalks laid ahead of the street layer are planned again once the player is this
@@ -1228,8 +1232,8 @@ const MAX_TRAFFIC_SIGNALS = 80;
  * the instance buffers rather than draw cost. */
 const MAX_NEON_SIGNS = 180;
 /** "No" boards in one build: four draws however many, so this bounds the shadow-casting
- * posts and frames and keeps them an occasional sight rather than a forest. */
-const MAX_NO_SIGNS = 20;
+ * posts and frames. Room for all that stand MIN_SEPARATION apart within the boards' reach. */
+const MAX_NO_SIGNS = 48;
 /** Boards whose places are remembered: a drive across town and back. */
 const MAX_REMEMBERED_BOARDS = 400;
 
@@ -1901,16 +1905,20 @@ export function createThreeWorld(
    * the live player anchor at effective.propDistance so detail dissolves in and out
    * smoothly around the player instead of popping at the street-layer edge. */
   const propLodFade = createLodFadeUniforms();
-  /** The same, nearer, for the lamps, signals, shelters and boards (effective.postDistance),
+  /** The same, nearer, for the lamps, signals and shelters (effective.postDistance),
    * and for the benches, bins and other small things (effective.furnitureDistance). What is
    * built and what gives way to what is the same as ever: only what is drawn stops sooner. */
   const postLodFade = createLodFadeUniforms();
   const furnitureLodFade = createLodFadeUniforms();
+  /** And farther, for the ad boards (effective.boardDistance), which are built that much
+   * farther out as well (boardReachRound). */
+  const boardLodFade = createLodFadeUniforms();
   const footShadeMaterial = createFootShadeMaterial();
   const syncPropLodFade = () => {
     setLodFade(propLodFade, anchorX, anchorZ, effective.propDistance);
     setLodFade(postLodFade, anchorX, anchorZ, effective.postDistance);
     setLodFade(furnitureLodFade, anchorX, anchorZ, effective.furnitureDistance);
+    setLodFade(boardLodFade, anchorX, anchorZ, effective.boardDistance);
     setFootShadeReach(footShadeMaterial, effective.furnitureDistance);
   };
   syncPropLodFade();
@@ -2060,6 +2068,8 @@ export function createThreeWorld(
    * build, so this is what they are re-pointed at on each commit (refreshSceneLighting)
    * rather than anything they own. */
   let lampLight: LampLightBinding | null = null;
+  /** The pools that were on the ground before these, which the next ones fade in from. */
+  let lampLightBefore: LampLightBinding | null = null;
   /** The live animated batches, or null when the current world has none of that kind.
    * Replaced wholesale on commit — a staged build's batches are never driven. */
   let trafficLights: TrafficLightBatch | null = null;
@@ -2173,6 +2183,7 @@ export function createThreeWorld(
       const every = lamps.map((_, index) => index);
       return instancedMeshesIn(batch.group).map((mesh) => ({ mesh, itemOf: every }));
     },
+    onTimes: (batch, times) => batch.setArrivals(times),
     onArrive: (lamp) => revealFade.markCircle('planted', lamp.x, lamp.z, 0),
   });
   /** Kept, not drawn: nearTrees draws the ones round the player out of them. */
@@ -2850,12 +2861,27 @@ export function createThreeWorld(
     lightShadows?.setTime(animationTime);
     breakSigns();
     // By day no pool shows, and what is sent of the map would be sent for nothing.
-    if ((sceneLighting?.nightFactor ?? 0) > 0) lampLight?.flicker(animationTime, anchorX, anchorZ);
+    if ((sceneLighting?.nightFactor ?? 0) > 0 && lampLight) {
+      lampLight.flicker(animationTime, anchorX, anchorZ);
+      lampLight.fade(animationTime);
+    }
     setWindTime(animationTime);
     grass.setTime(animationTime);
     // One uniform write per material, and there is one pair of them for the whole build.
     for (const material of waterMaterials) setWaterAnimationTime(material, animationTime);
     for (const material of previewStaging?.waterMaterials ?? []) setWaterAnimationTime(material, animationTime);
+  };
+
+  /** Lets the pools on the ground go, for the next to fade in from. */
+  const dropLampLight = () => {
+    lampLightBefore = lampLight ?? lampLightBefore;
+    lampLight?.texture.dispose();
+    lampLight = null;
+  };
+  const takeLampLight = (next: LampLightBinding | null) => {
+    lampLight = next;
+    next?.fadeFrom(lampLightBefore, animationTime);
+    lampLightBefore = null;
   };
 
   const disposeMesh = (child: THREE.Object3D) => {
@@ -2927,8 +2953,7 @@ export function createThreeWorld(
     // Baked for the root that just went away. The never-disposed facade materials still
     // point at it until the next refreshSceneLighting re-points them, which a commit does
     // before anything renders.
-    lampLight?.texture.dispose();
-    lampLight = null;
+    dropLampLight();
   };
 
   /**
@@ -2978,8 +3003,7 @@ export function createThreeWorld(
       existing.removeFromParent();
       retire(existing);
     }
-    lampLight?.texture.dispose();
-    lampLight = null;
+    dropLampLight();
   };
 
   /** Turns off every active light channel owned by `propId` on the committed street layer, and
@@ -3076,7 +3100,7 @@ export function createThreeWorld(
     lampIds = street.lampIds;
     boardIndexById = street.boardIndexById;
     signalIndexById = street.signalIndexById;
-    lampLight = street.lampLight;
+    takeLampLight(street.lampLight);
     // Replay anything knocked over while this street build was staged in the background.
     for (const id of knockedOver) applyKnockedOver(id);
     builtCounts = { ...builtCounts, objects: street.objects };
@@ -3101,8 +3125,8 @@ export function createThreeWorld(
     streetSignals = street.signals;
     lampIds = street.lampIds;
     signalIndexById = street.signalIndexById;
-    lampLight?.texture.dispose();
-    lampLight = street.lampLight;
+    dropLampLight();
+    takeLampLight(street.lampLight);
     refreshSceneLighting();
     refreshAnimation();
   };
@@ -5734,14 +5758,16 @@ export function createThreeWorld(
     return piece;
   }
 
-  /** How far round `at` a street layer builds its lamps, trees and props. */
-  const propReachRound = (at: LocalPoint): number => Math.min(
-    effective.buildingDistance,
-    Math.max(
-      effective.propDistance + Math.round(effective.buildingDistance * STREET_REBUILD_FRACTION),
-      Math.round(Math.hypot(at.x - anchorX, at.z - anchorZ) + effective.propDistance + LOD_FADE_BAND),
-    ),
+  /** How far round `at` a street layer builds what is drawn out to `distance` from the player,
+   * who walks on from there until the next one is in. */
+  const reachRound = (at: LocalPoint, distance: number): number => Math.max(
+    distance + Math.round(effective.buildingDistance * STREET_REBUILD_FRACTION),
+    Math.round(Math.hypot(at.x - anchorX, at.z - anchorZ) + distance + LOD_FADE_BAND),
   );
+  /** Its lamps, trees and props. */
+  const propReachRound = (at: LocalPoint): number => Math.min(effective.buildingDistance, reachRound(at, effective.propDistance));
+  /** Its ad boards, which are drawn farther than any of those. */
+  const boardReachRound = (at: LocalPoint): number => reachRound(at, effective.boardDistance);
 
   function* buildStreetInto(street: StreetBuild, context: StreetContext): BuildJob {
     const { data, visibleRoads, terrainIndex } = context;
@@ -5782,6 +5808,14 @@ export function createThreeWorld(
       streetRoadsCache ??= visibleRoads.filter((road) => road.structure !== 'tunnel'
         && roadReaches(road, streetAnchor, propBuildRadius + MAX_ROAD_HALF_WIDTH));
       return streetRoadsCache;
+    };
+    const boardReach = Math.max(propBuildRadius, boardReachRound(streetAnchor));
+    let boardRoadsCache: WorldRoad[] | null = null;
+    /** The same as far out as the ad boards stand. */
+    const boardRoads = () => {
+      boardRoadsCache ??= visibleRoads.filter((road) => road.structure !== 'tunnel'
+        && roadReaches(road, streetAnchor, boardReach + MAX_ROAD_HALF_WIDTH));
+      return boardRoadsCache;
     };
     // Clipped to the street's reach, like the lamps and shelters below and for the same
     // reason: the parapets are one merged mesh, so it is culled as a unit and every post in
@@ -6051,8 +6085,8 @@ export function createThreeWorld(
     const boardsWanted = features.noSigns && options.streetFurniture && visibleRoads.length > 0;
     // The boards already seen, before anything this build is free to place elsewhere.
     const standing = boardsWanted ? noSignsStillStanding(
-      keepNearest([...rememberedBoards.values()], streetAnchor, MAX_NO_SIGNS, propBuildRadius),
-      streetRoads(), occupancy, data.buildings, data.water,
+      keepNearest([...rememberedBoards.values()], streetAnchor, MAX_NO_SIGNS, boardReach),
+      boardRoads(), occupancy, data.buildings, data.water,
     ) : [];
     if (options.streetLights && visibleRoads.length) {
       yield;
@@ -6295,11 +6329,21 @@ export function createThreeWorld(
       // scattered trees, which give way to them. Clipped like the post boxes, for the
       // same reason: one batch is culled as a unit.
       const layer = occupancy.layer();
+      // What is surveyed between the props' reach and the boards': a board put up on one would
+      // be gone again once the player came near enough for it to be built.
+      if (options.streetFurniture) {
+        occupyMappedObjects(layer, data.objects.filter(({ point }) => !withinDrawDistance(point, atX, atZ, propBuildRadius)
+          && withinDrawDistance(point, atX, atZ, boardReach)));
+      }
+      for (const tree of context.mappedTrees) {
+        if (!inPropCell(tree) && Math.hypot(tree.x - atX, tree.z - atZ) <= boardReach) layer.occupyTree(tree);
+      }
+      yield;
       const signs = standing.concat(keepNearest(
-        generateNoSigns(streetRoads(), layer, data.buildings, data.water, roadLiftedAt),
+        generateNoSigns(boardRoads(), layer, data.buildings, data.water, roadLiftedAt),
         streetAnchor,
         MAX_NO_SIGNS - standing.length,
-        propBuildRadius,
+        boardReach,
       ));
       layer.commit(signs);
       if (signs.length) {
@@ -6309,7 +6353,7 @@ export function createThreeWorld(
         street.standingBoards = signs;
         street.boards = knockedOver.size ? grounded.filter((sign) => !isOut(sign.id)) : grounded;
         street.noSigns = createNoSigns(grounded);
-        applyPropFade(street.noSigns.group, postLodFade);
+        applyPropFade(street.noSigns.group, boardLodFade);
         grounded.forEach((sign, index) => {
           street.boardIndexById.set(sign.id, index);
           if (isOut(sign.id)) street.noSigns?.setLevel(index, 0);
@@ -6547,7 +6591,7 @@ export function createThreeWorld(
   const effectiveRoadDrawReach = (first = false): number => {
     const fogDepth = fogOpaqueDepth(scene.fog as THREE.Fog | THREE.FogExp2 | null);
     if (Number.isFinite(fogDepth)) {
-      const wanted = Math.max(effective.skylineDistance * (first ? 1 : ROAD_SIGHT_REACH) + ANCHOR_DRIFT + 200, Math.ceil(fogDepth) + ANCHOR_DRIFT);
+      const wanted = Math.max(effective.skylineDistance * (first ? 1 : ROAD_SIGHT_REACH) + ANCHOR_DRIFT + 200, Math.ceil(fogDepth * ROAD_FOG_SHARE) + ANCHOR_DRIFT);
       const cellSize = options.terrain.elevation === 0 ? undefined : currentData?.elevation?.cellSize;
       return Math.min(groundFineReach(cellSize ?? Infinity), Math.round(wanted));
     }
@@ -7458,14 +7502,16 @@ export function createThreeWorld(
       effective = resolveEffectiveRenderQuality(options, budgetScale);
       grass.setLook(options);
       const sightMoved = effective.skylineDistance !== before.skylineDistance;
-      const detailMoved = effective.propDistance !== before.propDistance || effective.buildingDistance !== before.buildingDistance;
+      const detailMoved = effective.propDistance !== before.propDistance || effective.buildingDistance !== before.buildingDistance
+        || effective.boardDistance !== before.boardDistance;
       if (!sightMoved && !detailMoved) return;
       syncPropLodFade();
       effectiveVersion += 1;
       if (sightMoved) skylinePlanned = false;
       if (detailMoved) forceRebuild = true;
       // Shorter, what is there is only drawn less far.
-      if (effective.propDistance > before.propDistance || effective.buildingDistance > before.buildingDistance) streetOutgrown = true;
+      if (effective.propDistance > before.propDistance || effective.buildingDistance > before.buildingDistance
+        || effective.boardDistance > before.boardDistance) streetOutgrown = true;
     },
     setOnFoot(onFoot) {
       grass.setOnFoot(onFoot);

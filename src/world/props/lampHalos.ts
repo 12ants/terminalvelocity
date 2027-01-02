@@ -17,6 +17,7 @@ import * as THREE from 'three';
 
 import { LAST_ROAD_RENDER_ORDER } from '@/world/roads/roadStyle';
 import { GLSL_LIGHT_FLICKER } from '@/world/render/lightFlicker';
+import { LIGHT_FADE_SECONDS } from './lampLightMap';
 
 /** World radius of a halo, in meters: a glow a couple of lens widths across, in a faint
  * bloom that is gone by here. */
@@ -48,11 +49,15 @@ const LENS_CLEARANCE = 0.3;
  */
 export const LAMP_HALO_RENDER_ORDER = LAST_ROAD_RENDER_ORDER + 1;
 
+/** Before any clock: a light that is up already. */
+const LONG_AGO = -1e6;
+
 const glslFloat = (value: number) => value.toFixed(4);
 
 const HALO_VERTEX_SHADER = `
   attribute float aLit;
   attribute vec2 aFlicker;
+  attribute float aSince;
   uniform float uTime;
   uniform float uRadius;
   uniform float uMinScreen;
@@ -67,12 +72,14 @@ const HALO_VERTEX_SHADER = `
   ${GLSL_LIGHT_FLICKER}
 
   void main() {
-    vLit = aLit;
+    // Brighter by and by from when its lamp came in, and not dissolved in with the post: a
+    // light of a few pixels dithers into a flicker.
+    vLit = aLit * smoothstep(0.0, ${glslFloat(LIGHT_FADE_SECONDS)}, uTime - aSince);
     vFlicker = lightFlicker(uTime, aFlicker.x, aFlicker.y);
     // Only the instance's position is used: the disc always faces the camera, whatever
     // the post's yaw — or its tilt, once a knocked lamp is falling. Because scale is ignored
     // here, a knocked-over lamp turns off via aLit rather than zeroing its matrix.
-    if (aLit <= 0.001) {
+    if (vLit <= 0.001) {
       vHaloUv = vec2(0.0);
       vHaloFade = 0.0;
       vFogDepth = 0.0;
@@ -166,6 +173,7 @@ export function createLampHaloMesh(
   const geometry = new THREE.PlaneGeometry(1, 1);
   geometry.setAttribute('aLit', new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1), 1));
   geometry.setAttribute('aFlicker', new THREE.InstancedBufferAttribute(flickerData ?? new Float32Array(count * 2), 2));
+  geometry.setAttribute('aSince', new THREE.InstancedBufferAttribute(new Float32Array(count).fill(LONG_AGO), 1));
   const mesh = new THREE.InstancedMesh(geometry, createLampHaloMaterial(color), count);
   mesh.castShadow = false;
   mesh.receiveShadow = false;
@@ -179,6 +187,14 @@ export function createLampHaloMesh(
   mesh.raycast = () => {};
   mesh.visible = false;
   return mesh;
+}
+
+/** Has each halo come up from the time its lamp arrives, on the batch's clock. */
+export function setLampHaloArrivals(mesh: THREE.InstancedMesh, times: readonly number[]): void {
+  const since = mesh.geometry.getAttribute('aSince') as THREE.InstancedBufferAttribute;
+  // Infinity is no number to hand a shader.
+  times.forEach((time, index) => since.setX(index, Math.max(LONG_AGO, time)));
+  since.needsUpdate = true;
 }
 
 /** Switches one halo instance on or off without disturbing its instanceMatrix. */

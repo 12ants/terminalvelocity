@@ -9,7 +9,8 @@
  *
  * Down in a second or two, up after a quarter of a minute at the least, and half a minute,
  * then longer each time, for a level that was already too slow: every move rebuilds the near
- * buildings and changes the resolution, which is a hitch and a change of picture of its own. A
+ * buildings, which is a hitch and a change of picture of its own. Never the resolution, which is
+ * the player's (RenderOptions.resolution). A
  * drive through the city moved between 40 and 85% all the way (speed test of 2026-12-26), so it rather stays a
  * little lower than it could.
  *

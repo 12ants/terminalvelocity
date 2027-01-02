@@ -113,11 +113,12 @@ describe('render options', () => {
     expect(facades('far')).toBe(at({}).skylineDistance);
     expect(at({ distantBuildings: 'matched' }).matchedSkyline).toBe(true);
     expect(at({ distantBuildings: 'simple' }).matchedSkyline).toBe(false);
-    // A fixed resolution is not moved by the frame budget; Auto is.
+    // The resolution is never moved by the frame budget.
     expect(resolveEffectiveRenderQuality({ ...base, resolution: 0.5 }, 0.35).pixelRatioCap).toBe(RENDER_QUALITY.performance.pixelRatio * 0.5);
-    expect(resolveEffectiveRenderQuality({ ...base, resolution: 'dynamic' }, 0.5).pixelRatioCap).toBe(RENDER_QUALITY.performance.pixelRatio * 0.5);
+    expect(resolveEffectiveRenderQuality(base, 0.35)).toMatchObject({ pixelRatioCap: RENDER_QUALITY.performance.pixelRatio, retroLineScale: 1 });
+    expect(normalizeRenderOptions({ resolution: 'dynamic' }).resolution).toBe(1);
     expect(normalizeRenderOptions({ resolution: 'huge', shadows: 'always', propDensity: 'dense' })).toMatchObject({
-      resolution: 'dynamic', shadows: DEFAULT_RENDER_OPTIONS.shadows, propDensity: 'dense',
+      resolution: 1, shadows: DEFAULT_RENDER_OPTIONS.shadows, propDensity: 'dense',
     });
   });
 
@@ -236,6 +237,24 @@ describe('render options', () => {
     const set = { ...DEFAULT_RENDER_OPTIONS, grass: false, grassArea: 2.5, grassHeight: 4, grassWind: 0.01, grassOrigin: 'camera', haze: 2 };
     expect(loadRenderOptions(stored({ ...set, revision: 15 }))).toEqual({ ...DEFAULT_RENDER_OPTIONS, grass: false, haze: 2 });
     expect(loadRenderOptions(stored({ ...set, revision: 16 }))).toMatchObject({ grass: false, grassArea: 2.5, grassHeight: 4, grassWind: 0.01, grassOrigin: 'camera' });
+  });
+
+  it('thins a haze stored at the old default once, and leaves one that was dragged somewhere', () => {
+    const stored = (haze: number, revision: number) => loadRenderOptions({ getItem: () => JSON.stringify({ ...DEFAULT_RENDER_OPTIONS, haze, revision }) }).haze;
+    expect(stored(1, 16)).toBe(DEFAULT_RENDER_OPTIONS.haze);
+    expect(stored(0.6, 16)).toBe(0.6);
+    expect(stored(1, 17)).toBe(1);
+  });
+
+  it('draws the ad boards well past the other props, and no farther than the city', () => {
+    for (const quality of ['performance', 'balanced', 'high'] as const) {
+      for (const detailScale of [0.3, 1, 5]) {
+        const effective = resolveEffectiveRenderQuality({ ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, quality), detailScale }, 1);
+        expect(effective.boardDistance).toBeLessThanOrEqual(effective.skylineDistance);
+        expect(effective.boardDistance).toBeGreaterThanOrEqual(Math.min(effective.skylineDistance, effective.postDistance * 2));
+      }
+    }
+    expect(resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, 1).boardDistance).toBe(300);
   });
 
   it('turns the grass on once for whoever stored their options while there was none', () => {
@@ -627,11 +646,9 @@ describe('terrain settings', () => {
     expect(load(11).autoQuality).toBe('on');
   });
 
-  it('draws fewer PS2 lines and moves the shadows less often as the budget falls', () => {
+  it('moves the shadows less often as the budget falls, and draws every PS2 line all the same', () => {
     const at = (scale: number) => resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, scale);
     expect(at(1)).toMatchObject({ retroLineScale: 1, shadowRecentre: null });
-    expect(at(0.7).retroLineScale).toBe(1);
-    expect(at(0.55).retroLineScale).toBeCloseTo(0.85, 5);
     expect(at(0.55).shadowRecentre).toBeGreaterThan(0.75);
     expect(at(0.7).shadowMapScale).toBe(1);
     // No shine on rough surfaces under the PS2 look; their wear goes at the lowest quality.
@@ -643,9 +660,7 @@ describe('terrain settings', () => {
     // Nothing to fall back on, or shadows asked for live.
     expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, lampLight: 'off' }, 0.35).bakedNight).toBe(false);
     expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, shadows: 'live' }, 0.35).bakedNight).toBe(false);
-    expect(at(0.35).retroLineScale).toBeCloseTo(0.65, 5);
-    // A resolution the player fixed stays where they put it.
-    expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, resolution: 1 }, 0.35).retroLineScale).toBe(1);
+    expect([0.7, 0.55, 0.35].map((scale) => at(scale).retroLineScale)).toEqual([1, 1, 1]);
   });
 
   it('goes without the passes of bloom and aberration on Performance, until they are asked for or it is left', () => {
@@ -679,7 +694,7 @@ describe('terrain settings', () => {
   it('closes the haze where a sight of the player\'s own ends, however short or long, and thins it on top', () => {
     const at = (patch: object) => resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, ...patch }, 1);
     const usual = at({});
-    expect(usual.fogDensity).toBe(fogDensityFor(usual.skylineDistance, true));
+    expect(usual.fogDensity).toBeCloseTo(fogDensityFor(usual.skylineDistance, true) * DEFAULT_RENDER_OPTIONS.haze);
     // As much is left of a house at the edge of any sight.
     for (const sightMeters of [50, 150, 700, 1_300]) {
       const own = at({ sightMeters });
@@ -687,7 +702,7 @@ describe('terrain settings', () => {
       expect(own.buildingDistance).toBeLessThanOrEqual(sightMeters);
       expect(own.fogDensity * sightMeters).toBeCloseTo(at({ sightMeters: 400 }).fogDensity * 400);
     }
-    expect(at({ haze: 0.5 }).fogDensity).toBeCloseTo(usual.fogDensity / 2);
+    expect(at({ haze: 1 }).fogDensity).toBe(fogDensityFor(usual.skylineDistance, true));
     expect(at({ haze: 0 }).fogDensity).toBe(0);
     expect(at({ detailScale: 2 }).propDistance).toBe(usual.propDistance * 2);
     // Every other line of the PS2 look's, not only a lower cap it was under already.

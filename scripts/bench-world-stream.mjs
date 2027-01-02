@@ -161,7 +161,7 @@ async function main() {
     const { predictStreamCenter } = prediction;
     const streamLeadMeters = options.legacy || !prediction.streamLeadMeters ? () => 0 : prediction.streamLeadMeters;
     const { createThreeWorld, MAX_TERRAIN_DRAW_DISTANCE } = await load('/src/world/threeWorld.ts');
-    const { DEFAULT_RENDER_OPTIONS, fogDensityFor, groundCellSizeFor, resolveEffectiveRenderQuality } = await load('/src/world/render/renderOptions.ts');
+    const { DEFAULT_RENDER_OPTIONS, groundCellSizeFor, resolveEffectiveRenderQuality } = await load('/src/world/render/renderOptions.ts');
     const { worldBuildBudgetMs } = await load('/src/game/worldBuildBudget.ts');
     // Node's own, which is the one the world is given: Vite's load of it is another module,
     // whose fog the world does not know for one.
@@ -197,7 +197,7 @@ async function main() {
 
     // With the game's fog: how far the roads are built follows it.
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0xffffff, fogDensityFor(effective.skylineDistance, renderOptions.retro));
+    scene.fog = new THREE.FogExp2(0xffffff, effective.fogDensity);
     const world = createThreeWorld(scene);
     world.setRenderOptions(renderOptions);
     const lines = [];
