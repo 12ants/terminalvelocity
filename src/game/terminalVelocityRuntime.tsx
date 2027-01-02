@@ -351,7 +351,7 @@ import { CHARACTERS, DEFAULT_CHARACTER, type CharacterId } from '@/game/player/c
 import {
   createBoxmanAnimator, stepBoxmanAnimator, type BoxmanMotion,
 } from '@/game/player/boxmanAnimation';
-import { chooseVehicleRemovalExit, chooseVehicleExit, createVehicleInteraction, nearestDriverEntrance, occupantWorldPose, requestVehicleExit, stepVehicleInteraction, vehiclePointVelocity, type VehicleInteraction } from '@/game/vehicles/gtaVehicleInteraction';
+import { chooseVehicleRemovalExit, chooseVehicleExit, createVehicleInteraction, nearestDriverEntrance, occupantWorldPose, requestVehicleExit, seatedShare, stepVehicleInteraction, vehiclePointVelocity, type VehicleInteraction } from '@/game/vehicles/gtaVehicleInteraction';
 import { freecamMove, integrateFreecamLook, seedFreecamLook } from '@/game/freecamFlight';
 import {
   applyLookDelta, createLookState, LOOK, recentreLook, steerWalker, type LookState,
@@ -1026,6 +1026,7 @@ interface PeerSeatOffer {
 /** Where the touch RIDE button floats: over a peer's vehicle, which has no Object3D of its
  * own on this page that the runtime holds. */
 const _peerSeatAnchor = new THREE.Object3D();
+const _seatEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _carcassAnchor = new THREE.Object3D();
 
 /**
@@ -2987,7 +2988,8 @@ function WorldScene({
           return out;
         };
         const carBox = vehicle.group.children[0] ? boxInCar(vehicle.group.children[0]) : new THREE.Box3();
-        const riderBox = boxInCar(person);
+        // The body alone: the ball it curls up into hangs, hidden, under the same walker.
+        const riderBox = boxInCar(boxmanRef.current?.group ?? person);
         return {
           model: vehicle.modelFile ?? '', headY: riderBox.max.y, feetY: riderBox.min.y,
           roofY: carBox.max.y, floorY: carBox.min.y, seatY: current.state.seat.position.y, phase: current.state.phase,
@@ -4527,6 +4529,7 @@ function WorldScene({
         heading = ride.h;
       }
       control.seat = null;
+      person.rotation.set(0, heading, 0);
       const ground = settleOnSurface(x, z, person.position.y + 1).y;
       placePerson(x, ground, z, heading);
       personVerticalRef.current.verticalVelocity = 0;
@@ -4558,7 +4561,8 @@ function WorldScene({
       // Pending: the board does not list the claim yet. Keep the seat, where the ride puts it.
       if (!ride) return;
       seatWorldPosition(ride, claim.i, person.position);
-      person.rotation.set(0, ride.h, 0);
+      // Tipped as the vehicle is, or on a hill the passenger goes out through its floor or roof.
+      person.quaternion.setFromEuler(_seatEuler.set(ride.p, ride.h, ride.l, 'YXZ'));
       personHeadingRef.current = ride.h;
       person.visible = true;
       motion.scripted = 'sitting';
@@ -7635,11 +7639,20 @@ function WorldScene({
       // at their authored pace, which its phases are timed by. They go through the
       // animator as scripted clips so that whatever follows starts fresh rather than
       // finishing a transition begun before the vehicle.
-      const vehicleClip = vehicleInteractionRef.current?.state.clip;
+      const getting = vehicleInteractionRef.current;
+      const vehicleClip = getting?.state.clip;
       if (vehicleClip) motion.scripted = vehicleClip;
       const pose = stepBoxmanAnimator(boxmanAnimatorRef.current, motion, dt);
       boxman.play(pose.clip, vehicleClip ? 1 : pose.timeScale);
       boxman.update(dt);
+      const seated = getting ? seatedShare(getting.state) : 0;
+      // On the street: not in a seat, nor afoot in a cabin, on a deck or down a bus's aisle.
+      boxman.setGrounded(control.mode === 'foot' ? !control.seat && !insideBusRef.current
+        : !!getting && seated === 0 && !getting.vehicle.boat && !camperCabinRef.current);
+      // From where the body is, which on the way in is not yet at the seat.
+      if (getting?.state.seat.footwell) boxman.tuckLegs(getting.state.seat.footwell, getting.state.localPosition.y, seated);
+      const ridden = control.seat && control.board?.rides.get(control.seat.o)?.driver;
+      if (ridden?.footwell) boxman.tuckLegs(ridden.footwell, ridden.y, 1);
     }
     recordTick(histories.bus, bus);
     recordTick(histories.person, person);

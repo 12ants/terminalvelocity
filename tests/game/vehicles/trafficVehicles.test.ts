@@ -283,6 +283,9 @@ describe('the 90s cars', () => {
       expect(seat.entrances[0].position.x).toBeGreaterThan(prepared.width / 2);
       const roof = new THREE.Box3().setFromObject(prepared.scene).max.y;
       expect(seat.position.y + SEATED_HEAD_HEIGHT).toBeLessThan(roof);
+      // The floor the driver's boots stay over is above the sills and under the seat.
+      expect(seat.footwell!.floor).toBeGreaterThan(metadata.hullBottom);
+      expect(seat.footwell!.floor).toBeLessThan(seat.position.y);
 
       const vehicle = createTrafficVehicle(prepared.scene, 'nineties', metadata, prepared.visualWheels, model.file);
       placeGtaVehicle(vehicle, 0, 0, 0, 0);

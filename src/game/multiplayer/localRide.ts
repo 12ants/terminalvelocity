@@ -31,7 +31,7 @@ export function bodyTilt(quaternion: THREE.Quaternion): { yaw: number; pitch: nu
 /** Where the driver sits in the vehicle's frame, the seat the others are laid out from. */
 export function driverSeat(vehicle: GtaVehicle): SeatPoint | null {
   const seat = vehicle.metadata.seats.find((entry) => entry.driver) ?? vehicle.metadata.seats[0];
-  return seat ? { x: seat.position.x, y: seat.position.y, z: seat.position.z } : null;
+  return seat ? { x: seat.position.x, y: seat.position.y, z: seat.position.z, footwell: seat.footwell } : null;
 }
 
 /** How many ride in this vehicle, by its kind and, for an ambient car, its length. */

@@ -260,10 +260,14 @@ export function standingPullShare(depth: number, height: number, focal: number):
  *
  * Reckoned for level ground from the camera's height over the mesh's origin, which has to be at
  * the feet, and in the vertex shader: a leg's own slope says nothing of the ground's, and the
- * chip keeps its early depth test. A few centimetres of the whole body, so it shows through
- * nothing it is not touching.
+ * chip keeps its early depth test.
+ *
+ * It grows as the camera comes down to the height of the feet, and with the distance: a driver
+ * in a car was drawn through its door and its roof, two metres nearer than they were from a low
+ * camera up the road. So `grounded` is 0 for a body that is aboard something, whose feet lie on
+ * no street.
  */
-export function applyStandingPull(mesh: THREE.Mesh, material: THREE.Material): void {
+export function applyStandingPull(mesh: THREE.Mesh, material: THREE.Material, grounded: { value: number }): void {
   const before = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey.bind(material);
   material.onBeforeCompile = (shader, renderer) => {
@@ -272,8 +276,9 @@ export function applyStandingPull(mesh: THREE.Mesh, material: THREE.Material): v
       throw new Error('applyStandingPull needs a vertex shader that includes logdepthbuf_vertex');
     }
     shader.uniforms.uStandingFocal = STANDING_FOCAL;
-    shader.vertexShader = `uniform float uStandingFocal;\n${shader.vertexShader.replace(VERTEX_HOOK, `${VERTEX_HOOK}
-  if ( projectionMatrix[ 2 ][ 3 ] != 0.0 && gl_Position.w > 0.05 ) {
+    shader.uniforms.uStandingGrounded = grounded;
+    shader.vertexShader = `uniform float uStandingFocal;\nuniform float uStandingGrounded;\n${shader.vertexShader.replace(VERTEX_HOOK, `${VERTEX_HOOK}
+  if ( uStandingGrounded > 0.5 && projectionMatrix[ 2 ][ 3 ] != 0.0 && gl_Position.w > 0.05 ) {
     float standNearness = 1.0 / gl_Position.w;
     float standHeight = max( cameraPosition.y - modelMatrix[ 3 ].y, 0.05 );
     float standPulled = standNearness + min( 1.0 / ( standHeight * uStandingFocal ), standNearness * ${SLOPE_PULL_SHARE.toFixed(4)} ) * ${STANDING_PULL_PIXELS.toFixed(4)};

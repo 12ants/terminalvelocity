@@ -5,9 +5,13 @@
  * so there is no seat message to send, lose or argue over: a passenger says which seat it
  * took (PeerState.s) and everyone lays the same seats out.
  */
+import type { Footwell } from '@/game/vehicles/gtaVehicleModel';
 import { MAX_SEATS } from './protocol';
 
-export interface SeatPoint { x: number; y: number; z: number }
+export interface SeatPoint {
+  x: number; y: number; z: number;
+  footwell?: Footwell;
+}
 
 /** The SL bus is the longest thing with a model: eight seats in a car-sized layout is
  * already a crowd, and a bus carries a good deal more than anyone needs in a road trip. */
@@ -45,9 +49,9 @@ export function seatPosition(driver: SeatPoint, index: number): SeatPoint {
   const row = Math.floor(index / 2);
   const partner = index % 2 === 1;
   const z = driver.z - row * ROW_GAP;
-  if (!partner) return { x: driver.x, y: driver.y, z };
+  if (!partner) return { x: driver.x, y: driver.y, z, footwell: driver.footwell };
   const x = Math.abs(driver.x) < CENTRE_BAND ? driver.x + SIDE_GAP : -driver.x;
-  return { x, y: driver.y, z };
+  return { x, y: driver.y, z, footwell: driver.footwell };
 }
 
 export interface SeatClaimOf {

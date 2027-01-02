@@ -33,6 +33,6 @@ test('seats the walker inside a parked car, head under the roof', async ({ page 
   await page.waitForTimeout(1500);
   const fit = (await page.evaluate(() => window.__TERMINALVELOCITY_TRAFFIC__!.riderFit()))!;
   expect(fit.headY, `${fit.model}: head ${fit.headY.toFixed(2)} m, roof ${fit.roofY.toFixed(2)} m`).toBeLessThan(fit.roofY);
-  // Not sunk through the floor either: feet within a hand of the car's lowest point.
-  expect(fit.feetY).toBeGreaterThan(fit.floorY - 0.15);
+  // Nor are the boots out under the sills, the body's lowest point.
+  expect(fit.feetY).toBeGreaterThan(fit.floorY);
 });

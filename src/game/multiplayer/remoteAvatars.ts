@@ -16,7 +16,7 @@ import { BUS_DIMENSIONS, BUS_SCALE } from '@/game/vehicles/busGeometry';
 import { GTA_VEHICLES } from '@/game/vehicles/gtaVehicleCatalog';
 import { boatOfVariant } from '@/game/vehicles/boatCatalog';
 import { boatMetadata, createBoatScene } from '@/game/vehicles/boatModel';
-import { instantiateGtaVehicleScene, readGtaVehicleMetadata, type FileVehicleKind } from '@/game/vehicles/gtaVehicleModel';
+import { instantiateGtaVehicleScene, readGtaVehicleMetadata, type FileVehicleKind, type Footwell } from '@/game/vehicles/gtaVehicleModel';
 import { instantiateTrafficScene, prepareTrafficModel, trafficOfVariant } from '@/game/vehicles/trafficVehicles';
 import { attachGtaVehicleLights, type GtaVehicleLights } from '@/game/vehicles/vehicleLightRig';
 import { prepareRvScene, RV_LENGTH } from '@/game/vehicles/rvModel';
@@ -42,9 +42,9 @@ export interface LoadedVehicle {
 
 const FALLBACK_DRIVER: SeatPoint = { x: 0.4, y: 0.7, z: 0.2 };
 
-function driverOf(metadata: { seats: Array<{ driver: boolean; position: THREE.Vector3 }> }): SeatPoint {
+function driverOf(metadata: { seats: Array<{ driver: boolean; position: THREE.Vector3; footwell?: Footwell }> }): SeatPoint {
   const seat = metadata.seats.find((candidate) => candidate.driver) ?? metadata.seats[0];
-  return seat ? { x: seat.position.x, y: seat.position.y, z: seat.position.z } : FALLBACK_DRIVER;
+  return seat ? { x: seat.position.x, y: seat.position.y, z: seat.position.z, footwell: seat.footwell } : FALLBACK_DRIVER;
 }
 
 /** The length of the ambient car or the boat a ride's `variant` names, for its seat count. */
@@ -98,7 +98,7 @@ export async function loadVehicleScene(kind: string, variant: number | null = nu
   // The GLB carries its physics hull as opaque boxes and spheres in the scene. The local
   // vehicle hides them as it reads its metadata; a peer's copy skipped that read, so the
   // hull showed as a solid block inside the car. Unparented and untransformed, as it needs.
-  const metadata = readGtaVehicleMetadata(scene, scale);
+  const metadata = readGtaVehicleMetadata(scene, scale, GTA_VEHICLES[gtaKind].footwell);
   scene.scale.setScalar(scale);
   const holder = new THREE.Group();
   holder.add(scene);
@@ -279,6 +279,14 @@ const OFFSET = new THREE.Vector3();
 
 function modelKey(kind: string, variant: number | null): string {
   return kind === 'traffic' ? `traffic#${variant ?? 0}` : kind;
+}
+
+/** Sits `body`, placed at a seat as high as `seat`, for this frame. */
+function sit(body: BoxmanModel, clip: 'driving' | 'sitting', seat: SeatPoint, dt: number): void {
+  body.setGrounded(false);
+  body.play(clip, 1);
+  body.update(dt);
+  if (seat.footwell) body.tuckLegs(seat.footwell, seat.y, 1);
 }
 
 export class RemoteAvatars {
@@ -543,12 +551,16 @@ export class RemoteAvatars {
       avatar.boxman.group.visible = onFoot || seated;
       avatar.boxman.group.position.set(0, 0, 0);
       if (seated) {
-        avatar.boxman.group.position.set(model!.driver.x, model!.driver.y, model!.driver.z);
-        avatar.boxman.group.rotation.set(this.sample.p ?? 0, 0, this.sample.l ?? 0);
-        avatar.boxman.play('driving', 1);
-        avatar.boxman.update(dt);
+        const { driver } = model!;
+        const { group } = avatar.boxman;
+        group.rotation.set(this.sample.p ?? 0, 0, this.sample.l ?? 0);
+        // The seat tips with the vehicle: an RV's is three metres ahead of its middle, and on a
+        // slope its driver was left half a metre over or under it.
+        group.position.set(driver.x, driver.y, driver.z).applyEuler(group.rotation);
+        sit(avatar.boxman, 'driving', driver, dt);
       } else {
         avatar.boxman.group.rotation.set(0, 0, 0);
+        avatar.boxman.setGrounded(true);
       }
     }
     avatar.label.position.y = (box ? box[1] : 1.75) + LABEL_LIFT;
@@ -574,8 +586,7 @@ export class RemoteAvatars {
       avatar.boxman.group.visible = true;
       avatar.boxman.group.position.set(0, 0, 0);
       avatar.boxman.group.rotation.set(0, 0, 0);
-      avatar.boxman.play('sitting', 1);
-      avatar.boxman.update(dt);
+      sit(avatar.boxman, 'sitting', ride.driver, dt);
     }
     avatar.label.position.y = 1.75 + LABEL_LIFT;
     avatar.lastX = NaN;
