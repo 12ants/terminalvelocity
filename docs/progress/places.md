@@ -16,3 +16,7 @@ Part of the [progress folder](README.md).
   (`game/places/`). Speech lines now show in zen mode, since each answers a press. How
   each place was left is saved across reloads, in save slots, and erased by NEW GAME
   (`placeSave.ts`, 2026-11-27).
+- Lights say where there is something left to search (`world/places/lootLights.ts`,
+  2027-01-02): a green lamp over the door, the sign and the windows outside, and an amber lantern
+  at each unsearched spot and pump. A searched spot's lantern goes out, and with the last of them
+  the place goes dark.

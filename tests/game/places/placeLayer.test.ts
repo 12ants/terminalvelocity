@@ -26,7 +26,7 @@ const flat = () => 0;
 
 function settle(layer: ReturnType<typeof createPlaceLayer>, places: WorldPlace[], player: { x: number; y: number; z: number }, t = 0) {
   // One place is built a frame; a few frames build it and make it solid.
-  for (let frame = 0; frame < 3; frame += 1) layer.update({ places, t, player, groundAt: flat, terrain: 'flat' });
+  for (let frame = 0; frame < 3; frame += 1) layer.update({ places, t, player, groundAt: flat, terrain: 'flat', night: 1 });
 }
 
 describe('createPlaceLayer', () => {
@@ -45,7 +45,7 @@ describe('createPlaceLayer', () => {
     const station = closedStation();
     let frames = 0;
     while (!layer.group.children.length && frames < 200) {
-      layer.update({ places: [station], t: frames / 60, player: { x: 0, y: 0, z: 30 }, groundAt: flat, terrain: 'flat' });
+      layer.update({ places: [station], t: frames / 60, player: { x: 0, y: 0, z: 30 }, groundAt: flat, terrain: 'flat', night: 1 });
       frames += 1;
     }
     expect(frames).toBeGreaterThan(3);
@@ -175,7 +175,7 @@ describe('createPlaceLayer', () => {
     };
     const atDoor = rectToWorld(station.shop, layout.door.x, station.shop.halfDepth + 0.3);
     for (let frame = 0; frame < 3; frame += 1) {
-      layer.update({ places: [station], t: 0, player: { x: atDoor.x, y: 0, z: atDoor.z }, groundAt: slopedGround, terrain: 'sloped' });
+      layer.update({ places: [station], t: 0, player: { x: atDoor.x, y: 0, z: atDoor.z }, groundAt: slopedGround, terrain: 'sloped', night: 1 });
     }
     const floorY = layer.summary()[0].floorY;
     // Walk inward from the bottom of the flight toward the door, stepping smoothly onto each tread.
