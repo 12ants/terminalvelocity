@@ -140,6 +140,8 @@ export function* cuttingWalksJob(
   isPaved: (roadId: string, point: LocalPoint) => boolean,
   tiles: ReadonlyArray<Pick<SurfaceTile, 'box' | 'carriageway' | 'cobble'>>,
   gores: readonly Polygon[] = [],
+  /** Takes the outline of every strip laid, for what is left open beside them (cuttingBeds.ts). */
+  laid: Polygon[] = [],
 ): Generator<void, SidewalkPiece[], void> {
   const strips = [
     ...plan.walls.flatMap((wall) => (wall.kind === 'cutting' && !wall.across ? wallStrips(wall, (point) => isPaved(wall.roadId, point)) : [])),
@@ -170,6 +172,7 @@ export function* cuttingWalksJob(
       ? differenceToPolygons(polygonPaths(whole), streets.flatMap(({ outer, holes }) => polygonPaths(outer, holes)))
       : [{ outer: whole, holes: [] }];
     if (outlines.length === 0) continue;
+    laid.push(...outlines);
     pieces.push(yield* buildSidewalkPieceJob(outlines, [road, ...streets], {
       paving: { heightAt: (x, z) => roadAt(x, z) + KERB_HEIGHT, contoursIn: () => [] },
       roadAt,

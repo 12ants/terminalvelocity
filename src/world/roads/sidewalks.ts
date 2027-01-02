@@ -30,7 +30,7 @@ import * as THREE from 'three';
 import { droppedAt, KERB_DROP, withKerbDropVertices, type KerbDrop } from './kerbDrops';
 import { outlineGuide, outlineProbe, type Box, type Polygon } from './polygonOps';
 import { type SquareField, type SquareFields } from './squarePaving';
-import { triangulateOnGroundJob, type SurfaceGround, type SurfaceTriangles } from './roadSurfaceMesh';
+import { triangulateOnGroundJob, type SurfaceFit, type SurfaceGround, type SurfaceTriangles } from './roadSurfaceMesh';
 import { hasTriangleGrid, topOnGrid, triangleGridOf, type TriangleGrid } from './triangleGrid';
 import { hypot2, hypot3 } from '@/world/hypot';
 import type { ElevationSampler } from '@/world/terrain/elevation';
@@ -135,6 +135,7 @@ export function* buildSidewalkPieceJob(
   box: Box,
   drops: readonly KerbDrop[] = [],
   squares: SquareFields | null = null,
+  fit?: SurfaceFit,
 ): Generator<void, SidewalkPiece, void> {
   // A corner on the kerb at each drop's sides and the foot of its ramps, to stand at the
   // drop's height or its own.
@@ -145,7 +146,7 @@ export function* buildSidewalkPieceJob(
   const paving: SurfaceGround = squareLines.length
     ? { heightAt: (px, pz) => ground.paving.heightAt(px, pz), contoursIn: (within) => [...ground.paving.contoursIn(within), ...squareLines] }
     : ground.paving;
-  const top = yield* triangulateOnGroundJob(outline, paving, box);
+  const top = yield* triangulateOnGroundJob(outline, paving, box, fit);
   yield;
   const { x, y, z, indices } = top;
   const onKerbLine = outlineProbe(carriageway, KERB_REACH);

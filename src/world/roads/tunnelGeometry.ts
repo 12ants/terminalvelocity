@@ -16,9 +16,10 @@
  */
 import * as THREE from 'three';
 import { buildLineRailingGeometryJob, type RailingLinePoint } from './bridgeRailings';
-import { TUNNEL_WALL_THICKNESS, type TunnelCeiling, type TunnelPlan, type TunnelWallLine } from './tunnelPlan';
+import { TUNNEL_SHOULDER, TUNNEL_WALL_THICKNESS, type TunnelCeiling, type TunnelPlan, type TunnelWallLine } from './tunnelPlan';
 import { lampStrike } from '@/world/props/lampLightMap';
 import { createSpatialGrid } from '@/world/spatialGrid';
+import { createGroundCuts } from '@/world/terrain/groundCuts';
 import type { LocalPoint } from '@/world/types';
 
 /** A cutting shallower than this has no parapet: a kerb-high drop is not one to fence. */
@@ -40,6 +41,15 @@ const DIRT_SHADE = 0.72;
 /** How far a wall's face goes on down past the road's kerb: the floor beside it lies under
  * the lower kerb, and between the two a line of what is under the world ran along the foot. */
 const WALL_SKIRT = 0.5;
+/** How far a wall's top goes on in under the ground behind it, metres, and sinks there. */
+const COPING_TUCK_REACH = 0.3;
+const COPING_TUCK_DROP = 0.03;
+/** A cutting's wall that begins higher than this has an end of its own, metres. */
+const STEP_MAX = 0.8;
+/** Two walls whose ends are this near are one wall going on, metres. */
+const SAME_END = 0.6;
+/** How far on from a wall's end the ground is asked for, metres. */
+const PAST_END = 0.3;
 const LIGHT_SIZE = new THREE.Vector3(0.5, 0.08, 1.4);
 const WALLS_PER_YIELD = 16;
 /** Where two tubes meet underground, how far the later one's ceiling is drawn under the
@@ -173,24 +183,85 @@ const FLUSH_RISE = [0.3, 0.8] as const;
 const FLUSH_SHADE = 0.58;
 
 /** The top of a cutting's wall, out to where the ground is cut (TUNNEL_WALL_THICKNESS):
- * with none, the sky showed through a slit behind the wall along every ramp. */
-function addCoping(builder: Builder, { points, top, floor, side }: TunnelWallLine): void {
+ * with none, the sky showed through a slit behind the wall along every ramp. `opened` says
+ * where the ground is cut for a cutting: there is none there to go in under. */
+function addCoping(
+  builder: Builder,
+  { roadId, points, top, floor, side }: TunnelWallLine,
+  opened: (x: number, z: number) => boolean,
+  besideAnother: (x: number, z: number, roadId: string) => boolean,
+): void {
   const shades = top.map((height, index) => FLUSH_SHADE
     + (1 - FLUSH_SHADE) * THREE.MathUtils.smoothstep(height - floor[index], FLUSH_RISE[0], FLUSH_RISE[1]));
   const outer = points.map((point, index) => {
     const before = points[Math.max(0, index - 1)];
     const after = points[Math.min(points.length - 1, index + 1)];
     const length = Math.hypot(after.x - before.x, after.z - before.z) || 1;
-    const reach = (side * TUNNEL_WALL_THICKNESS) / length;
-    return new THREE.Vector3(point.x - (after.z - before.z) * reach, top[index], point.z + (after.x - before.x) * reach);
+    const at = (out: number) => {
+      const reach = (side * out) / length;
+      return { x: point.x - (after.z - before.z) * reach, z: point.z + (after.x - before.x) * reach };
+    };
+    // As far as the wall of another road close behind it and no further: a slab stood out over
+    // the lower one's lanes where two stand back to back.
+    let out = TUNNEL_WALL_THICKNESS;
+    const past = (reach: number) => { const { x, z } = at(reach); return besideAnother(x, z, roadId); };
+    if (past(out)) {
+      let clear = 0;
+      for (let step = 0; step < 5; step += 1) {
+        const middle = (clear + out) / 2;
+        if (past(middle)) out = middle;
+        else clear = middle;
+      }
+    }
+    const { x, z } = at(out);
+    return new THREE.Vector3(x, top[index], z);
+  });
+  // And on in under the ground behind it: the two are cut at different points of one line,
+  // and the sky glinted through between them all along a wall.
+  const tucked = outer.map(({ x, y, z }, index) => {
+    const reach = COPING_TUCK_REACH / TUNNEL_WALL_THICKNESS;
+    const under = new THREE.Vector3(x + (x - points[index].x) * reach, y - COPING_TUCK_DROP, z + (z - points[index].z) * reach);
+    // Two walls back to back in a middle strip: it came out over the other road's lanes.
+    return opened(under.x, under.z) || besideAnother(under.x, under.z, roadId) ? new THREE.Vector3(x, y, z) : under;
   });
   for (let index = 1; index < points.length; index += 1) {
     const a = new THREE.Vector3(points[index - 1].x, top[index - 1], points[index - 1].z);
     const b = new THREE.Vector3(points[index].x, top[index], points[index].z);
     // Seen from above, whichever side of the road it is on.
     const [from, to] = [shades[index - 1], shades[index]];
-    if (side === 1) builder.quad(a, outer[index - 1], outer[index], b, [from, from, to, to]);
-    else builder.quad(outer[index - 1], a, b, outer[index], [from, from, to, to]);
+    if (side === 1) {
+      builder.quad(a, outer[index - 1], outer[index], b, [from, from, to, to]);
+      builder.quad(outer[index - 1], tucked[index - 1], tucked[index], outer[index], [from, from, to, to]);
+    } else {
+      builder.quad(outer[index - 1], a, b, outer[index], [from, from, to, to]);
+      builder.quad(tucked[index - 1], outer[index - 1], outer[index], tucked[index], [from, from, to, to]);
+    }
+  }
+}
+
+/** The step at a cutting wall's first and last point, across the shoulder to the kerb: the ground
+ * begins there a hand over the shoulder, with nothing under its edge. None where another wall
+ * goes on from the point, or where the cutting itself does (`opened`): the next way's wall can
+ * begin a metre on, and two of them stood across the shoulder at Bergshamra. */
+function addStepsAtEnds(builder: Builder, wall: TunnelWallLine, goesOn: (point: LocalPoint) => boolean, opened: (x: number, z: number) => boolean): void {
+  const { points, floor, top, side } = wall;
+  for (const [end, next] of [[0, 1], [points.length - 1, points.length - 2]]) {
+    const point = points[end];
+    if (top[end] - floor[end] > STEP_MAX || goesOn(point)) continue;
+    const onward = end === 0 ? 1 : -1;
+    const length = Math.hypot(points[next].x - point.x, points[next].z - point.z) || 1;
+    const kerb = {
+      x: point.x + ((points[next].z - point.z) / length) * onward * side * TUNNEL_SHOULDER,
+      z: point.z - ((points[next].x - point.x) / length) * onward * side * TUNNEL_SHOULDER,
+    };
+    const pastX = (onto: number) => point.x + (kerb.x - point.x) * onto - ((points[next].x - point.x) / length) * PAST_END;
+    const pastZ = (onto: number) => point.z + (kerb.z - point.z) * onto - ((points[next].z - point.z) / length) * PAST_END;
+    if (opened(pastX(0.5), pastZ(0.5))) continue;
+    const at = ({ x, z }: LocalPoint, y: number) => new THREE.Vector3(x, y, z);
+    const foot = floor[end] - WALL_SKIRT;
+    // Both ways round: it is seen from the cutting, whichever way the line runs.
+    builder.quad(at(point, foot), at(kerb, foot), at(kerb, top[end]), at(point, top[end]));
+    builder.quad(at(kerb, foot), at(point, foot), at(point, top[end]), at(kerb, top[end]));
   }
 }
 
@@ -491,12 +562,35 @@ export function* buildTunnelGeometryJob(
   const portals = new Builder();
   const parapetLines: Array<readonly RailingLinePoint[]> = [];
 
+  const cuts = createGroundCuts(plan.cuttings);
+  const opened = (x: number, z: number) => cuts?.contains(x, z) ?? false;
+  const shoulders = plan.floors.flatMap(({ roadId, kind, points, halfWidth }) => (kind === 'cutting' ? points.slice(1).map((b, index) => ({ roadId, a: points[index], b, halfWidth })) : []));
+  const shoulderGrid = createSpatialGrid(shoulders, ({ a, b, halfWidth }) => ({
+    minX: Math.min(a.x, b.x) - halfWidth, maxX: Math.max(a.x, b.x) + halfWidth, minZ: Math.min(a.z, b.z) - halfWidth, maxZ: Math.max(a.z, b.z) + halfWidth,
+  }), { cellMeters: 16 });
+  /** Whether (x, z) is between the walls of a cutting that is not `own`'s. */
+  const besideAnother = (x: number, z: number, own: string) => {
+    let found = false;
+    shoulderGrid.forEachNear({ minX: x, maxX: x, minZ: z, maxZ: z }, ({ roadId, a, b, halfWidth }) => {
+      if (found || roadId === own) return;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const t = ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1);
+      found = t >= 0 && t <= 1 && Math.hypot(x - a.x - dx * t, z - a.z - dz * t) < halfWidth;
+    });
+    return found;
+  };
+  yield;
+  const wallEnds = plan.walls.flatMap((wall) => (wall.lip ? [] : [{ wall, point: wall.points[0] }, { wall, point: wall.points[wall.points.length - 1] }]));
+  yield;
+
   for (let index = 0; index < plan.walls.length; index += 1) {
     if (index % WALLS_PER_YIELD === WALLS_PER_YIELD - 1) yield;
     const wall = plan.walls[index];
     addWall(wall.kind === 'cutting' ? cutting : throatRoads.has(wall.roadId) ? throatWalls : tube, wall);
     if (wall.kind === 'cutting' && !wall.lip) {
-      addCoping(cutting, wall);
+      addCoping(cutting, wall, opened, besideAnother);
+      if (!wall.across) addStepsAtEnds(cutting, wall, (point) => wallEnds.some((end) => end.wall !== wall && Math.hypot(end.point.x - point.x, end.point.z - point.z) < SAME_END), opened);
       const line = wall.points.map((point, at) => ({ x: point.x, y: wall.top[at], z: point.z, lift: wall.top[at] - wall.floor[at] }));
       parapetLines.push(offTheAsphalt(line, asphalt));
     }
