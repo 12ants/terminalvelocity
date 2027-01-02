@@ -39,6 +39,7 @@ import {
 } from './buildingFacade';
 import { DOOR_PALETTE, doorSwatchIndex } from './doorStyle';
 import { blankFacadeLayout, solveFacadeLayout, type FacadeLayout } from './facadeLayout';
+import { JOINERY_COLORS, PAINT_ZONES, PAINT_ZONES_GLSL, paintUniformColors, type FacadeFinish } from './facadeFinish';
 import { ORNAMENT_BITS, ORNAMENT_METRICS, packOrnament, SHOPFRONT_METRICS, SIGN_PALETTE } from './facadeOrnament';
 import type { PitchedRoofData } from './roofShape';
 import { litWindowFor, solveBaseFacadeGrid, type TerminalVelocityFacadeBuilding } from './facadeRecords';
@@ -108,6 +109,8 @@ export interface SkylineWall {
   shopTop: number;
   /** Packed shopfront code (`signSwatch * 4 + shopScheme`), 0 when no shopfront. */
   shopCode?: number;
+  /** The facade's second colour (facadeFinish.ts' PAINT_ZONES_GLSL): zone + 8 * paint, 0 for none. */
+  paintCode?: number;
   /** Window frame width matching buildingFacade (`0.055 + floor(seed * 4) * 0.012`). */
   frameWidth?: number;
   /** Whole-texel wall seed key for deterministic room-variety tinting. */
@@ -232,7 +235,8 @@ function pushVertex(
   if (wall) {
     out.grid.push(wall.startX, wall.startY, wall.columns, wall.rows);
     out.window.push(wall.windowWidth, wall.windowHeight, wall.spacingX, wall.spacingY);
-    out.extra.push(wall.litColumn + 1, wall.shopTop, kind, wall.shopCode ?? 0);
+    // The kind's slot is a wall's paint too, below zero so that it is never taken for a roof.
+    out.extra.push(wall.litColumn + 1, wall.shopTop, kind === WALL ? -(wall.paintCode ?? 0) : kind, wall.shopCode ?? 0);
     out.frame.push(wall.frameColor.r, wall.frameColor.g, wall.frameColor.b, wall.frameWidth ?? DEFAULT_FRAME_WIDTH);
     out.lit.push(lit.r, lit.g, lit.b, wall.wallSeedKey ?? 0);
     out.door.push(wall.doorCenterX ?? 0, wall.doorBottom ?? 0, wall.doorWidth ?? 0, wall.doorTop ?? 0);
@@ -266,7 +270,11 @@ function signedArea(ring: readonly LocalPoint[]): number {
 
 const frameFor = (wallColor: THREE.Color, out = new THREE.Color()) => out.copy(wallColor).multiplyScalar(DARK_FRAME);
 
-function frameColorFor(wallColor: THREE.Color, lightFrames: boolean, trimTone: number): THREE.Color {
+const paintCodeOf = (finish: FacadeFinish | undefined): number =>
+  finish ? PAINT_ZONES.indexOf(finish.zone) + 8 * finish.paint : 0;
+
+function frameColorFor(wallColor: THREE.Color, lightFrames: boolean, trimTone: number, finish?: FacadeFinish): THREE.Color {
+  if (finish && finish.joinery !== null) return new THREE.Color(JOINERY_COLORS[finish.joinery]);
   if (!lightFrames) return frameFor(wallColor);
   const trim = trimTone >= 0
     ? wallColor.clone().lerp(TRIM_STONE, trimTone)
@@ -285,7 +293,7 @@ export function simpleSkylineWalls(building: WorldBuilding): { walls: SkylineWal
   if (!base) return null;
   const { resolved, lightFrames, trimTone, basePlinth, baseCornice, litWall } = base;
   const wallColor = new THREE.Color(resolved.profile.wallColor);
-  const frameColor = frameColorFor(wallColor, lightFrames, trimTone);
+  const frameColor = frameColorFor(wallColor, lightFrames, trimTone, base.finish);
   const litColor = new THREE.Color(resolved.profile.windowColor);
   const walls: SkylineWall[] = base.walls.map((wall, wallIndex) => {
     const hasGrid = wall.layout.columns > 0 && wall.layout.rows > 0;
@@ -308,6 +316,7 @@ export function simpleSkylineWalls(building: WorldBuilding): { walls: SkylineWal
       litColumn: litWall && litWall.wallIndex === wallIndex ? litWall.column : -1,
       shopTop: 0,
       shopCode: 0,
+      paintCode: paintCodeOf(base.finish),
       frameWidth: 0.055 + Math.floor(wall.seed * 4) * 0.012,
       wallSeedKey: windowNoiseKey(wall.seed),
       plinthHeight,
@@ -391,7 +400,7 @@ export function skylineWallsOf(record: TerminalVelocityFacadeBuilding): SkylineW
     const wallColor = new THREE.Color(wall.profile.wallColor);
     const ornament = wall.ornament;
     const trimTone = ornament?.trimTone ?? 0;
-    const frameColor = frameColorFor(wallColor, Boolean(ornament && (ornament.bits & ORNAMENT_BITS.lightFrames)), trimTone);
+    const frameColor = frameColorFor(wallColor, Boolean(ornament && (ornament.bits & ORNAMENT_BITS.lightFrames)), trimTone, wall.finish);
     const blank = wall.shared === true;
     const shopCode = ornament?.shopfront ? packOrnament(ornament)[3] : 0;
     let doorColor: THREE.Color | undefined;
@@ -417,6 +426,7 @@ export function skylineWallsOf(record: TerminalVelocityFacadeBuilding): SkylineW
       litColumn: wall.litWindow ?? -1,
       shopTop: ornament?.shopfront ? ornament.groundTop : 0,
       shopCode,
+      paintCode: paintCodeOf(wall.finish),
       frameWidth: 0.055 + Math.floor(wall.seed * 4) * 0.012,
       wallSeedKey: windowNoiseKey(wall.seed),
       ...(wall.door ? {
@@ -695,6 +705,7 @@ const SKYLINE_FRAGMENT_SHADER = `
   uniform float uWallSunResponse;
   uniform float uReceiveShadow;
   uniform vec3 uSignPalette[${SIGN_PALETTE.length}];
+  ${PAINT_ZONES_GLSL}
   ${LOD_FADE_PARS_GLSL}
   ${ROOM_VARIETY_GLSL}
 
@@ -801,6 +812,8 @@ ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GL
       float wallLength = max(vSkyPos.z, 0.001);
       float wallTop = vSkyPos.w;
       float trimTone = vSkyTrim.w;
+      int paintCode = int(0.5 - vSkyExtra.z);
+      albedo = paintZones(wall, paintCode & 7, paintCode >> 3, vec2(x, y), vSkyGrid, vSkyWindow, vec2(pixelX, pixelY));
       vec3 trim = trimTone >= 0.0
         ? mix(wall, TRIM_STONE, trimTone)
         : wall * (1.0 + trimTone);
@@ -995,6 +1008,7 @@ export function createSkylineMaterial(lod: LodFadeUniforms = createLodFadeUnifor
         uWallSunResponse: { value: FACADE_SUN_RESPONSE },
         uReceiveShadow: { value: 0 },
         uSignPalette: { value: SIGN_PALETTE.map((hex) => new THREE.Color(hex)) },
+        uPaint: { value: paintUniformColors() },
         uLodSide: { value: side },
       }]),
       // Shared by reference, not merged (merge clones): every material on either side of
