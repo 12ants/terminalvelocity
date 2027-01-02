@@ -134,13 +134,16 @@ export interface RouteSignalStop {
 const ROUTE_STOP_TOLERANCE = 5;
 const ROUTE_STOP_AXIS_TOLERANCE = 0.4;
 
+/** Two stop lines of one junction this close together along a route are the same wait. */
+const SAME_STOP_METRES = 4;
+
 /** Every stop line `path` comes up to, in the order it reaches them. A line only takes the
  * leg heading its own way: the other direction's lies on the crossing's far side. */
 export function findRouteSignalStops(path: LocalPoint[], signals: readonly TrafficSignal[]): RouteSignalStop[] {
   if (path.length < 2 || !signals.length) return [];
   // The leg nearest each line, not the first in reach: a bus's route has a point every
   // metre, and the first of those stopped it a tolerance short.
-  const nearest = new Map<StopLine, RouteSignalStop & { distance: number }>();
+  const nearest = new Map<StopLine, RouteSignalStop & { distance: number; askew: number }>();
   let cumulative = 0;
   for (let index = 1; index < path.length; index += 1) {
     const from = path[index - 1];
@@ -152,19 +155,29 @@ export function findRouteSignalStops(path: LocalPoint[], signals: readonly Traff
       const heading = Math.atan2(dx, dz);
       for (const signal of signals) {
         for (const line of signal.stops) {
-          if (Math.abs(wrapAngle(Math.atan2(line.dirX, line.dirZ) - heading)) > ROUTE_STOP_AXIS_TOLERANCE) continue;
+          const askew = Math.abs(wrapAngle(Math.atan2(line.dirX, line.dirZ) - heading));
+          if (askew > ROUTE_STOP_AXIS_TOLERANCE) continue;
           const t = Math.min(1, Math.max(0, ((line.x - from.x) * dx + (line.z - from.z) * dz) / (legLength * legLength)));
           const distance = Math.hypot(line.x - from.x - dx * t, line.z - from.z - dz * t);
           if (distance > ROUTE_STOP_TOLERANCE || distance >= (nearest.get(line)?.distance ?? Infinity)) continue;
-          nearest.set(line, { traveledMeters: cumulative + t * legLength, signal, distance });
+          nearest.set(line, { traveledMeters: cumulative + t * legLength, signal, distance, askew });
         }
       }
     }
     cumulative += legLength;
   }
-  return [...nearest.values()]
-    .map(({ traveledMeters, signal }) => ({ traveledMeters, signal }))
-    .sort((a, b) => a.traveledMeters - b.traveledMeters);
+  // Where two streets meet at a slant, the crossing one's line can pass for the route's own.
+  // The two are never green together, and a route that waited for both stood there for good:
+  // of such a pair, only the one square to the route counts.
+  const stops: Array<RouteSignalStop & { askew: number }> = [];
+  for (const stop of [...nearest.values()].sort((a, b) => a.traveledMeters - b.traveledMeters)) {
+    const last = stops[stops.length - 1];
+    const conflicting = last && stop.traveledMeters - last.traveledMeters < SAME_STOP_METRES
+      && last.signal.offsetSeconds === stop.signal.offsetSeconds && last.signal.group !== stop.signal.group;
+    if (!conflicting) stops.push(stop);
+    else if (stop.askew < last.askew) stops[stops.length - 1] = stop;
+  }
+  return stops.map(({ traveledMeters, signal }) => ({ traveledMeters, signal }));
 }
 
 /**

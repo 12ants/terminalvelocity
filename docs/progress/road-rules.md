@@ -38,6 +38,10 @@ rule holds everywhere. A place that looks wrong gets a better rule, not an excep
 | **A roundabout is told by its shape**, since the map does not say. Its ring has no lines, every arm gives way, and its island is planted with a paved apron of 1.2 m; one under 5 m across is paved whole. | `roads/roundabouts.ts` |
 | **The gap where a road splits on its way up or down is road**, closed with the street it leaves, with no wall, pavement or line in it. | `roads/gores.ts` |
 | A road that leaves a street up or down is level until it is out of that street's lanes. | `levelLandingsJob` in `roads/streetMouths.ts` |
+| **A street that joins a raised road meets it level at its edge**, a roundabout's ring as much as a straight one. Where that would leave a step over 0.08 m it may climb at 15 % for it, otherwise at 10.5 %. What passes under it does not stop it from being raised. | `levelStreetMouthsJob` in `roads/streetMouths.ts` |
+| **A small gap between decks at one level is road**, though they are kept as decks of their own: under 60 m² and within 0.8 m of one plane. | `roads/deckGaps.ts` |
+| A joint between two pieces of one street is no end of its pavement: no nose is cut there. | `taken` in `roads/bridgeDecks.ts` |
+| Two decks that end on one line are railed along it: a railing is open only where the other deck goes on past it. | `carriesOnPastRailing` in `roads/bridgeRailings.ts` |
 | A cutting's walls and shoulders stay out of the lanes of the street it leaves. | `streetsLeft`, `clearOfRoad` in `roads/gores.ts` |
 | A ramp's cut through the pavement carries on into its next piece of map while the ramp is under 0.5 m up. | `cutsCarriedOn` in `roads/surfaceWays.ts` |
 | **A bridge that runs through a hill gets an open cutting there.** | `runsThroughHill` in `roads/tunnelPlan.ts` |

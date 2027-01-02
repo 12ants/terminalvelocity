@@ -42,6 +42,11 @@ const EASE_LEAST = 24;
 const LANDING_SLOPE = 0.02;
 /** Steeper than this the easing makes no street that was not. */
 const STEEPEST = 0.105;
+/** But for one that would be left with more of a step than KERB, metres: up to this. The street
+ * up to Gullmarsplan's roundabout climbs at 11 in 100 already, so it was given nothing, and met
+ * the ring with a wall half a metre high across its lanes. */
+const STEEPEST_TO_JOIN = 0.15;
+const KERB = 0.08;
 /** Metres between the samples put in to carry the easing. */
 const STEP = 4;
 /** How near a crossing with another road, past its edge, an easing stops, metres. */
@@ -104,13 +109,20 @@ function withSamplesAt(samples: readonly RoadElevationSample[], distances: reado
   return out;
 }
 
-/** Per way, how far along it each road over or under it crosses, and how much of it that takes. */
-function crossingsOf(crossings: readonly RoadCrossing[], profiles: ReadonlyMap<string, RoadElevationProfile>): Map<string, Array<{ along: number; reach: number }>> {
-  const crossed = new Map<string, Array<{ along: number; reach: number }>>();
+/** Where a road crosses a way: how far along it, how much of it that takes, and which side of it
+ * the other passes, 1 over and -1 under, or 0 where it has no height to tell by. */
+interface Crossed { along: number; reach: number; passes: number }
+
+/** Per way, the roads over and under it. */
+function crossingsOf(crossings: readonly RoadCrossing[], profiles: ReadonlyMap<string, RoadElevationProfile>): Map<string, Crossed[]> {
+  const crossed = new Map<string, Crossed[]>();
   for (const { roadId, otherRoadId, distanceAlong, otherDistanceAlong } of crossings) {
     for (const [id, along, other] of [[roadId, distanceAlong, otherRoadId], [otherRoadId, otherDistanceAlong, roadId]] as const) {
+      const [own, theirs] = [profiles.get(id), profiles.get(other)];
+      const passes = own?.samples.length && theirs?.samples.length
+        ? Math.sign(sampleRoadElevation(theirs, id === roadId ? otherDistanceAlong : distanceAlong) - sampleRoadElevation(own, along)) : 0;
       const list = crossed.get(id) ?? [];
-      list.push({ along, reach: (profiles.get(other)?.width ?? 8) / 2 + HEADROOM_REACH });
+      list.push({ along, reach: (profiles.get(other)?.width ?? 8) / 2 + HEADROOM_REACH, passes });
       crossed.set(id, list);
     }
   }
@@ -132,13 +144,18 @@ function easeMouth(
   };
   // Where there is little room, or the street is steep, only as much as keeps it no
   // steeper than it was or than STEEPEST.
-  let part = 1;
-  for (let away = mouth; away < mouth + over; away += 2) {
-    const before = (ownAt(away + 2) - ownAt(away)) / 2;
-    const added = (step * (share(away + 2) - share(away))) / 2;
-    const allowed = Math.max(STEEPEST, Math.abs(before));
-    if (Math.abs(before + added) > allowed) part = Math.min(part, Math.max(0, (allowed - Math.abs(before)) / Math.abs(added)));
-  }
+  const partWithin = (steepest: number) => {
+    let part = 1;
+    for (let away = mouth; away < mouth + over; away += 2) {
+      const before = (ownAt(away + 2) - ownAt(away)) / 2;
+      const added = (step * (share(away + 2) - share(away))) / 2;
+      const allowed = Math.max(steepest, Math.abs(before));
+      if (Math.abs(before + added) > allowed) part = Math.min(part, Math.max(0, (allowed - Math.abs(before)) / Math.abs(added)));
+    }
+    return part;
+  };
+  let part = partWithin(STEEPEST);
+  if ((1 - part) * Math.abs(step) > KERB) part = Math.max(part, partWithin(STEEPEST_TO_JOIN));
   if (part * Math.abs(step) < LEAST) return;
   const distances = [mouth];
   for (let away = mouth + STEP; away < mouth + over; away += STEP) distances.push(away);
@@ -211,6 +228,8 @@ export function* levelStreetMouthsJob(
     const samples = here.map(({ roadId, index }) => profiles.get(roadId)!.samples[index]);
     for (const [at, node] of here.entries()) {
       seen.add(node);
+      // Not what only passes over or under it there.
+      if (!samples.some((other, index) => index !== at && Math.abs(other.height - samples[at].height) <= MOST)) continue;
       const list = met.get(node.roadId);
       if (list) list.push(samples[at].distanceAlong);
       else met.set(node.roadId, [samples[at].distanceAlong]);
@@ -223,7 +242,9 @@ export function* levelStreetMouthsJob(
     let width = 0;
     for (const [at, a] of arms.entries()) {
       for (const b of arms.slice(at + 1)) {
-        if (a.x * b.x + a.z * b.z > -STRAIGHT) continue;
+        // One way goes through however it bends: a small roundabout's ring turns 30 degrees and
+        // more at a point, and none of its arms had a road to come up to.
+        if (a.x * b.x + a.z * b.z > -(a.roadId === b.roadId ? BENDS : STRAIGHT)) continue;
         const wide = Math.max(profiles.get(a.roadId)!.width, profiles.get(b.roadId)!.width);
         if (wide > width) { through = [a, b]; width = wide; }
       }
@@ -255,21 +276,24 @@ export function* levelStreetMouthsJob(
       const away = (at - side.at) * out;
       if (away > snap * 2) room = Math.min(room, away);
     }
-    for (const { along, reach } of crossed.get(side.roadId) ?? []) {
-      const away = (along - side.at) * out;
-      if (away > snap * 2) room = Math.min(room, away - reach);
-    }
     // And no further than where it lands.
     for (const sample of profile.samples) {
       const away = (sample.distanceAlong - side.at) * out;
       if (away > snap * 2 && offGround(sample) < LANDED) room = Math.min(room, away);
     }
-    room -= mouth;
-    if (room < STEP) continue;
     const surfaceAt = (away: number) => sampleRoadElevation(street, near.at + onward * away * Math.max(0, cosine));
     const ownAt = (away: number) => sampleRoadElevation(profile, side.at + out * away);
     const step = surfaceAt(mouth) - ownAt(mouth);
     if (Math.abs(step) < LEAST || Math.abs(step) > MOST) continue;
+    // Only what it is moved nearer to: a street raised over the road below it takes no headroom,
+    // and stopped by Gullmarsplan's motorway eight metres down, the one that crosses it at the
+    // roundabout's edge was left half a metre under the ring.
+    for (const { along, reach, passes } of crossed.get(side.roadId) ?? []) {
+      const away = (along - side.at) * out;
+      if (away > snap * 2 && passes !== -Math.sign(step)) room = Math.min(room, away - reach);
+    }
+    room -= mouth;
+    if (room < STEP) continue;
     easeMouth(profile, side, mouth, room, step, surfaceAt);
     work += profile.samples.length;
     if (work > SAMPLES_PER_YIELD) { work = 0; yield; }

@@ -9,9 +9,11 @@
  *
  * So the line is worked out once, when the route is: a point every metre, in the lane as
  * far as the street is wide enough to have one, and bending the way a wheel is turned.
+ *
+ * Auto drive steers a car along a line laid the same way since 2026-12-28 (CAR_LINE).
  */
 import { createSpatialGrid } from '@/world/spatialGrid';
-import { isBusDrivableKind, PIER_KIND } from '@/world/roads/roadStyle';
+import { isBusDrivableKind, PIER_KIND, roadLaneCentres } from '@/world/roads/roadStyle';
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import type { DrivingSide } from '@/world/roads/drivingSide';
 import type { LocalPoint, WorldRoad } from '@/world/types';
@@ -36,12 +38,44 @@ const LINE_SPREAD = 5;
 const SWING = 70;
 /** Half the bus and a hand's width of asphalt outside its tyres. */
 const HALF_BUS = (BUS_DIMENSIONS.width * BUS_SCALE) / 2 + 0.2;
+/** How one kind of vehicle's line is laid. */
+export interface DriveLineStyle {
+  centreSpread: number;
+  lineSpread: number;
+  swing: number;
+  /** Half its width and the asphalt it keeps outside its tyres, metres. */
+  halfWidth: number;
+  /** How far off a street's centreline it keeps, metres, where there is room. */
+  lane: (road: WorldRoad) => number;
+}
+
+export const BUS_LINE: DriveLineStyle = {
+  centreSpread: CENTRE_SPREAD, lineSpread: LINE_SPREAD, swing: SWING, halfWidth: HALF_BUS, lane: () => BUS.laneOffset,
+};
+
+/** Where a street has no worn lanes to read the middle of, setts or gravel. */
+const UNWORN_TWO_LANES_WIDTH = 5.5;
+
+/** A car's: the lane by the kerb, as the street's own markings and wheel tracks have it. It
+ * turns tighter than the bus, so its line is smoothed over less and hugs the corners. */
+export const CAR_LINE: DriveLineStyle = {
+  centreSpread: 2.5,
+  lineSpread: 3,
+  swing: 20,
+  halfWidth: 1.15,
+  lane: (road) => {
+    const lanes = roadLaneCentres(road);
+    if (lanes.length) return Math.max(...lanes);
+    return road.oneway || road.width < UNWORN_TWO_LANES_WIDTH ? 0 : road.width / 4;
+  },
+};
+
 /** How far from the route a road's centreline may run and still be the street it follows. */
 const STREET_REACH = 6;
 /** Cosine above which a road under the route runs along it rather than across it. */
 const ALONG_COSINE = 0.7;
 
-interface StreetSegment { ax: number; az: number; dx: number; dz: number; length: number; half: number }
+interface StreetSegment { ax: number; az: number; dx: number; dz: number; length: number; half: number; lane: number }
 
 /** The same path with a point every STEP metres, both ends kept. */
 function resample(path: readonly LocalPoint[]): LocalPoint[] {
@@ -89,27 +123,28 @@ function directions(path: readonly LocalPoint[]): LocalPoint[] {
 
 /** The street a point of the route is on: how far to the left its centreline lies, and half
  * its width. Null where none runs along the route there. */
-function streetLookup(roads: readonly WorldRoad[]) {
+function streetLookup(roads: readonly WorldRoad[], laneOf: DriveLineStyle['lane']) {
   const segments: StreetSegment[] = [];
   for (const road of roads) {
     if (!isBusDrivableKind(road.kind) || road.kind === PIER_KIND || !isSurfaceVisible(road)) continue;
+    const lane = laneOf(road);
     for (let index = 1; index < road.points.length; index += 1) {
       const a = road.points[index - 1];
       const b = road.points[index];
       const length = Math.hypot(b.x - a.x, b.z - a.z);
-      if (length > 0) segments.push({ ax: a.x, az: a.z, dx: (b.x - a.x) / length, dz: (b.z - a.z) / length, length, half: road.width / 2 });
+      if (length > 0) segments.push({ ax: a.x, az: a.z, dx: (b.x - a.x) / length, dz: (b.z - a.z) / length, length, half: road.width / 2, lane });
     }
   }
   const grid = createSpatialGrid(segments, ({ ax, az, dx, dz, length }) => ({
     minX: Math.min(ax, ax + dx * length), maxX: Math.max(ax, ax + dx * length),
     minZ: Math.min(az, az + dz * length), maxZ: Math.max(az, az + dz * length),
   }), { cellMeters: 25 });
-  return (point: LocalPoint, along: LocalPoint): { left: number; half: number } | null => {
+  return (point: LocalPoint, along: LocalPoint): { left: number; half: number; lane: number } | null => {
     let nearest = STREET_REACH;
-    let found: { left: number; half: number } | null = null;
+    let found: { left: number; half: number; lane: number } | null = null;
     grid.forEachNear(
       { minX: point.x - nearest, maxX: point.x + nearest, minZ: point.z - nearest, maxZ: point.z + nearest },
-      ({ ax, az, dx, dz, length, half }) => {
+      ({ ax, az, dx, dz, length, half, lane }) => {
         if (Math.abs(dx * along.x + dz * along.z) < ALONG_COSINE) return;
         const t = Math.min(length, Math.max(0, (point.x - ax) * dx + (point.z - az) * dz));
         const toX = ax + dx * t - point.x;
@@ -117,39 +152,44 @@ function streetLookup(roads: readonly WorldRoad[]) {
         const distance = Math.hypot(toX, toZ);
         if (distance >= nearest) return;
         nearest = distance;
-        found = { left: toX * along.z - toZ * along.x, half };
+        found = { left: toX * along.z - toZ * along.x, half, lane };
       },
     );
     return found;
   };
 }
 
-/** The line a bus keeping to `side` drives along `route`, the junctions findRoute gave. */
-export function layDriveLine(route: readonly LocalPoint[], roads: readonly WorldRoad[], side: DrivingSide): LocalPoint[] {
+/** The line a vehicle keeping to `side`, a bus unless `style` says otherwise, drives along
+ * `route`, the junctions the router gave. */
+export function layDriveLine(
+  route: readonly LocalPoint[], roads: readonly WorldRoad[], side: DrivingSide, style: DriveLineStyle = BUS_LINE,
+): LocalPoint[] {
   if (route.length < 2) return route.map(({ x, z }) => ({ x, z }));
-  const centre = smoothPath(resample(route), CENTRE_SPREAD);
+  const centre = smoothPath(resample(route), style.centreSpread);
   const along = directions(centre);
-  const street = streetLookup(roads);
+  const street = streetLookup(roads, style.lane);
   const shift = new Float64Array(centre.length);
   let left = 0;
   let room = 0;
+  let lane = 0;
   for (let index = 0; index < centre.length; index += 1) {
     const under = street(centre[index], along[index]);
     // Through a junction, or a tunnel, nothing runs along the route: it carries on as it was.
     if (under) {
       left = under.left;
-      room = Math.max(0, under.half - HALF_BUS);
+      room = Math.max(0, under.half - style.halfWidth);
+      lane = under.lane;
     }
     const before = along[Math.max(0, index - 1)];
     const after = along[Math.min(centre.length - 1, index + 1)];
     // Positive in a left turn, where the outside is to the right.
     const bend = (before.z * after.x - before.x * after.z) / (2 * STEP);
-    const lane = laneShift(side, Math.min(BUS.laneOffset, room)) - bend * SWING;
-    shift[index] = left + Math.max(-room, Math.min(room, lane));
+    const wanted = laneShift(side, Math.min(lane, room)) - bend * style.swing;
+    shift[index] = left + Math.max(-room, Math.min(room, wanted));
   }
-  const eased = smoothSeries(shift, LINE_SPREAD / STEP);
+  const eased = smoothSeries(shift, style.lineSpread / STEP);
   return resample(smoothPath(centre.map((point, index) => ({
     x: point.x + along[index].z * eased[index],
     z: point.z - along[index].x * eased[index],
-  })), LINE_SPREAD));
+  })), style.lineSpread));
 }

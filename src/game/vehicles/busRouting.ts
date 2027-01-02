@@ -13,7 +13,7 @@ import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 import { BUS_DIMENSIONS } from './busGeometry';
 import { smoothSeries } from './smoothSeries';
-import { isBusDrivableKind, PIER_KIND } from '@/world/roads/roadStyle';
+import { isBusDrivableKind, PIER_KIND, roadRank } from '@/world/roads/roadStyle';
 import { wrapAngle } from '@/world/angle';
 
 /**
@@ -36,8 +36,10 @@ interface RoadJunction extends LocalPoint {
  * findRoute hands the path finder is only admissible while no meter costs less than a
  * meter.
  */
-interface RoadLink {
+export interface RoadLink {
   weight: number;
+  /** The same for a car (driveRouting.ts), which a slow street and the wrong way cost more. */
+  drive: number;
 }
 
 export type RoadGraph = Graph<RoadJunction, RoadLink>;
@@ -69,6 +71,25 @@ export const HIDDEN_ROAD_COST = 6;
  * router prefers a tunnel to a one-way street.
  */
 export const WRONG_WAY_COST = 2;
+
+/**
+ * WRONG_WAY_COST for auto drive. Dearer than the bus's, since a car can go round the block:
+ * at the bus's 2, one metre in twenty of the drives measured on the shipped tiles ran against
+ * a one-way street. Still a price and not a ban, for the few streets with no other way in.
+ */
+const DRIVE_WRONG_WAY_COST = 8;
+
+/** HIDDEN_ROAD_COST for auto drive. Where tunnels are not dug, the car drives over the top of
+ * one and into the houses on it, so it goes a long way round instead. */
+const DRIVE_HIDDEN_COST = 25;
+
+/** Lanes for buses alone, which OpenMapTiles has as a class of its own. */
+const BUSWAY_KIND = 'busway';
+const DRIVE_BUSWAY_COST = 4;
+
+/** What a metre costs a car by the road's rank (roadRank): it holds its cruise on a through
+ * road, slows for a street's bends and crossings, and creeps through a yard. */
+const DRIVE_RANK_COST = [1.8, 1.25, 1] as const;
 
 /**
  * How close two points from *different* roads must be to count as the same
@@ -104,11 +125,15 @@ const CELL_KEY_STRIDE = 2 ** 21;
 export function buildRoadGraph(roads: WorldRoad[], snapEpsilon = DEFAULT_SNAP_EPSILON): RoadGraph {
   const graph = createGraph<RoadJunction, RoadLink>();
   const points: RoadJunction[] = [];
+  /** Per junction, the level of the roads that run on through it; null where only ends meet. */
+  const levels: Array<number | null> = [];
   // Bucketing points into snapEpsilon-sized cells makes the merge O(n) instead of
   // O(n^2) — a corridor fetch can easily hand us tens of thousands of points.
   const byCell = new Map<number, number[]>();
 
-  const nodeAt = (point: LocalPoint, drawn: boolean): number => {
+  // A bridge and the street below it can each have a point at the crossing, and are no
+  // junction. A road's end joins either: that is how a bridge meets the street at its foot.
+  const nodeAt = (point: LocalPoint, drawn: boolean, level: number | null): number => {
     // Check the point's own cell and its 8 neighbours: two points 0.1m apart can
     // still straddle a cell boundary, so the own-cell lookup alone would miss them.
     const cx = Math.round(point.x / snapEpsilon);
@@ -119,8 +144,10 @@ export function buildRoadGraph(roads: WorldRoad[], snapEpsilon = DEFAULT_SNAP_EP
         if (!candidates) continue;
         for (const index of candidates) {
           const other = points[index];
+          if (level !== null && levels[index] !== null && levels[index] !== level) continue;
           if (Math.hypot(other.x - point.x, other.z - point.z) <= snapEpsilon) {
             if (drawn) other.drawn = true;
+            levels[index] ??= level;
             return index;
           }
         }
@@ -129,6 +156,7 @@ export function buildRoadGraph(roads: WorldRoad[], snapEpsilon = DEFAULT_SNAP_EP
     const index = points.length;
     const merged = { x: point.x, z: point.z, drawn };
     points.push(merged);
+    levels.push(level);
     graph.addNode(index, merged);
     const key = cx * CELL_KEY_STRIDE + cz;
     const bucket = byCell.get(key);
@@ -137,7 +165,7 @@ export function buildRoadGraph(roads: WorldRoad[], snapEpsilon = DEFAULT_SNAP_EP
     return index;
   };
 
-  const link = (from: number, to: number, weight: number) => {
+  const link = (from: number, to: number, weight: number, drive: number) => {
     // Two roads sharing a segment would otherwise stack a duplicate link the pathfinder
     // relaxes repeatedly. The cheaper one stands for both: a drawn road over a hidden
     // one's segment makes it drawn, and a two-way road over a one-way one makes it two-way.
@@ -145,9 +173,10 @@ export function buildRoadGraph(roads: WorldRoad[], snapEpsilon = DEFAULT_SNAP_EP
     const existing = graph.getLink(from, to);
     if (existing) {
       if (weight < existing.data.weight) existing.data.weight = weight;
+      if (drive < existing.data.drive) existing.data.drive = drive;
       return;
     }
-    graph.addLink(from, to, { weight });
+    graph.addLink(from, to, { weight, drive });
   };
 
   const seams: RoadNodes = { roads: [], start: [], nodes: [] };
@@ -162,14 +191,19 @@ export function buildRoadGraph(roads: WorldRoad[], snapEpsilon = DEFAULT_SNAP_EP
     // one-way roads were known; only the price of the wrong direction differs.
     const along = road.oneway === -1 ? weight * WRONG_WAY_COST : weight;
     const against = road.oneway === 1 ? weight * WRONG_WAY_COST : weight;
+    const drive = (drawn ? 1 : DRIVE_HIDDEN_COST) * (road.kind === BUSWAY_KIND
+      ? DRIVE_BUSWAY_COST : DRIVE_RANK_COST[Math.min(roadRank(road.kind), DRIVE_RANK_COST.length - 1)]);
+    const driveAlong = road.oneway === -1 ? drive * DRIVE_WRONG_WAY_COST : drive;
+    const driveAgainst = road.oneway === 1 ? drive * DRIVE_WRONG_WAY_COST : drive;
+    const level = roadLevel(road);
     seams.roads.push(road);
     seams.start.push(seams.nodes.length);
-    let previous = nodeAt(road.points[0], drawn);
+    let previous = nodeAt(road.points[0], drawn, null);
     seams.nodes.push(previous);
     for (let index = 1; index < road.points.length; index += 1) {
-      const current = nodeAt(road.points[index], drawn);
-      link(previous, current, along);
-      link(current, previous, against);
+      const current = nodeAt(road.points[index], drawn, index < road.points.length - 1 ? level : null);
+      link(previous, current, along, driveAlong);
+      link(current, previous, against, driveAgainst);
       seams.nodes.push(current);
       previous = current;
     }
@@ -221,6 +255,22 @@ interface RoadNodes {
   start: number[];
   nodes: number[];
 }
+
+/** A number for the level a road runs on, the same for all roads on the ground. */
+function roadLevel(road: WorldRoad): number {
+  const { structure, layer } = structureInfo(road);
+  return structure === 'bridge' ? 100 + layer : structure === 'tunnel' ? -100 + layer : 0;
+}
+
+/**
+ * How far a road's end may lie off the middle of another road's segment and still be the
+ * junction where it meets it, at whatever angle. The tiles drop a street's own point at a
+ * side street when it is straight there, so the side street ends on its line and shares no
+ * point with it: whole quarters were cut off, and a drive to them found no way. Measured on
+ * the shipped tiles such ends lie 0.00 to 0.31m off; one that stops short of a street on
+ * purpose is further.
+ */
+const TEE_JOIN_TOLERANCE = 0.4;
 
 /** Whether two roads could be copies of one way: everything that decides how the graph
  * prices them, and whether it may connect them at all, has to agree. */
@@ -279,7 +329,8 @@ function headingPoint(road: WorldRoad, index: number): number {
  * it, becomes a junction on that segment: the segment is split there, both halves keeping its weight in each
  * direction, so a one-way twin stays one-way through the join. Both copies' ends are
  * joined, each onto the other, so neither is left as a stub the router could strand a
- * pick on.
+ * pick on. A side street's end that lies on another street's segment is joined to it the same
+ * way (see TEE_JOIN_TOLERANCE).
  *
  * Runs once per graph over every segment, against an index of only those road ends, two
  * per road; the segments are not indexed at all. About 4ms of the opening ride corridor's
@@ -289,7 +340,7 @@ function joinSeamCopies(
   graph: RoadGraph,
   points: RoadJunction[],
   { roads, start, nodes }: RoadNodes,
-  link: (from: number, to: number, weight: number) => void,
+  link: (from: number, to: number, weight: number, drive: number) => void,
 ): void {
   // Candidate ends: the index into `nodes` of the end point, its road, and its heading as
   // a unit vector in the order of the road's points.
@@ -297,6 +348,8 @@ function joinSeamCopies(
   const endRoad: number[] = [];
   const headingX: number[] = [];
   const headingZ: number[] = [];
+  /** Whether nothing carries on from the end, which only the seam's copies ask. */
+  const endOpen: boolean[] = [];
   let minX = Infinity;
   let minZ = Infinity;
   let maxX = -Infinity;
@@ -312,13 +365,13 @@ function joinSeamCopies(
       const outX = roadPoints[index].x - roadPoints[inner].x;
       const outZ = roadPoints[index].z - roadPoints[inner].z;
       const length = Math.hypot(outX, outZ);
-      if (continuesForward(graph, points, nodes[at], outX / length, outZ / length)) continue;
       const { x, z } = points[nodes[at]];
       minX = Math.min(minX, x);
       minZ = Math.min(minZ, z);
       maxX = Math.max(maxX, x);
       maxZ = Math.max(maxZ, z);
       endAt.push(at);
+      endOpen.push(!continuesForward(graph, points, nodes[at], outX / length, outZ / length));
       endRoad.push(road);
       const sign = side === 0 ? -1 : 1;
       headingX.push((sign * outX) / length);
@@ -354,6 +407,8 @@ function joinSeamCopies(
   const bestSegment = new Int32Array(endAt.length).fill(-1);
   const bestOffset = new Float64Array(endAt.length).fill(Infinity);
   const bestT = new Float64Array(endAt.length);
+  /** Whether that segment is the end's own twin, which it is joined to before any other. */
+  const bestTwin = new Uint8Array(endAt.length);
   for (let road = 0; road < roads.length; road += 1) {
     const twin = roads[road];
     for (let segment = start[road]; segment < start[road + 1] - 1; segment += 1) {
@@ -380,12 +435,16 @@ function joinSeamCopies(
             const t = ((p.x - a.x) * sx + (p.z - a.z) * sz) / (length * length);
             if (t <= 0 || t >= 1) continue;
             const offset = Math.abs((p.x - a.x) * sz - (p.z - a.z) * sx) / length;
-            if (offset > SEAM_JOIN_TOLERANCE || offset >= bestOffset[end]) continue;
+            if (offset > SEAM_JOIN_TOLERANCE) continue;
             const cosine = (headingX[end] * sx + headingZ[end] * sz) / length;
             // With a shared `oneway`, the copies agree on the traffic's direction only if
             // they list their points the same way round.
-            if (Math.abs(cosine) < SEAM_JOIN_COSINE || (twin.oneway && cosine < 0)) continue;
-            if (!sameWayAttributes(roads[endRoad[end]], twin)) continue;
+            const alongside = Math.abs(cosine) >= SEAM_JOIN_COSINE;
+            const isTwin = alongside && endOpen[end] && !(twin.oneway && cosine < 0) && sameWayAttributes(roads[endRoad[end]], twin);
+            const isTee = !alongside && offset <= TEE_JOIN_TOLERANCE && roadLevel(roads[endRoad[end]]) === roadLevel(twin);
+            if (!isTwin && !isTee) continue;
+            if (isTwin ? bestTwin[end] && offset >= bestOffset[end] : bestTwin[end] || offset >= bestOffset[end]) continue;
+            bestTwin[end] = isTwin ? 1 : 0;
             bestSegment[end] = segment;
             bestOffset[end] = offset;
             bestT[end] = t;
@@ -419,19 +478,19 @@ function joinSeamCopies(
     const forward = graph.getLink(low, high);
     const backward = graph.getLink(high, low);
     if (!forward || !backward) continue;
-    const forwardWeight = forward.data.weight;
-    const backwardWeight = backward.data.weight;
+    const ahead = forward.data;
+    const back = backward.data;
     graph.removeLink(forward);
     graph.removeLink(backward);
     list.sort((left, right) => left.t - right.t);
     let previous = low;
     for (const { node } of list) {
-      link(previous, node, forwardWeight);
-      link(node, previous, backwardWeight);
+      link(previous, node, ahead.weight, ahead.drive);
+      link(node, previous, back.weight, back.drive);
       previous = node;
     }
-    link(previous, high, forwardWeight);
-    link(high, previous, backwardWeight);
+    link(previous, high, ahead.weight, ahead.drive);
+    link(high, previous, back.weight, back.drive);
   }
 }
 
@@ -517,7 +576,7 @@ export function findRoute(graph: RoadGraph, startLocal: LocalPoint, destLocal: L
 
 /** The largest set of junctions joined to each other, by node id. Links count both ways:
  * wrong way along a one-way street is dear, not forbidden. */
-function mainNetwork(graph: RoadGraph): Set<number> {
+export function mainNetwork(graph: RoadGraph): Set<number> {
   const seen = new Set<number>();
   let largest = new Set<number>();
   graph.forEachNode((node) => {
