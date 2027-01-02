@@ -32,5 +32,11 @@ garage's "Car" row brought. It was a player mode of its own (`'car'`) all throug
 ## Verification
 
 ```
-VERIFY
+tsc: clean. ESLint: 0 errors, 493 warnings.
+Vitest: 490 files, 5323 passed, 3 skipped.
+@lean: 13 passed (5.4 m).
+vehicle-enter, rv and gta-vehicle-interaction specs: 6 passed (2027-01-02). The helicopter
+and airplane cases first failed, on main too: they started at a saved place kilometres
+from their staging spot. They now start at START_LOCATION.
+Not run: the full Playwright suite.
 ```

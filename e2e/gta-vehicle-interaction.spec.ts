@@ -9,7 +9,9 @@ for (const [kind, label] of [['traffic', '90s saloon'], ['helicopter', 'Helicopt
     // A full board and exit, minutes of wall clock under software WebGL.
     test.setTimeout(480_000);
     // On foot at a saved place: the driver lets nobody off the opening bus until spoken to.
-    await skipTitle(page);
+    // At the start, so the staging spot below is in the world already built: a helicopter
+    // spawned kilometres off lands on no ground and is lifted when it arrives.
+    await skipTitle(page, START_LOCATION);
     await gotoWorldReady(page, '/?dev=1', { start: false });
     const snapshot = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
     const staging = localToLngLat(START_LOCATION, { x: 32, z: 32 });

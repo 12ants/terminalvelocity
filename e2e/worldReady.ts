@@ -1,10 +1,10 @@
 import { expect, type Page } from '@playwright/test';
 
 /** Skips the title screen, which has no menu, the way a loaded save does: call before goto. */
-export async function skipTitle(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place: { lng: 18.0715, lat: 59.3145 }, timeOfDay: 12 }));
-  });
+export async function skipTitle(page: Page, place = { lng: 18.0715, lat: 59.3145 }): Promise<void> {
+  await page.addInitScript((saved) => {
+    localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place: saved, timeOfDay: 12 }));
+  }, place);
 }
 
 /** Presses one of the buttons under the menu button. */
