@@ -42,5 +42,9 @@ is becoming an enemy in another.
 ## Verification
 
 ```
-VERIFY
+tsc: clean. ESLint: 0 errors, 483 warnings.
+Vitest: 489 files, 5344 passed, 3 skipped.
+@lean: 13 passed (6.3 m).
+far-start.spec.ts: 1 passed, after it was changed to open the map from the menu (2027-01-02).
+Not run: the full Playwright suite.
 ```
