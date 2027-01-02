@@ -75,7 +75,7 @@ export const PROP_HEALTH: Record<PropKind, number> = {
 export const VEHICLE_HEALTH: Record<GtaVehicleKind, number> = {
   helicopter: 120,
   airplane: 100,
-  winnebago: 260,
+  rv: 260,
   // The ambient cars are ordinary saloons.
   traffic: 150,
   boat: 160,

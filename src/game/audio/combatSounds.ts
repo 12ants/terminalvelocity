@@ -16,6 +16,12 @@
 export type CombatSound =
   | 'pistol'
   | 'shotgun'
+  | 'rifle'
+  | 'sniper'
+  | 'rocket'
+  | 'explosion'
+  | 'chainsaw'
+  | 'grind'
   | 'swing'
   | 'thud'
   | 'hit'
@@ -29,7 +35,11 @@ export type CombatSound =
   | 'groan'
   | 'shriek'
   | 'growl'
-  | 'breath';
+  | 'breath'
+  | 'mumble'
+  | 'clack'
+  | 'stomp'
+  | 'wail';
 
 interface Sweep {
   from: number;
@@ -55,6 +65,11 @@ export interface CombatSoundRecipe {
   layers: Layer[];
 }
 
+/** What is heard a street away: horses, deer and gulls take fright at it. */
+export const LOUD_SOUNDS: ReadonlySet<CombatSound> = new Set<CombatSound>([
+  'pistol', 'shotgun', 'rifle', 'sniper', 'rocket', 'explosion', 'chainsaw',
+]);
+
 export const COMBAT_SOUNDS: Record<CombatSound, CombatSoundRecipe> = {
   // A crack of bright noise over a short low thump.
   pistol: {
@@ -69,6 +84,51 @@ export const COMBAT_SOUNDS: Record<CombatSound, CombatSoundRecipe> = {
       { source: 'noise', filter: { type: 'lowpass', frequency: { from: 3200, to: 400 } }, gain: 1, length: 0.32 },
       { source: 'sine', pitch: { from: 120, to: 40 }, gain: 0.9, length: 0.18 },
       { source: 'noise', filter: { type: 'bandpass', frequency: { from: 700, to: 300 }, q: 1.2 }, gain: 0.25, delay: 0.08, length: 0.45 },
+    ],
+  },
+  // Shorter than the pistol's and drier, for ten of them a second.
+  rifle: {
+    layers: [
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 1900, to: 700 }, q: 0.7 }, gain: 0.85, length: 0.09 },
+      { source: 'sine', pitch: { from: 140, to: 60 }, gain: 0.65, length: 0.07 },
+    ],
+  },
+  // A hard crack, and the street giving it back.
+  sniper: {
+    layers: [
+      { source: 'noise', filter: { type: 'highpass', frequency: { from: 1500, to: 500 } }, gain: 1, length: 0.12 },
+      { source: 'sine', pitch: { from: 130, to: 32 }, gain: 1, length: 0.3 },
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 900, to: 220 }, q: 0.8 }, gain: 0.3, delay: 0.14, attack: 0.05, length: 0.8 },
+    ],
+  },
+  // The bang of the charge, then the motor going away.
+  rocket: {
+    layers: [
+      { source: 'noise', filter: { type: 'lowpass', frequency: { from: 2400, to: 500 } }, gain: 0.8, length: 0.2 },
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 1800, to: 380 }, q: 1.1 }, gain: 0.5, delay: 0.05, attack: 0.08, length: 0.85 },
+    ],
+  },
+  // Deeper and longer than anything else in the street.
+  explosion: {
+    layers: [
+      { source: 'noise', filter: { type: 'lowpass', frequency: { from: 4200, to: 90 } }, gain: 1, length: 1.3 },
+      { source: 'sine', pitch: { from: 75, to: 24 }, gain: 1, length: 0.9 },
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 2600, to: 900 }, q: 0.8 }, gain: 0.35, length: 0.18 },
+    ],
+  },
+  // One tenth of a second of a two-stroke at full throttle, overlapping the next so that a
+  // held trigger is one engine.
+  chainsaw: {
+    layers: [
+      { source: 'sawtooth', pitch: { from: 128, to: 118 }, filter: { type: 'lowpass', frequency: { from: 1900, to: 1500 } }, gain: 0.32, attack: 0.02, length: 0.2 },
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 2600, to: 2300 }, q: 1.4 }, gain: 0.16, attack: 0.02, length: 0.18 },
+    ],
+  },
+  // Its teeth in something.
+  grind: {
+    layers: [
+      { source: 'sawtooth', pitch: { from: 92, to: 78 }, filter: { type: 'bandpass', frequency: { from: 1100, to: 700 }, q: 1.6 }, gain: 0.4, attack: 0.01, length: 0.14 },
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 3400, to: 1700 }, q: 1 }, gain: 0.35, attack: 0.01, length: 0.12 },
     ],
   },
   // Air: a band of noise sweeping up as the bar comes through.
@@ -150,6 +210,34 @@ export const COMBAT_SOUNDS: Record<CombatSound, CombatSoundRecipe> = {
     layers: [
       { source: 'noise', filter: { type: 'bandpass', frequency: { from: 900, to: 1700 }, q: 3 }, gain: 0.4, attack: 0.3, length: 0.5 },
       { source: 'noise', filter: { type: 'bandpass', frequency: { from: 620, to: 330 }, q: 2.5 }, gain: 0.5, attack: 0.12, delay: 0.55, length: 0.75 },
+    ],
+  },
+  // Office rat droning on about Q3 deliverables: low nasal formant hum.
+  mumble: {
+    layers: [
+      { source: 'sawtooth', pitch: { from: 125, to: 112 }, filter: { type: 'bandpass', frequency: { from: 520, to: 420 }, q: 3.5 }, gain: 0.22, attack: 0.06, length: 0.45 },
+      { source: 'triangle', pitch: { from: 118, to: 105 }, filter: { type: 'lowpass', frequency: { from: 600, to: 380 } }, gain: 0.16, delay: 0.12, length: 0.35 },
+    ],
+  },
+  // Power walker double trekking-pole clack and shove.
+  clack: {
+    layers: [
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 3200, to: 1800 }, q: 4 }, gain: 0.55, length: 0.05 },
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 2900, to: 1500 }, q: 4 }, gain: 0.5, delay: 0.06, length: 0.05 },
+    ],
+  },
+  // Giant Man Baby tantrum stomp: deep sub-bass tarmac thud + rubble crack.
+  stomp: {
+    layers: [
+      { source: 'sine', pitch: { from: 95, to: 26 }, gain: 1, length: 0.42 },
+      { source: 'noise', filter: { type: 'lowpass', frequency: { from: 900, to: 180 } }, gain: 0.75, length: 0.34 },
+    ],
+  },
+  // Giant Man Baby pathetic meltdown wail: warbling sawtooth cry.
+  wail: {
+    layers: [
+      { source: 'sawtooth', pitch: { from: 390, to: 270 }, filter: { type: 'bandpass', frequency: { from: 1100, to: 650 }, q: 2.2 }, gain: 0.5, attack: 0.08, length: 0.7 },
+      { source: 'triangle', pitch: { from: 510, to: 340 }, gain: 0.35, delay: 0.15, length: 0.55 },
     ],
   },
   // Knocked flat: the grunt, longer and lower, and a fall.

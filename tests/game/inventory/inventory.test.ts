@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addAll, countOf, emptyInventory, INVENTORY_SLOTS, newGameInventory, removeSlot, spend, type Inventory,
 } from '@/game/inventory/inventory';
+import { AMMO_ITEM, WEAPON_ITEM } from '@/game/inventory/items';
 
 const withSlots = (...stacks: Array<Inventory[number]>): Inventory =>
   Array.from({ length: INVENTORY_SLOTS }, (_, i) => stacks[i] ?? null);
@@ -9,7 +10,7 @@ const withSlots = (...stacks: Array<Inventory[number]>): Inventory =>
 describe('the inventory', () => {
   it('starts a new game with all weapons, 100 rounds and shells, and every consumable', () => {
     const start = newGameInventory();
-    expect(start).toHaveLength(12);
+    expect(start).toHaveLength(INVENTORY_SLOTS);
     expect(start).toEqual([
       { item: 'crowbar', count: 1 },
       { item: 'pistol', count: 1 },
@@ -21,9 +22,18 @@ describe('the inventory', () => {
       { item: 'water', count: 1 },
       { item: 'chocolate', count: 1 },
       { item: 'glucose', count: 1 },
-      null,
-      null,
+      { item: 'rifle', count: 1 },
+      { item: 'sniper-rifle', count: 1 },
+      { item: 'rpg', count: 1 },
+      { item: 'grenade', count: 10 },
+      { item: 'chainsaw', count: 1 },
+      { item: 'rifle-rounds', count: 200 },
+      { item: 'sniper-rounds', count: 30 },
+      { item: 'rocket', count: 10 },
+      ...Array(6).fill(null),
     ]);
+    for (const weapon of Object.values(WEAPON_ITEM)) expect(countOf(start, weapon), weapon).toBeGreaterThan(0);
+    for (const ammo of Object.values(AMMO_ITEM)) expect(countOf(start, ammo), ammo).toBeGreaterThan(0);
     expect(emptyInventory().every((slot) => slot === null)).toBe(true);
   });
 
@@ -36,7 +46,7 @@ describe('the inventory', () => {
   });
 
   it('adds all or nothing', () => {
-    const full = withSlots(...Array.from({ length: 12 }, () => ({ item: 'chocolate' as const, count: 5 })));
+    const full = withSlots(...Array.from({ length: INVENTORY_SLOTS }, () => ({ item: 'chocolate' as const, count: 5 })));
     expect(addAll(full, [{ item: 'pistol', count: 1 }, { item: 'pistol-rounds', count: 6 }])).toBeNull();
 
     const start = newGameInventory();
@@ -63,7 +73,7 @@ describe('the inventory', () => {
   it('empties a slot, and leaves an empty or missing one alone', () => {
     const start = newGameInventory();
     expect(removeSlot(start, 0)[0]).toBeNull();
-    expect(removeSlot(start, 10)).toEqual(start);
+    expect(removeSlot(start, 20)).toEqual(start);
     expect(removeSlot(start, 40)).toEqual(start);
     expect(start[0]).not.toBeNull();
   });

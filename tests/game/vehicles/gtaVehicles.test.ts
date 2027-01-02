@@ -9,10 +9,10 @@ import { readGtaVehicleMetadata } from '@/game/vehicles/gtaVehicleModel';
 import { createGtaVehicle, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle, type GtaVehicle } from '@/game/vehicles/gtaVehicles';
 import { bodyHeading, NO_CONTROLS, type GtaVehicleControls } from '@/game/vehicles/gtaFlight';
 
-/** The two with Sketchbook's markers. The Winnebago has none, and its own tests
- * (winnebagoModel.test.ts). */
-type SketchbookKind = Exclude<GtaVehicleKind, 'winnebago' | 'traffic' | 'boat'>;
-const SKETCHBOOK_KINDS = GTA_VEHICLE_KINDS.filter((kind): kind is SketchbookKind => kind !== 'winnebago');
+/** The two with Sketchbook's markers. The RV has none, and its own tests
+ * (rvModel.test.ts). */
+type SketchbookKind = Exclude<GtaVehicleKind, 'rv' | 'traffic' | 'boat'>;
+const SKETCHBOOK_KINDS = GTA_VEHICLE_KINDS.filter((kind): kind is SketchbookKind => kind !== 'rv');
 const FILES: Record<SketchbookKind, string> = { helicopter: 'heli.glb', airplane: 'airplane.glb' };
 const scenes = new Map<GtaVehicleKind, THREE.Object3D>();
 

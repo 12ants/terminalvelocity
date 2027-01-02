@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { createCombatSystem, type CombatTickInput, type CombatVehicle, type CombatWorld } from '@/game/combat/combatSystem';
 import { ENEMY, ENEMY_SPECS } from '@/game/combat/enemies';
 import { hurtPlayer, PLAYER_HEALTH, PROP_HEALTH, VEHICLE_HEALTH } from '@/game/combat/health';
-import { WEAPONS, type WeaponKind } from '@/game/combat/weapons';
+import { WEAPON_ORDER, WEAPONS, type WeaponKind } from '@/game/combat/weapons';
 import type { ItemStack } from '@/game/inventory/inventory';
 import { QUARRY, type Quarry, type QuarryKind } from '@/game/hunting/quarry';
 import { createBody, type RigidBody } from '@/physics/rigidBody';
@@ -29,8 +29,9 @@ function setup(options: {
   const physics = createPhysicsWorld();
   const vehicles = options.vehicles ?? [];
   const wreck = vi.fn((vehicle: CombatVehicle) => { vehicle.wrecked = true; });
-  const carried = options.carried ?? new Set<WeaponKind>(['crowbar', 'pistol', 'shotgun']);
-  const rounds: Partial<Record<WeaponKind, number>> = options.rounds ?? { pistol: 999, shotgun: 999 };
+  const carried = options.carried ?? new Set<WeaponKind>(WEAPON_ORDER);
+  const rounds: Partial<Record<WeaponKind, number>> = options.rounds
+    ?? { pistol: 999, shotgun: 999, rifle: 999, sniper: 999, launcher: 999, grenade: 999 };
   const pockets: ItemStack[] = [];
   const dead = new Set<Quarry>();
   for (const animal of options.quarry ?? []) {
@@ -45,9 +46,9 @@ function setup(options: {
     vehicles: () => vehicles,
     wreck,
     hasWeapon: (kind) => carried.has(kind),
-    rounds: (kind) => (kind === 'crowbar' ? null : rounds[kind] ?? 0),
+    rounds: (kind) => (WEAPONS[kind].kind === 'melee' ? null : rounds[kind] ?? 0),
     spendRound: (kind) => {
-      if (kind === 'crowbar') return true;
+      if (WEAPONS[kind].kind === 'melee') return true;
       if ((rounds[kind] ?? 0) <= 0) return false;
       rounds[kind] = (rounds[kind] ?? 0) - 1;
       return true;
@@ -739,5 +740,122 @@ describe('enemies', () => {
     }
     expect(sounds.filter((sound) => sound === 'shriek')).toHaveLength(1);
     expect(sounds.filter((sound) => sound === 'groan')).toHaveLength(1);
+  });
+});
+
+describe('the heavy weapons', () => {
+  const blocker = (physics: PhysicsWorld, z: number, half = 3) => physics.addBody(createBody({
+    id: 'wall', type: 'static',
+    colliders: [collider(box(half, 3, 0.2), new THREE.Vector3(0, 3, 0))],
+    position: new THREE.Vector3(0, 0, z),
+    userData: { layer: 'buildings', category: CATEGORY_BUILDINGS },
+  }));
+
+  it('fires the AK-47 ten times a second for as long as it is held, a round each', () => {
+    const { combat, run, rounds } = setup();
+    combat.selectWeapon('rifle');
+    run(1, { trigger: true });
+    expect(999 - rounds.rifle!).toBeGreaterThanOrEqual(9);
+    expect(999 - rounds.rifle!).toBeLessThanOrEqual(11);
+  });
+
+  it('drops an animal further off than any other gun reaches, dead on through the scope', () => {
+    const deer = animal('deer', 250);
+    const { combat, run } = setup({ quarry: [deer] });
+    combat.selectWeapon('sniper');
+    combat.toggleScope();
+    const eye = 1.62;
+    const aimPitch = Math.atan2(deer.y - eye, 250);
+    run(DT * 2, { trigger: true, aimPitch });
+    expect(deer.hurt).toBe(WEAPONS.sniper.damage);
+    expect(combat.reading(false).scoped).toBe(true);
+  });
+
+  it('bends nothing onto a target through the scope: a miss is a miss', () => {
+    const deer = animal('deer', 60, 3);
+    const { combat, run } = setup({ quarry: [deer] });
+    combat.selectWeapon('sniper');
+    combat.toggleScope();
+    run(DT * 2, { trigger: true });
+    expect(deer.hurt).toBe(0);
+  });
+
+  it('lowers the scope when the weapon cannot be used', () => {
+    const { combat, run } = setup();
+    combat.selectWeapon('sniper');
+    combat.toggleScope();
+    run(DT, { armed: false });
+    expect(combat.weapon.scoped).toBe(false);
+  });
+
+  it('sends a rocket that goes off on what it meets, and takes all round it', () => {
+    const { physics, combat, run } = setup();
+    const post = postBox(physics, 20);
+    const near = combat.spawnEnemyAt(2.5, 21, 0, 0, 0);
+    const far = combat.spawnEnemyAt(20, 21, 0, 0, 0);
+    combat.selectWeapon('launcher');
+    // Enemies off, they would be cleared; not on foot, they do not come or spawn.
+    run(DT * 2, { trigger: true, enemiesOn: true, onFoot: false });
+    expect(combat.projectiles()).toHaveLength(1);
+    run(1, { enemiesOn: true, onFoot: false });
+    expect(combat.projectiles()).toHaveLength(0);
+    expect(post.type).toBe('dynamic');
+    expect(near.diedAt).not.toBeNull();
+    expect(far.hp).toBe(far.hp > 0 ? ENEMY_SPECS[far.kind].maxHp : -1);
+  });
+
+  it('does nothing to what a building stands in front of', () => {
+    const { physics, combat, run } = setup();
+    blocker(physics, 10);
+    const sheltered = combat.spawnEnemyAt(0, 13, 0, 0, 0);
+    combat.selectWeapon('launcher');
+    run(DT * 2, { trigger: true, enemiesOn: true, onFoot: false });
+    run(0.5, { enemiesOn: true, onFoot: false });
+    expect(combat.projectiles()).toHaveLength(0);
+    expect(sheltered.hp).toBe(ENEMY_SPECS[sheltered.kind].maxHp);
+  });
+
+  it('hurts the one who fired it into a wall in front of them, and not from across the street', () => {
+    for (const [away, hurt] of [[2, true], [30, false]] as const) {
+      const { physics, combat, run } = setup();
+      blocker(physics, away);
+      combat.selectWeapon('launcher');
+      run(DT * 2, { trigger: true });
+      run(1);
+      expect(combat.health.hp < PLAYER_HEALTH.max, `${away} m`).toBe(hurt);
+    }
+  });
+
+  it('lobs a grenade that waits for its fuse, one out of the inventory for each', () => {
+    const { combat, run, rounds } = setup({ rounds: { grenade: 2 } });
+    combat.selectWeapon('grenade');
+    run(DT * 2, { trigger: true });
+    expect(rounds.grenade).toBe(1);
+    run(2);
+    expect(combat.projectiles()).toHaveLength(1);
+    run(0.6);
+    expect(combat.projectiles()).toHaveLength(0);
+  });
+
+  it('counts a blast as one hit on another player', () => {
+    const hitPeer = vi.fn();
+    const { physics, combat, run } = setup({ hitPeer });
+    // Near enough that it has not fallen by then: nothing holds up a carried body here.
+    peerWalker(physics, 'bo', 9);
+    combat.selectWeapon('launcher');
+    run(DT * 2, { trigger: true });
+    run(1);
+    expect(hitPeer).toHaveBeenCalledTimes(1);
+    expect(hitPeer.mock.calls[0][0]).toBe('bo');
+    expect(hitPeer.mock.calls[0][2]).toBe('launcher');
+  });
+
+  it('saws through what the chainsaw is held against, needing nothing', () => {
+    const { physics, combat, run } = setup();
+    const post = postBox(physics, 1.6);
+    combat.selectWeapon('chainsaw');
+    run(0.6, { trigger: true });
+    expect(post.type).toBe('dynamic');
+    expect(combat.reading(false).ammo).toBeNull();
   });
 });

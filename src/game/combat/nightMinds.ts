@@ -14,7 +14,7 @@
  */
 import type { Enemy, EnemyTarget } from './enemies';
 
-export type EnemyMood = 'hunt' | 'stalk' | 'watched' | 'rush' | 'roam' | 'away';
+export type EnemyMood = 'hunt' | 'stalk' | 'watched' | 'rush' | 'roam' | 'away' | 'stomp' | 'wail' | 'stunned';
 
 export const STALKER = {
   creep: 3.4,

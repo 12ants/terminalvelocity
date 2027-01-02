@@ -14,6 +14,7 @@ import { STORY_ENGINE_STORAGE_KEY } from '@/story/storyEngine';
 import { STAMINA_SAVE_STORAGE_KEY } from '@/game/player/staminaSave';
 import { PLACE_SAVE_STORAGE_KEY } from '@/game/places/placeSave';
 import { INVENTORY_SAVE_STORAGE_KEY } from '@/game/inventory/inventorySave';
+import { RV_STORE_STORAGE_KEY } from '@/game/inventory/rvStore';
 import { AUTOSAVE_STORAGE_KEY, RESUME_STORAGE_KEY, SAVE_SLOTS_STORAGE_KEY } from './saveGame';
 
 export const TERMINALVELOCITY_STORAGE_KEYS: readonly string[] = [
@@ -23,6 +24,7 @@ export const TERMINALVELOCITY_STORAGE_KEYS: readonly string[] = [
   STAMINA_SAVE_STORAGE_KEY,
   PLACE_SAVE_STORAGE_KEY,
   INVENTORY_SAVE_STORAGE_KEY,
+  RV_STORE_STORAGE_KEY,
   SAVE_SLOTS_STORAGE_KEY,
   AUTOSAVE_STORAGE_KEY,
   RESUME_STORAGE_KEY,
@@ -73,6 +75,7 @@ export const TERMINALVELOCITY_PROGRESS_STORAGE_KEYS: readonly string[] = [
   STAMINA_SAVE_STORAGE_KEY,
   PLACE_SAVE_STORAGE_KEY,
   INVENTORY_SAVE_STORAGE_KEY,
+  RV_STORE_STORAGE_KEY,
   RESUME_STORAGE_KEY,
 ];
 

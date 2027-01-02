@@ -35,7 +35,7 @@ describe('generateNoSigns', () => {
 
   it('gives every board one of the posters, glowing that poster\'s own colour', () => {
     const signs = generateNoSigns([street('a', 8000), street('b', 8000), street('c', 8000)]);
-    expect(AD_POSTERS).toHaveLength(8);
+    expect(AD_POSTERS).toHaveLength(14);
     for (const sign of signs) {
       expect(Number.isInteger(sign.poster)).toBe(true);
       expect(sign.color).toBe(AD_POSTERS[sign.poster].color);

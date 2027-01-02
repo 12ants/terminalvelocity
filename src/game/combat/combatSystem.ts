@@ -15,6 +15,9 @@
  * - an animal (hunting/quarry.ts) loses health and, at none, falls and lies there;
  * - anything else loose (a prop already down, the car) is shoved;
  * - buildings and the ground take the puff and nothing else.
+ *
+ * A rocket or a grenade (explosives.ts) does the same to everything its blast reaches, less
+ * the further off it is and nothing behind a building; the walker is not spared either.
  */
 import * as THREE from 'three';
 import { applyImpulse, createBody, updateBodyDerived, type RigidBody } from '@/physics/rigidBody';
@@ -30,21 +33,26 @@ import type { GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import type { CombatSound } from '@/game/audio/combatSounds';
 import { QUARRY, type Quarry, type QuarryKind } from '@/game/hunting/quarry';
 import type { ItemStack } from '@/game/inventory/inventory';
+import type { ItemId } from '@/game/inventory/items';
 import { createCombatModels, type CombatModels } from './combatModels';
 import {
-  addEnemy, aliveCount, clearEnemies, createEnemyDirector, damageEnemy, ENEMY_SPECS, isAlive, pickSpawnKind,
-  endNight, pruneEnemies, spawnPointAround, stepEnemies, wantsSpawn, type Enemy, type EnemyDirector, type EnemyKind,
-  type EnemyWorld,
+  addEnemy, aliveCount, clearEnemies, createEnemyDirector, createEnemyStepEffects, damageEnemy, ENEMY_SPECS, isAlive,
+  pickSpawnKind, endDay, endNight, pruneEnemies, spawnPointAround, stepEnemies, wantsSpawn, type Enemy, type EnemyDirector,
+  type EnemyKind, type EnemyWorld,
 } from './enemies';
-import { isNightKind, NIGHT, pickNightKind, type Haunt } from './haunts';
+import { isNightKind, NIGHT, pickDayKind, pickNightKind, type DayHaunt, type Haunt } from './haunts';
 import {
   createDamageLedger, createPlayerHealth, hurtPlayer, PLAYER_HEALTH, PROP_HEALTH, stepPlayerHealth, VEHICLE_HEALTH,
   type DamageLedger, type PlayerHealth,
 } from './health';
 import {
-  aimAt, aimDirection, createWeaponState, meleeTargets, pelletOffset, pickAssistTarget, selectWeapon,
-  tryAttack, WEAPON_ORDER, WEAPONS, type AimTarget, type GunWeapon, type MeleeWeapon, type WeaponKind, type WeaponState,
+  aimAt, aimDirection, createWeaponState, cycleWeapon, meleeTargets, pelletOffset, pickAssistTarget, selectWeapon,
+  takeInHand, toggleScope, tryAttack, WEAPON_ORDER, WEAPONS, type AimTarget, type GunWeapon, type LauncherWeapon,
+  type MeleeWeapon, type RangedWeapon, type ThrownWeapon, type WeaponKind, type WeaponState,
 } from './weapons';
+import {
+  blastShare, landingPoint, stepProjectile, THROW_LOFT, throwSpeed, type FlightCast, type Projectile,
+} from './explosives';
 
 /** A spawned vehicle as combat sees it. */
 export interface CombatVehicle {
@@ -62,14 +70,16 @@ export interface CombatWorld {
   canSpawnAt(x: number, z: number): boolean;
   /** What kind of place this is after dark (haunts.ts), if any. */
   hauntAt?(x: number, z: number): Haunt | null;
+  /** What kind of urban place this is by day (haunts.ts), if any. */
+  dayHauntAt?(x: number, z: number): DayHaunt | null;
   vehicles(): readonly CombatVehicle[];
   /** Burns a vehicle out (gtaVehicles.ts's wreckGtaVehicle). */
   wreck(vehicle: CombatVehicle): void;
   /** Whether the walker carries this weapon (the inventory). */
   hasWeapon(kind: WeaponKind): boolean;
-  /** Rounds carried for a gun; null for the crowbar, which needs none. */
+  /** Rounds carried for a gun; null for the crowbar and the chainsaw, which need none. */
   rounds(kind: WeaponKind): number | null;
-  /** Spends one round for a shot: whether there was one. Always true for the crowbar. */
+  /** Spends one round for a shot: whether there was one. Always true where none is needed. */
   spendRound(kind: WeaponKind): boolean;
   /** Puts what was picked up in the walker's pockets, all of it or none. */
   take(stacks: readonly ItemStack[]): boolean;
@@ -122,6 +132,10 @@ export interface CombatTickInput {
   enemiesOn: boolean;
   /** 0 by day to 1 at night (timeOfDay.ts's nightFactor). Absent is day. */
   night?: number;
+  /** Walker's current stamina, read by boredom aura and boss wails. */
+  stamina?: number;
+  /** Whether the walker is grounded, read by boss stomp shockwaves. */
+  grounded?: boolean;
   random: () => number;
 }
 
@@ -137,6 +151,13 @@ export interface CombatTickResult {
   picked: readonly ItemStack[];
   /** A pickup was stood on with no room for it, for the first tick of standing on it. */
   noRoom: boolean;
+  /** Stamina drained this tick by proximity auras or boss wails. */
+  staminaDrain: number;
+  /** Temporary movement speed multiplier (1 = normal, <1 = slowed by boredom/wail). */
+  boredomSlow: number;
+  /** Horizontal shove impulse (m/s) applied to the walker this tick (e.g. power walker). */
+  shoveX: number;
+  shoveZ: number;
 }
 
 /** What the HUD shows. */
@@ -148,13 +169,16 @@ export interface CombatReading {
   enemies: number;
   kills: number;
   destroyed: number;
-  /** Rounds carried for the gun in hand; null for the crowbar or empty hands. */
+  /** Rounds carried for what is in hand; null for the crowbar, the chainsaw or empty hands. */
   ammo: number | null;
+  /** Looking through a scope. */
+  scoped: boolean;
 }
 
 export function combatReadingChanged(a: CombatReading | null, b: CombatReading): boolean {
   return !a || a.weapon !== b.weapon || a.hp !== b.hp || a.maxHp !== b.maxHp || a.enemiesOn !== b.enemiesOn
-    || a.enemies !== b.enemies || a.kills !== b.kills || a.destroyed !== b.destroyed || a.ammo !== b.ammo;
+    || a.enemies !== b.enemies || a.kills !== b.kills || a.destroyed !== b.destroyed || a.ammo !== b.ammo
+    || a.scoped !== b.scoped;
 }
 
 export interface CombatSystem {
@@ -170,6 +194,8 @@ export interface CombatSystem {
   selectWeapon(kind: WeaponKind): boolean;
   /** Empty hands, then each carried weapon in turn, then empty hands again. */
   cycleWeapon(): void;
+  /** Up to the scope of the gun in hand, or down from it. */
+  toggleScope(): void;
   /** Gives back health, up to the maximum. */
   heal(points: number): void;
   /** Damage another player landed on this one, taken at the next tick: health recovers on
@@ -179,6 +205,8 @@ export interface CombatSystem {
    * player landed on this page's vehicle. The same pool gunfire draws on, so a dented car
    * goes up sooner. Whether this wrecked it. */
   damageVehicle(vehicle: CombatVehicle, damage: number): boolean;
+  /** Rockets and grenades in the air, or lying there about to go off. */
+  projectiles(): readonly Projectile[];
   /** Ammunition lying where enemies died. */
   pickups(): readonly CombatPickup[];
   tick(input: CombatTickInput): CombatTickResult;
@@ -198,6 +226,20 @@ export interface CombatSystem {
 const CHEST_HEIGHT = 1.3;
 /** The same for a rider, over the ground the horse stands on. */
 const MOUNTED_CHEST_HEIGHT = 2.05;
+/** The same looking through a scope, where the camera is put too: at the eye, and for a
+ * rider clear of the horse's ears. */
+export const SCOPE_HEIGHT = 1.62;
+export const MOUNTED_SCOPE_HEIGHT = 2.6;
+/** Furthest off, metres, anything is looked for to bend a shot onto, and that the ring is
+ * put. A rifle carries further, but every one of the ring's rays would have to as well. */
+const AIM_REACH = 100;
+/** Share of a blast the walker takes: standing over a rocket is all but a knock-down. */
+const OWN_BLAST = 0.33;
+/** Metres over the middle of a blast that shelter from it is looked for from: one lying on
+ * a kerb is not in its shade. */
+const BLAST_LIFT = 0.3;
+/** How far up a blast throws things, as a share of how far away. */
+const BLAST_THROW_UP = 0.6;
 /** How much further than its reach a crowbar gets from the horse's middle: past its side. */
 const MOUNTED_REACH = 0.7;
 /** What an enemy comes up against, metres round `position`. */
@@ -225,9 +267,17 @@ const SLOWEST_KILL = Math.min(...Object.values(QUARRY).map(({ runOver }) => runO
 const QUARRY_PITCH = 0.75;
 const NO_SOUNDS: CombatSound[] = [];
 const NOTHING_PICKED: readonly ItemStack[] = [];
-/** Chance an enemy leaves ammunition where it dies, and of that being rounds over shells. */
+/** Chance an enemy leaves ammunition where it dies. */
 const DROP_CHANCE = 0.35;
-const DROP_ROUNDS_SHARE = 0.6;
+/** What it leaves, out of 1 between them: the fewest, and how many more it may be. */
+const DROPS: ReadonlyArray<{ share: number; item: ItemId; least: number; extra: number }> = [
+  { share: 0.35, item: 'pistol-rounds', least: 6, extra: 7 },
+  { share: 0.25, item: 'shotgun-shells', least: 4, extra: 5 },
+  { share: 0.24, item: 'rifle-rounds', least: 15, extra: 16 },
+  { share: 0.08, item: 'sniper-rounds', least: 2, extra: 4 },
+  { share: 0.05, item: 'grenade', least: 1, extra: 2 },
+  { share: 0.03, item: 'rocket', least: 1, extra: 1 },
+];
 /** Least height over its feet, metres, an enemy's collider is centred at. */
 const LEAST_CENTRE = 0.54;
 /** Seconds before a place with all it may hold is asked again. */
@@ -298,15 +348,18 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   const pendingSounds = new Set<CombatSound>();
   /** An enemy hit, heard as a kill if it was one. */
   const pickups: CombatPickup[] = [];
+  const drop = (): ItemStack => {
+    let roll = random();
+    const { item, least, extra } = DROPS.find(({ share }) => (roll -= share) < 0) ?? DROPS[0];
+    return { item, count: least + Math.floor(random() * extra) };
+  };
   /** The tick's random source, for what an enemy drops: the tick's input carries it. */
   let random: () => number = Math.random;
   const hitEnemy = (enemy: Enemy, damage: number, dirX: number, dirZ: number, knockback: number, now: number) => {
     const killed = damageEnemy(director, enemy, damage, dirX, dirZ, knockback, now);
     heard.add(killed ? 'kill' : 'hit');
     if (killed && random() < DROP_CHANCE) {
-      const stacks: ItemStack[] = enemy.kind === 'wolf' ? [{ item: 'meat', count: 1 }] : random() < DROP_ROUNDS_SHARE
-        ? [{ item: 'pistol-rounds', count: 6 + Math.floor(random() * 7) }]
-        : [{ item: 'shotgun-shells', count: 4 + Math.floor(random() * 5) }];
+      const stacks: ItemStack[] = [enemy.kind === 'wolf' ? { item: 'meat', count: 1 } : drop()];
       pickups.push({ x: enemy.x, y: enemy.y, z: enemy.z, stacks, droppedAt: now, refused: false });
       if (pickups.length > MAX_PICKUPS) pickups.shift();
     }
@@ -402,6 +455,11 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
         collideBodies(probe, body, contacts);
         if (!contacts.some((manifold) => manifold.points.some((point) => point.penetration > 0))) continue;
         const velocity = body.linearVelocity;
+        if (spec.boss) {
+          // A 5-metre street boss stops a sedan rather than being bowled over by it.
+          velocity.multiplyScalar(-0.25);
+          break;
+        }
         hitEnemy(enemy, enemy.hp, velocity.x, velocity.z, Math.hypot(velocity.x, velocity.z) * RUN_OVER_THROW, now);
         centre.set(enemy.x, enemy.y + spec.hitCenterY, enemy.z);
         models.addPuff(centre, PUFF_ENEMY, now);
@@ -432,6 +490,9 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   /** Stalkers, wolves and hazmat men heard already on this rush of theirs, by id. */
   const rushing = new Set<number>();
   let nextGroanAt = 0;
+  let nextMumbleAt = 0;
+  let nextWailAt = 0;
+  const stepEffects = createEnemyStepEffects();
   /** The voices of the night, each as it starts for the walker, and a groan now and then. */
   const listen = ({ position }: CombatTickInput, now: number) => {
     let groaner = false;
@@ -598,21 +659,24 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
    * not draw fire off something with its fists up; and onto an animal only where it can be
    * seen and nothing else to shoot at stands nearer, so aiming at a car hits the car.
    */
-  const aimShot = (spec: GunWeapon, input: CombatTickInput, enemies: readonly AimTarget[], animals: readonly AimTarget[]) => {
-    const locked = pickAssistTarget(origin, input.aimYaw, enemies, spec.assistCone, spec.range);
-    if (locked >= 0) return { ...aimAt(origin, enemies[locked]), target: enemies[locked] };
-    const straight = assistedPitch(input.aimYaw, input.aimPitch, spec.range, input.walkerBody);
+  const aimShot = (spec: RangedWeapon, input: CombatTickInput, enemies: readonly AimTarget[], animals: readonly AimTarget[]) => {
+    // Through a scope the player does the aiming, and the shot goes where the cross is.
+    if (weapon.scoped) return { yaw: input.aimYaw, pitch: input.aimPitch, target: null, distance: Infinity };
+    const range = Math.min(spec.range, AIM_REACH);
+    const locked = pickAssistTarget(origin, input.aimYaw, enemies, spec.assistCone, range);
+    if (locked >= 0) return { ...aimAt(origin, enemies[locked]), target: enemies[locked], distance: Infinity };
+    const straight = assistedPitch(input.aimYaw, input.aimPitch, range, input.walkerBody);
     const near = animals.filter((animal) => Math.abs(aimAt(origin, animal).pitch - input.aimPitch) < QUARRY_PITCH);
-    const picked = pickAssistTarget(origin, input.aimYaw, near, spec.assistCone, spec.range);
+    const picked = pickAssistTarget(origin, input.aimYaw, near, spec.assistCone, range);
     if (picked >= 0) {
       const target = near[picked];
       const away = Math.hypot(target.x - origin.x, target.y - origin.y, target.z - origin.z);
       const at = aimAt(origin, target);
       aimDirection(at.yaw, at.pitch, direction);
-      if (away < straight.distance && away <= spec.range
-        && !world.physics.raycast(origin, direction, Math.max(0, away - target.radius), input.walkerBody)) return { ...at, target };
+      if (away < straight.distance && away <= range
+        && !world.physics.raycast(origin, direction, Math.max(0, away - target.radius), input.walkerBody)) return { ...at, target, distance: Infinity };
     }
-    return { yaw: input.aimYaw, pitch: straight.pitch, target: null };
+    return { yaw: input.aimYaw, pitch: straight.pitch, target: null, distance: straight.distance };
   };
 
   const quarryTargets = (): { animals: readonly Quarry[]; marks: AimTarget[] } => {
@@ -625,17 +689,19 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     return models.hand.localToWorld(out.copy(models.muzzleLocal(kind)));
   };
 
-  const chestHeight = (input: CombatTickInput) => (input.mounted ? MOUNTED_CHEST_HEIGHT : CHEST_HEIGHT);
+  const shotHeight = (input: CombatTickInput) => (weapon.scoped
+    ? (input.mounted ? MOUNTED_SCOPE_HEIGHT : SCOPE_HEIGHT)
+    : (input.mounted ? MOUNTED_CHEST_HEIGHT : CHEST_HEIGHT));
 
   const fireGun = (spec: GunWeapon, kind: WeaponKind, input: CombatTickInput) => {
-    origin.set(input.position.x, input.position.y + chestHeight(input), input.position.z);
+    origin.set(input.position.x, input.position.y + shotHeight(input), input.position.z);
     const { enemies, targets } = enemyTargets();
     const { animals, marks } = quarryTargets();
     const { yaw, pitch } = aimShot(spec, input, targets, marks);
     const from = muzzleWorld(kind, muzzle);
 
     for (let pellet = 0; pellet < spec.pellets; pellet += 1) {
-      const offset = pelletOffset(weapon.shots, pellet, spec.spread);
+      const offset = pelletOffset(weapon.shots, pellet, weapon.scoped ? 0 : spec.spread);
       aimDirection(yaw + offset.yaw, pitch + offset.pitch, direction);
       const worldHit = world.physics.raycast(origin, direction, spec.range, input.walkerBody);
       let nearest = worldHit ? worldHit.distance : spec.range;
@@ -666,6 +732,135 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     }
   };
 
+  const projectiles: Projectile[] = [];
+  const launch = new THREE.Vector3();
+  /** Which way and how fast a throw from `origin` goes, into `launch`: to come down by what
+   * the aim is on, or a fair way off along it. */
+  const aimThrow = (spec: ThrownWeapon, input: CombatTickInput) => {
+    const { yaw, pitch, target, distance } = aimShot(spec, input, enemyTargets().targets, quarryTargets().marks);
+    let speed = spec.speed;
+    let loft = THROW_LOFT;
+    // At the foot of an enemy rather than its middle: it drops there anyway, and rolls less.
+    if (target) speed = throwSpeed(Math.hypot(target.x - origin.x, target.z - origin.z), target.y - origin.y - target.radius, loft);
+    else if (distance < Infinity) speed = throwSpeed(distance * Math.cos(pitch), distance * Math.sin(pitch), loft);
+    else loft = Math.min(1.2, Math.max(-0.3, THROW_LOFT + input.aimPitch));
+    aimDirection(yaw, loft, launch).multiplyScalar(speed);
+    return target;
+  };
+
+  const shoot = (spec: LauncherWeapon | ThrownWeapon, kind: WeaponKind, input: CombatTickInput) => {
+    origin.set(input.position.x, input.position.y + shotHeight(input), input.position.z);
+    if (spec.kind === 'thrown') aimThrow(spec, input);
+    else {
+      const { yaw, pitch } = aimShot(spec, input, enemyTargets().targets, quarryTargets().marks);
+      aimDirection(yaw, pitch, launch).multiplyScalar(spec.speed);
+    }
+    const from = muzzleWorld(kind, muzzle);
+    if (spec.kind === 'launcher') models.addBackblast(from, launch, input.now);
+    projectiles.push({
+      kind: spec.kind === 'launcher' ? 'rocket' : 'grenade',
+      position: origin.clone(),
+      velocity: launch.clone(),
+      bornAt: input.now,
+      burstsAt: input.now + (spec.kind === 'launcher' ? spec.range / spec.speed : spec.fuse),
+      drawnFrom: from.clone().sub(origin),
+    });
+  };
+
+  const toward = new THREE.Vector3();
+  const blastFrom = new THREE.Vector3();
+  /** Share of a blast at `at` that gets to a point: none past its reach or behind a
+   * building. Leaves the way there, not a unit, in `toward`. */
+  const reaches = (at: THREE.Vector3, point: THREE.Vector3, size: number, radius: number): number => {
+    toward.copy(point).sub(at);
+    const share = blastShare(Math.max(0, toward.length() - size), radius);
+    if (share <= 0) return 0;
+    blastFrom.set(at.x, at.y + BLAST_LIFT, at.z);
+    direction.copy(point).sub(blastFrom);
+    const away = direction.length();
+    if (away - size > 0.1) {
+      direction.divideScalar(away);
+      if (world.physics.raycast(blastFrom, direction, away - size, null, CATEGORY_BUILDINGS)) return 0;
+    }
+    return share;
+  };
+
+  const explode = (projectile: Projectile, input: CombatTickInput) => {
+    const kind: WeaponKind = projectile.kind === 'rocket' ? 'launcher' : 'grenade';
+    const spec = WEAPONS[kind] as LauncherWeapon | ThrownWeapon;
+    const { now } = input;
+    const at = projectile.position;
+    heard.add('explosion');
+    models.addBlast(at, spec.blastRadius, now);
+    const { enemies, targets } = enemyTargets();
+    for (let i = 0; i < enemies.length; i += 1) {
+      centre.set(targets[i].x, targets[i].y, targets[i].z);
+      const share = reaches(at, centre, ENEMY_SPECS[enemies[i].kind].hitRadius, spec.blastRadius);
+      if (share > 0) hitEnemy(enemies[i], spec.damage * share, toward.x, toward.z, spec.knockback * share, now);
+    }
+    const { animals, marks } = quarryTargets();
+    for (let i = 0; i < animals.length; i += 1) {
+      centre.set(marks[i].x, marks[i].y, marks[i].z);
+      const share = reaches(at, centre, marks[i].radius, spec.blastRadius);
+      if (share > 0) hitQuarry(animals[i], spec.damage * share, now);
+    }
+    const reach = spec.blastRadius;
+    // Copied: knocking one loose is a change to the world the list is of.
+    const near = [...world.physics.bodiesWithin({
+      min: new THREE.Vector3(at.x - reach, at.y - reach, at.z - reach),
+      max: new THREE.Vector3(at.x + reach, at.y + reach, at.z + reach),
+    })];
+    for (const body of near) {
+      if (body === input.walkerBody || !isTarget(body)) continue;
+      // To the nearest of it: a bus shelter is hit by a blast at its end, not at its middle.
+      const point = at.clone().clamp(body.aabb.min, body.aabb.max);
+      const share = reaches(at, point, 0, reach);
+      if (share <= 0) continue;
+      const away = body.aabb.min.clone().add(body.aabb.max).multiplyScalar(0.5).sub(at);
+      away.y = Math.max(0, away.y) + Math.hypot(away.x, away.z) * BLAST_THROW_UP;
+      if (away.lengthSq() < 1e-6) away.set(0, 1, 0);
+      hitBody(body, point, away.normalize(), spec.damage * share, spec.push * share, now);
+    }
+    flushPeerHits(kind);
+    // In a vehicle the vehicle has taken it.
+    if (input.onFoot) {
+      centre.set(input.position.x, input.position.y + CHEST_HEIGHT, input.position.z);
+      const share = reaches(at, centre, input.mounted ? MOUNTED_RADIUS : WALKER_RADIUS, reach);
+      incoming += spec.damage * share * OWN_BLAST;
+    }
+  };
+
+  const flightNormal = new THREE.Vector3();
+  /** Moves what is in the air on by a tick, and sets off what has met something or run out. */
+  const flyProjectiles = (input: CombatTickInput) => {
+    if (projectiles.length === 0) return;
+    const { targets, enemies } = enemyTargets();
+    const { marks } = quarryTargets();
+    for (let index = projectiles.length - 1; index >= 0; index -= 1) {
+      const projectile = projectiles[index];
+      const cast: FlightCast = (from, along, distance) => {
+        const solid = world.physics.raycast(from, along, distance, input.walkerBody);
+        let nearest = solid?.distance ?? distance;
+        let normal = solid?.normal ?? null;
+        const meet = (target: AimTarget, radius: number) => {
+          const met = raySphere(from, along, target, radius, nearest);
+          // Zero is from inside it: a grenade that has rolled between its feet rolls on.
+          if (met === null || (met === 0 && projectile.kind === 'grenade')) return;
+          nearest = met;
+          normal = flightNormal.copy(from).addScaledVector(along, met).sub(centre.set(target.x, target.y, target.z)).normalize();
+        };
+        for (let i = 0; i < targets.length; i += 1) meet(targets[i], ENEMY_SPECS[enemies[i].kind].hitRadius);
+        for (const mark of marks) meet(mark, mark.radius);
+        return normal ? { distance: nearest, normal } : null;
+      };
+      const burst = stepProjectile(projectile, input.now, input.dt, cast);
+      if (projectile.kind === 'rocket') models.addTrail(projectile, input.now);
+      if (!burst) continue;
+      projectiles.splice(index, 1);
+      explode(projectile, input);
+    }
+  };
+
   const swing = (spec: MeleeWeapon, input: CombatTickInput) => {
     origin.set(input.position.x, input.position.y + CHEST_HEIGHT, input.position.z);
     const { enemies, targets } = enemyTargets();
@@ -676,8 +871,8 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     origin.y = input.position.y + SWING_HEIGHTS[1];
     const caught = meleeTargets(origin, input.aimYaw, marks, reach, spec.halfArc);
     origin.y = input.position.y + CHEST_HEIGHT;
-    heard.add('swing');
-    if (struck.length + caught.length > 0) heard.add('thud');
+    heard.add(spec.sound);
+    if (struck.length + caught.length > 0) heard.add(spec.strikes);
     for (const index of caught) hitQuarry(animals[index], spec.damage, input.now);
     for (const index of struck) {
       const enemy = enemies[index];
@@ -702,7 +897,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     }
     last = { what: best ? best.body.id : struck.length > 0 ? 'enemy' : caught.length > 0 ? animals[caught[0]].kind : null, distance: best ? best.distance : 0, pitch: 0 };
     if (best) {
-      heard.add('thud');
+      heard.add(spec.strikes);
       aimDirection(bestDirection, 0, direction);
       hitBody(best.body, best.point, direction, spec.damage, spec.push, input.now);
     }
@@ -721,16 +916,24 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     const drawn = weapon.drawn;
     if (!input.armed || !drawn) return;
     const spec = WEAPONS[drawn];
-    if (spec.kind !== 'gun') return;
-    origin.set(input.position.x, input.position.y + chestHeight(input), input.position.z);
+    // The scope has a cross of its own.
+    if (spec.kind === 'melee' || weapon.scoped) return;
+    origin.set(input.position.x, input.position.y + shotHeight(input), input.position.z);
+    if (spec.kind === 'thrown') {
+      reticleState.locked = aimThrow(spec, input) !== null;
+      landingPoint(origin, launch, (x, z) => world.groundAt(x, z, origin.y), reticleState.point);
+      reticleState.visible = true;
+      return;
+    }
     const { targets } = enemyTargets();
     const { yaw, pitch, target } = aimShot(spec, input, targets, quarryTargets().marks);
     if (target) {
       reticleState.point.set(target.x, target.y, target.z);
     } else {
       aimDirection(yaw, pitch, direction);
-      const hit = world.physics.raycast(origin, direction, spec.range, input.walkerBody);
-      reticleState.point.copy(origin).addScaledVector(direction, hit ? hit.distance : spec.range);
+      const range = Math.min(spec.range, AIM_REACH);
+      const hit = world.physics.raycast(origin, direction, range, input.walkerBody);
+      reticleState.point.copy(origin).addScaledVector(direction, hit ? hit.distance : range);
     }
     reticleState.visible = true;
     reticleState.locked = target !== null;
@@ -749,13 +952,15 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       return true;
     },
     cycleWeapon() {
-      const carried = WEAPON_ORDER.filter((kind) => world.hasWeapon(kind));
-      const index = weapon.drawn === null ? -1 : carried.indexOf(weapon.drawn);
-      weapon.drawn = index + 1 < carried.length ? carried[index + 1] : null;
+      cycleWeapon(weapon, WEAPON_ORDER.filter((kind) => world.hasWeapon(kind)));
+    },
+    toggleScope() {
+      toggleScope(weapon);
     },
     heal(points) {
       health.hp = Math.min(health.max, health.hp + points);
     },
+    projectiles: () => projectiles,
     pickups: () => pickups,
     receive(damage) {
       if (damage > 0) incoming += damage;
@@ -791,14 +996,21 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       }
       random = input.random;
       // A weapon put down from the inventory is out of the hand before it can be used.
-      if (weapon.drawn && !world.hasWeapon(weapon.drawn)) weapon.drawn = null;
+      if (weapon.drawn && !world.hasWeapon(weapon.drawn)) takeInHand(weapon, null);
+      if (!input.armed) weapon.scoped = false;
       if (!input.enemiesOn) {
         if (director.enemies.length > 0) clearEnemies(director, now);
       } else {
+        const isNight = (input.night ?? 0) >= NIGHT.comes;
         if (input.onFoot && wantsSpawn(director, now)) {
           const point = spawnPointAround(input.position.x, input.position.z, input.random);
-          const haunt = (input.night ?? 0) >= NIGHT.comes ? world.hauntAt?.(point.x, point.z) ?? null : null;
-          const kind = haunt ? pickNightKind(director, haunt, input.random) : pickSpawnKind(director);
+          const haunt = isNight ? world.hauntAt?.(point.x, point.z) ?? null : null;
+          const dayHaunt = !isNight ? world.dayHauntAt?.(point.x, point.z) ?? null : null;
+          const kind = haunt
+            ? pickNightKind(director, haunt, input.random)
+            : dayHaunt
+              ? pickDayKind(director, dayHaunt, input.random, now)
+              : pickSpawnKind(director);
           // A place that has all it may hold is left at that, and asked again in a while.
           if (kind === null) director.nextSpawnAt = now + FULL_HAUNT_WAIT;
           // Open water and the inside of a building are no place for an enemy. Tried again
@@ -815,10 +1027,29 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
         // physics tick runs it over instead of the character controller pushing it clear first.
         runOver(now);
         if ((input.night ?? 0) < NIGHT.goes) endNight(director, now);
+        else if (isNight) endDay(director);
         const damage = stepEnemies(director, {
-          x: input.position.x, y: input.position.y, z: input.position.z, radius: input.mounted ? MOUNTED_RADIUS : WALKER_RADIUS, facing: input.viewYaw ?? input.aimYaw,
-        }, now, dt, enemyWorld);
+          x: input.position.x, y: input.position.y, z: input.position.z,
+          radius: input.mounted ? MOUNTED_RADIUS : WALKER_RADIUS,
+          facing: input.viewYaw ?? input.aimYaw,
+          stamina: input.stamina,
+          grounded: input.grounded,
+        }, now, dt, enemyWorld, stepEffects);
         listen(input, now);
+        if (stepEffects.stomped && stepEffects.stompAt) {
+          heard.add('stomp');
+          centre.set(stepEffects.stompAt.x, world.groundAt(stepEffects.stompAt.x, stepEffects.stompAt.z) + 0.3, stepEffects.stompAt.z);
+          models.addPuff(centre, PUFF_PROP, now);
+        }
+        if (stepEffects.poleJab) heard.add('clack');
+        if (stepEffects.mumbling && now >= nextMumbleAt) {
+          heard.add('mumble');
+          nextMumbleAt = now + 1.8;
+        }
+        if (stepEffects.wailing && now >= nextWailAt) {
+          heard.add('wail');
+          nextWailAt = now + 1.1;
+        }
         if (input.onFoot && damage > 0) {
           if (hurtPlayer(health, damage, now)) {
             downed = true;
@@ -832,6 +1063,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       }
       runOverQuarry(now);
       stepPlayerHealth(health, now, dt);
+      flyProjectiles(input);
 
       // Kept to put back on a dry click: the swing, the kick and the muzzle flash are all
       // drawn from lastAttackAt, and an empty gun that kicked and flashed looked fired.
@@ -839,11 +1071,12 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       if (input.armed && input.trigger && tryAttack(weapon, now)) {
         const kind = weapon.drawn!;
         const spec = WEAPONS[kind];
-        if (spec.kind === 'gun') {
+        if (spec.kind !== 'melee') {
           // The cooldown has run either way, so an empty gun clicks at its rate of fire.
           if (world.spendRound(kind)) {
-            heard.add(kind === 'shotgun' ? 'shotgun' : 'pistol');
-            fireGun(spec, kind, input);
+            heard.add(spec.sound);
+            if (spec.kind === 'gun') fireGun(spec, kind, input);
+            else shoot(spec, kind, input);
             flushPeerHits(kind);
           } else {
             dry = true;
@@ -857,13 +1090,26 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       }
       const { picked, noRoom } = pickups.length > 0 ? collect(input) : { picked: NOTHING_PICKED, noRoom: false };
       updateReticle(input);
-      return { downed, sounds: heard.size > 0 ? [...heard] : NO_SOUNDS, dry, picked, noRoom };
+      return {
+        downed,
+        sounds: heard.size > 0 ? [...heard] : NO_SOUNDS,
+        dry,
+        picked,
+        noRoom,
+        staminaDrain: input.enemiesOn && input.onFoot ? stepEffects.staminaDrain : 0,
+        boredomSlow: input.enemiesOn && input.onFoot ? stepEffects.boredomSlow : 1,
+        shoveX: input.enemiesOn && input.onFoot ? stepEffects.shoveX : 0,
+        shoveZ: input.enemiesOn && input.onFoot ? stepEffects.shoveZ : 0,
+      };
     },
 
     draw(now, armed, camera) {
       models.drawEnemies(director.enemies, now);
-      models.drawWeapon(armed ? weapon.drawn : null, now, weapon.lastAttackAt);
-      models.drawEffects(now);
+      // The last grenade is out of the inventory before the tick that empties the hand.
+      const loaded = weapon.drawn !== null && world.rounds(weapon.drawn) !== 0;
+      models.drawWeapon(armed ? weapon.drawn : null, now, weapon.lastAttackAt, loaded);
+      models.drawEffects(now, camera);
+      models.drawProjectiles(projectiles, now);
       models.drawPickups(pickups, now);
       models.drawReticle(armed && reticleState.visible ? reticleState.point : null, reticleState.locked ? AIM_LOCK_COLOUR : null, camera);
     },
@@ -878,6 +1124,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
         kills: director.kills,
         destroyed: ledger.destroyedCount(),
         ammo: weapon.drawn ? world.rounds(weapon.drawn) : null,
+        scoped: weapon.scoped,
       };
     },
 

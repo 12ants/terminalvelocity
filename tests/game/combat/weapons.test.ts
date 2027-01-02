@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   aimAt, aimDirection, createWeaponState, cycleWeapon, meleeTargets, pelletOffset, pickAssistTarget, selectWeapon,
-  tryAttack, WEAPONS, type AimTarget,
+  toggleScope, tryAttack, WEAPON_ORDER, WEAPONS, type AimTarget,
 } from '@/game/combat/weapons';
 
 const ORIGIN = { x: 0, y: 1.2, z: 0 };
@@ -18,14 +18,31 @@ describe('weapon state', () => {
     expect(state.drawn).toBeNull();
   });
 
-  it('cycles holstered, crowbar, pistol, shotgun, holstered', () => {
+  it('cycles through every weapon in the order of the keys, then holsters', () => {
     const state = createWeaponState();
     const seen: Array<string | null> = [];
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i <= WEAPON_ORDER.length; i += 1) {
       cycleWeapon(state);
       seen.push(state.drawn);
     }
-    expect(seen).toEqual(['crowbar', 'pistol', 'shotgun', null]);
+    expect(seen).toEqual([...WEAPON_ORDER, null]);
+    expect(new Set(WEAPON_ORDER)).toEqual(new Set(Object.keys(WEAPONS)));
+  });
+
+  it('are named in letters alone, or a hit on another player is dropped on the way', () => {
+    for (const kind of WEAPON_ORDER) expect(kind).toMatch(/^[a-z]{1,12}$/);
+  });
+
+  it('looks through a scope only with a gun that has one, and not with the next weapon', () => {
+    const state = createWeaponState();
+    expect(toggleScope(state)).toBe(false);
+    selectWeapon(state, 'rifle');
+    expect(toggleScope(state)).toBe(false);
+    selectWeapon(state, 'sniper');
+    expect(toggleScope(state)).toBe(true);
+    expect(state.scoped).toBe(true);
+    selectWeapon(state, 'pistol');
+    expect(state.scoped).toBe(false);
   });
 
   it('does nothing holstered, and fires a held trigger at the cooldown rate', () => {

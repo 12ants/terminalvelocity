@@ -2,7 +2,7 @@ import { act, fireEvent, render as renderPage, screen, waitFor, within } from '@
 import type { CombatReading } from '@/game/combat/combatSystem';
 import type { FuelReading } from '@/game/vehicles/fuel';
 import type { CombatSound } from '@/game/audio/combatSounds';
-import { newGameInventory, type Inventory } from '@/game/inventory/inventory';
+import { INVENTORY_SLOTS, newGameInventory, type Inventory } from '@/game/inventory/inventory';
 import { INVENTORY_SAVE_STORAGE_KEY, loadInventory, saveInventory } from '@/game/inventory/inventorySave';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App';
@@ -140,6 +140,7 @@ const runtime = {
   addLookDelta: vi.fn(),
   selectWeapon: vi.fn(),
   cycleWeapon: vi.fn(),
+  toggleScope: vi.fn(),
   setTrigger: vi.fn(),
   setEnemies: vi.fn(),
   toggleHeadlights: vi.fn(),
@@ -148,6 +149,10 @@ const runtime = {
   getMultiplayerPeers: vi.fn(() => []),
   useItem: vi.fn(),
   dropItem: vi.fn(),
+  storeItem: vi.fn(),
+  takeStored: vi.fn(),
+  makeRecipe: vi.fn(),
+  leaveCabinStation: vi.fn(),
   toggleBlobForm: vi.fn(),
   setBlobPointer: vi.fn(),
   releaseBlobPointer: vi.fn(),
@@ -805,6 +810,7 @@ describe('App', () => {
       stamina: { max: 200, collected: [7], ...scope },
       places: { origin: scope.origin, places: {} },
       inventory: [{ item: 'crowbar', count: 1 }, ...Array(11).fill(null)],
+      rvStore: Array(24).fill(null),
     };
     writeSaveSlot(localStorage, scope, 0, saved);
     showTitle();
@@ -906,7 +912,7 @@ describe('App', () => {
   });
 
   it('opens every button there is under the menu button, in place of the ones on screen', () => {
-    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ quickMenu: ['radio'], revision: 3 }));
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ quickMenu: ['radio'], revision: 4 }));
     render(<App />);
     showWorld();
     act(() => { captured.onMode?.('foot'); });
@@ -1632,7 +1638,7 @@ describe('App', () => {
     }
     const quick = () => within(screen.getByRole('group', { name: 'Quick menu' }));
     // Nothing to light on foot.
-    expect(quick().getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Inspect world']);
+    expect(quick().getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Objectives', 'Inspect world']);
     fireEvent.click(quick().getByRole('button', { name: 'Inspect world' }));
     expect(runtime.setInspectorEnabled).toHaveBeenLastCalledWith(true);
     act(() => { captured.onMode?.('vehicle'); });
@@ -1640,22 +1646,22 @@ describe('App', () => {
     expect(runtime.toggleHeadlights).toHaveBeenCalledTimes(1);
 
     fireEvent(window, new Event('pagehide'));
-    expect(loadUserSettings(localStorage).quickMenu).toEqual(['inspect', 'headlights']);
+    expect(loadUserSettings(localStorage).quickMenu).toEqual(['objectives', 'inspect', 'headlights']);
   });
 
   it('starts the runtime from the saved inventory, and saves what it reports', () => {
     vi.useFakeTimers();
     try {
-      const saved: Inventory = [{ item: 'crowbar', count: 1 }, { item: 'pistol', count: 1 }, ...Array(10).fill(null)];
+      const saved: Inventory = [{ item: 'crowbar', count: 1 }, { item: 'pistol', count: 1 }, ...Array(INVENTORY_SLOTS - 2).fill(null)];
       saveInventory(localStorage, saved);
       render(<App />);
       expect(captured.initialInventory).toEqual(saved);
-      const next: Inventory = [{ item: 'crowbar', count: 1 }, null, { item: 'water', count: 1 }, ...Array(9).fill(null)];
+      const next: Inventory = [{ item: 'crowbar', count: 1 }, null, { item: 'water', count: 1 }, ...Array(INVENTORY_SLOTS - 3).fill(null)];
       act(() => { captured.onInventory?.(next); });
       act(() => { vi.advanceTimersByTime(STAMINA_SAVE_INTERVAL_MS); });
       expect(loadInventory(localStorage)).toEqual(next);
       // One inside the interval is flushed when the page goes.
-      const last: Inventory = [null, null, { item: 'water', count: 1 }, ...Array(9).fill(null)];
+      const last: Inventory = [null, null, { item: 'water', count: 1 }, ...Array(INVENTORY_SLOTS - 3).fill(null)];
       act(() => { captured.onInventory?.(last); });
       act(() => { window.dispatchEvent(new Event('pagehide')); });
       expect(loadInventory(localStorage)).toEqual(last);
@@ -1667,7 +1673,7 @@ describe('App', () => {
   it('erases a carried inventory on NEW GAME, even with nothing else saved', () => {
     // Only the inventory: a player who started from the map, searched a station and came
     // back has no story or stamina for the start screen to see.
-    saveInventory(localStorage, [{ item: 'crowbar', count: 1 }, { item: 'pistol', count: 1 }, ...Array(10).fill(null)]);
+    saveInventory(localStorage, [{ item: 'crowbar', count: 1 }, { item: 'pistol', count: 1 }, ...Array(INVENTORY_SLOTS - 2).fill(null)]);
     showTitle();
     render(<App />);
     startNewGame();
@@ -1714,7 +1720,7 @@ describe('App', () => {
     expect(runtime.setTrigger).not.toHaveBeenCalledWith(true);
   });
 
-  it('draws weapons with 1, 2 and 3 on foot only, and switches enemies with K', () => {
+  it('draws a weapon with each of 1 to 8 on foot only, and switches enemies with K', () => {
     render(<App />);
     expect(runtime.setEnemies).toHaveBeenLastCalledWith(false);
     act(() => { captured.onMode?.('bus'); });
@@ -1723,17 +1729,32 @@ describe('App', () => {
     act(() => { captured.onMode?.('foot'); });
     fireEvent.keyDown(window, { key: '1' });
     fireEvent.keyDown(window, { key: '3' });
-    expect(runtime.selectWeapon.mock.calls).toEqual([['crowbar'], ['shotgun']]);
+    fireEvent.keyDown(window, { key: '5' });
+    fireEvent.keyDown(window, { key: '8' });
+    fireEvent.keyDown(window, { key: '9' });
+    expect(runtime.selectWeapon.mock.calls).toEqual([['crowbar'], ['shotgun'], ['sniper'], ['chainsaw']]);
     fireEvent.keyDown(window, { key: 'k' });
     expect(runtime.setEnemies).toHaveBeenLastCalledWith(true);
     fireEvent.keyDown(window, { key: 'k' });
     expect(runtime.setEnemies).toHaveBeenLastCalledWith(false);
   });
 
+  it('looks through the scope with Q or the right button, on foot only', () => {
+    render(<App />);
+    act(() => { captured.onMode?.('vehicle'); });
+    fireEvent.keyDown(window, { key: 'q' });
+    expect(runtime.toggleScope).not.toHaveBeenCalled();
+    act(() => { captured.onMode?.('foot'); });
+    fireEvent.keyDown(window, { key: 'q' });
+    expect(runtime.toggleScope).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(screen.getByTestId('three-world'), { pointerId: 5, button: 2, clientX: 100, clientY: 100 });
+    expect(runtime.toggleScope).toHaveBeenCalledTimes(2);
+  });
+
   it('shows health and the weapon only while there is a fight', () => {
     render(<App />);
     const reading: CombatReading = {
-      weapon: null, hp: 100, maxHp: 100, enemiesOn: false, enemies: 0, kills: 0, destroyed: 0, ammo: null,
+      weapon: null, hp: 100, maxHp: 100, enemiesOn: false, enemies: 0, kills: 0, destroyed: 0, ammo: null, scoped: false,
     };
     act(() => { captured.onCombat?.(reading); });
     expect(screen.queryByRole('meter', { name: 'Health' })).toBeNull();
@@ -1929,6 +1950,9 @@ describe('App', () => {
     fireEvent.keyDown(window, { key: 'Enter' });
     act(() => { captured.onDriverDialogue?.(false); });
 
+    // Its button is on screen from the first, with how many are still open.
+    expect(within(screen.getByRole('group', { name: 'Quick menu' })).getByRole('button', { name: 'Objectives, 1 open' })).toHaveTextContent('1');
+
     // The finder is on from the driver's word; off and on again from the list.
     fireEvent.keyDown(window, { key: 'h' });
     fireEvent.click(screen.getByRole('button', { name: /^Stop showing the way/ }));
@@ -1941,6 +1965,7 @@ describe('App', () => {
     expect(document.querySelector('.hud-gps')).toBeNull();
     act(() => { captured.onGpsFound?.(); });
     const device = screen.getByRole('button', { name: 'Open GPS' });
+    expect(screen.getByRole('button', { name: 'Objectives' })).toHaveTextContent('');
     expect(runtime.setGps).toHaveBeenLastCalledWith(device);
     expect(runtime.setGpsPickupAvailable).toHaveBeenLastCalledWith(false);
     expect(screen.queryByRole('group', { name: 'Looking for' })).not.toBeInTheDocument();
@@ -2038,7 +2063,7 @@ describe('App', () => {
 
     it('opens a small menu of its own from its button on the screen, which plays the station picked', () => {
       sessionStorage.clear();
-      localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ quickMenu: ['radio'], revision: 2 }));
+      localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ quickMenu: ['radio'], revision: 4 }));
       localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place: { lng: 18.07, lat: 59.32 }, timeOfDay: 12 }));
       render(<App />);
       const button = within(screen.getByRole('group', { name: 'Quick menu' })).getByRole('button', { name: 'Radio' });

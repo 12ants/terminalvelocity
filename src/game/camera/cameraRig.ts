@@ -62,7 +62,7 @@ export const INTERIOR_RIG: CameraRig = {
 };
 
 /**
- * Walking the Winnebago's cabin (winnebagoCabin.ts). The cabin is 2.4m across, so a boom
+ * Walking the RV's cabin (rvCabin.ts). The cabin is 2.5m across, so a boom
  * of any use is outside it, and the vehicle is drawn cut away while it is walked
  * (setCamperCutaway). Higher than the bus's rig for that reason: looking down into the
  * opened cabin over its furniture, where the bus's looks along an aisle from inside.
@@ -108,10 +108,10 @@ export const GTA_VEHICLE_RIGS: Record<GtaVehicleKind, CameraRig> = {
   },
   // Twice a car's length and three metres tall, with its origin on the cabin floor:
   // further back, and aimed at the middle of the coachwork rather than at its skirts.
-  winnebago: {
+  rv: {
     ...VEHICLE_RIG,
-    targetUp: 1.3, chaseBack: 20, chaseUp: 9,
-    cinematicBack: 26, cinematicSide: 11, cinematicUp: 6,
+    targetUp: 1.3, chaseBack: 21, chaseUp: 9,
+    cinematicBack: 27, cinematicSide: 11, cinematicUp: 6,
   },
   // The ambient parked cars are ordinary saloons.
   traffic: {
@@ -173,10 +173,10 @@ export interface CameraSubjectInput {
   trainHeading?: number;
   /**
    * The spawned vehicle the player is in, if any: which kind and its heading. `cabinHeading`
-   * is set while the player is on foot inside it (the Winnebago's cabin), and is the way
-   * they face in the world. `boatLength` is a boat's, metres.
+   * is set while the player is on foot inside it (the RV's cabin), and is the way
+   * they face in the world; `onRoof` when they are up on it, in the open. `boatLength` is a boat's, metres.
    */
-  vehicle?: { kind: GtaVehicleKind; heading: number; cabinHeading?: number | null; boatLength?: number } | null;
+  vehicle?: { kind: GtaVehicleKind; heading: number; cabinHeading?: number | null; onRoof?: boolean; boatLength?: number } | null;
 }
 
 interface CameraSubject {
@@ -241,7 +241,7 @@ export function resolveCameraSubject(input: CameraSubjectInput): CameraSubject {
       // Walking its cabin, the camera is in there with the walker, as it is aboard the bus.
       // Not in the mode that frames a ride from outside, for the same reason as there.
       if (input.vehicle && input.vehicle.cabinHeading != null && input.cameraMode !== EXTERIOR_MODE) {
-        return { kind: 'person', heading: input.vehicle.cabinHeading, rig: CAMPER_CABIN_RIG };
+        return { kind: 'person', heading: input.vehicle.cabinHeading, rig: input.vehicle.onRoof ? FOOT_RIG : CAMPER_CABIN_RIG };
       }
       if (input.vehicle) {
         return { kind: 'vehicle', heading: input.vehicle.heading, rig: input.vehicle.boatLength ? boatRigFor(input.vehicle.boatLength) : GTA_VEHICLE_RIGS[input.vehicle.kind] };

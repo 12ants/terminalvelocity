@@ -10,7 +10,7 @@
  * recompiles anything.
  */
 
-export type ColorGradeName = 'neutral' | 'filmic' | 'tealOrange' | 'nordic' | 'noir' | 'bleach';
+export type ColorGradeName = 'neutral' | 'illustrated' | 'filmic' | 'tealOrange' | 'nordic' | 'noir' | 'bleach';
 
 export interface PostEffects {
   grade: ColorGradeName;
@@ -20,10 +20,13 @@ export interface PostEffects {
   filmGrain: boolean;
   /** Red and blue pulled apart toward the frame's edges, as a cheap lens does. */
   chromaticAberration: boolean;
-  /** How strong each of the three is while it is on, 1 as it was made. */
+  /** Soft charcoal ink edges along high-contrast silhouettes and creases. */
+  outlines: boolean;
+  /** How strong each of the four is while it is on, 1 as it was made. */
   bloomStrength: number;
   filmGrainStrength: number;
   chromaticAberrationStrength: number;
+  outlinesStrength: number;
   /** The player's own, on top of whichever grade: 1 leaves the picture alone. */
   brightness: number;
   contrast: number;
@@ -35,6 +38,7 @@ export const POST_EFFECT_BOUNDS = {
   bloomStrength: { min: 0, max: 5, step: 0.05 },
   filmGrainStrength: { min: 0, max: 5, step: 0.05 },
   chromaticAberrationStrength: { min: 0, max: 5, step: 0.05 },
+  outlinesStrength: { min: 0, max: 3, step: 0.05 },
   brightness: { min: 0.2, max: 3, step: 0.05 },
   contrast: { min: 0.3, max: 2.5, step: 0.05 },
   saturation: { min: 0, max: 4, step: 0.05 },
@@ -42,11 +46,12 @@ export const POST_EFFECT_BOUNDS = {
 
 /** The three effects are on by default since 2026-12-25, the grade still neutral. */
 export const DEFAULT_POST_EFFECTS: Readonly<PostEffects> = {
-  grade: 'neutral', bloom: true, filmGrain: true, chromaticAberration: true,
-  bloomStrength: 1, filmGrainStrength: 1, chromaticAberrationStrength: 1, brightness: 1, contrast: 1, saturation: 1,
+  grade: 'neutral', bloom: true, filmGrain: true, chromaticAberration: true, outlines: false,
+  bloomStrength: 1, filmGrainStrength: 1, chromaticAberrationStrength: 1, outlinesStrength: 1,
+  brightness: 1, contrast: 1, saturation: 1,
 };
 
-export const COLOR_GRADE_NAMES: readonly ColorGradeName[] = ['neutral', 'filmic', 'tealOrange', 'nordic', 'noir', 'bleach'];
+export const COLOR_GRADE_NAMES: readonly ColorGradeName[] = ['neutral', 'illustrated', 'filmic', 'tealOrange', 'nordic', 'noir', 'bleach'];
 
 type Rgb = readonly [number, number, number];
 
@@ -77,6 +82,11 @@ export const COLOR_GRADES: Readonly<Record<ColorGradeName, Readonly<ColorGrade>>
   neutral: {
     exposure: 1, whiteBalance: IDENTITY, saturation: 1, contrast: 1, shadowTint: IDENTITY, highlightTint: IDENTITY,
   },
+  // Clean warm-highlight / cool-slate-shadow contrast, tuned for the faceted low-poly look.
+  illustrated: {
+    exposure: 1.03, whiteBalance: [1.01, 1.0, 0.99], saturation: 1.1, contrast: 1.08,
+    shadowTint: [0.93, 0.97, 1.07], highlightTint: [1.05, 1.01, 0.93],
+  },
   filmic: {
     exposure: 1.02, whiteBalance: [1.03, 1, 0.96], saturation: 1.08, contrast: 1.12,
     shadowTint: [0.98, 0.99, 1.03], highlightTint: [1.03, 1.01, 0.96],
@@ -101,7 +111,7 @@ export const COLOR_GRADES: Readonly<Record<ColorGradeName, Readonly<ColorGrade>>
 /** Whether anything is on: with nothing, no pass runs at all and the frame is drawn
  * straight to the screen as before, tone mapped in each material's own shader. */
 export function postEffectsActive(effects: PostEffects): boolean {
-  return isGraded(effects) || effects.bloom || effects.filmGrain || effects.chromaticAberration;
+  return isGraded(effects) || effects.bloom || effects.filmGrain || effects.chromaticAberration || effects.outlines;
 }
 
 /** Whether the grade does anything at all, the player's own part of it included. */
@@ -122,7 +132,7 @@ export function clampedOr(value: unknown, { min, max }: { min: number; max: numb
 export function normalizePostEffects(raw: unknown): PostEffects {
   if (typeof raw !== 'object' || raw === null) return { ...DEFAULT_POST_EFFECTS };
   const input = raw as Record<string, unknown>;
-  const flag = (key: 'bloom' | 'filmGrain' | 'chromaticAberration'): boolean =>
+  const flag = (key: 'bloom' | 'filmGrain' | 'chromaticAberration' | 'outlines'): boolean =>
     typeof input[key] === 'boolean' ? input[key] : DEFAULT_POST_EFFECTS[key];
   const dial = (key: keyof typeof POST_EFFECT_BOUNDS): number => clampedOr(input[key], POST_EFFECT_BOUNDS[key], DEFAULT_POST_EFFECTS[key]);
   return {
@@ -130,9 +140,11 @@ export function normalizePostEffects(raw: unknown): PostEffects {
     bloom: flag('bloom'),
     filmGrain: flag('filmGrain'),
     chromaticAberration: flag('chromaticAberration'),
+    outlines: flag('outlines'),
     bloomStrength: dial('bloomStrength'),
     filmGrainStrength: dial('filmGrainStrength'),
     chromaticAberrationStrength: dial('chromaticAberrationStrength'),
+    outlinesStrength: dial('outlinesStrength'),
     brightness: dial('brightness'),
     contrast: dial('contrast'),
     saturation: dial('saturation'),
