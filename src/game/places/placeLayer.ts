@@ -24,9 +24,6 @@ import type { PlaceMemory } from './placeSave';
  * near buildings' distance a low shop is under the fog in all but the clearest light. */
 const BUILD_REACH = 420;
 const RELEASE_REACH = 500;
-/** The fittings inside are drawn within this, seen through the windows; past it the
- * windows are dark, which at that distance they would look anyway. */
-const INSIDE_REACH = 80;
 /** Walls and fittings are solid within this, and stop being past the release. */
 const SOLID_REACH = 160;
 const SOLID_RELEASE = 200;
@@ -347,7 +344,7 @@ export function createPlaceLayer(
         if (distance < SOLID_REACH) addBodies(entry);
         else if (distance > SOLID_RELEASE) removeBodies(entry);
         syncDoorBodies(entry, state);
-        entry.model.inside.visible = distance < INSIDE_REACH;
+        entry.model.setDetail(distance);
         const open = doorOpenness(state, t);
         for (const leaf of entry.model.leaves) leaf.object.position.x = leaf.closedX + leaf.slide * open;
         if (distance < LIGHT_REACH && (state.power || !entry.dark)) {

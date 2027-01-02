@@ -29,6 +29,7 @@ import type {
 import { normalizeBuildingAppearance } from '@/world/normalizeAppearance';
 import { withoutHousesUnderStreets } from '@/world/roads/townBridges';
 import { regionAt, type Region } from '@/world/region';
+import { isPyramidPoi, shapePyramids } from '@/world/buildings/pyramids';
 import { guessHeights } from '@/world/buildings/guessedHeights';
 import { dropOverlappingBuildings, dropOverlappingBuildingsJob } from '@/world/buildings/buildingDuplicates';
 import { settleBuildingParts, settleBuildingPartsJob } from '@/world/buildings/buildingParts';
@@ -329,6 +330,10 @@ function markInnerWaterEdges(water: WorldData['water']): void {
   }));
 }
 
+/** What a building's height is held to, metres: over Burj Khalifa, and under a height typed in
+ * centimetres. */
+const TALLEST_BUILDING = 850;
+
 /**
  * OpenMapTiles omits `building=church` from the `building` layer, carrying it only as a
  * `place_of_worship` point in `poi`. Tagging the containing footprint lets roofShape.ts
@@ -450,6 +455,8 @@ interface NormalizeAccumulator {
   heights: WorldHeightTag[];
   seen: Set<string>;
   seenPois: Set<string>;
+  /** Where a sight with pyramid in its name stands (buildings/pyramids.ts). */
+  pyramids: LocalPoint[];
   footprints: Set<string>;
   placedBuildings: Map<string, PlacedBuilding[]>;
   /** Each landuse feature's copies, one a tile it is in, by the feature: joined once every
@@ -463,7 +470,7 @@ function createAccumulator(features: readonly MapLibreFeature[]): NormalizeAccum
   return {
     tiles,
     roads: [], buildings: [], water: [], waterways: [], parks: [], labels: [], names: [], districts: [], objects: [], railways: [], plazas: [], heights: [],
-    seen: new Set(), seenPois: new Set(), footprints: new Set(), placedBuildings: new Map(),
+    seen: new Set(), seenPois: new Set(), pyramids: [], footprints: new Set(), placedBuildings: new Map(),
     landusePieces: new Map(),
   };
 }
@@ -513,7 +520,7 @@ function finishAccumulator(
   region: Region,
   whole: WorldData['buildings'] = dropOverlappingBuildings(settleBuildingParts(acc.buildings), region),
 ): Omit<WorldData, 'source'> {
-  const buildings = withoutHousesUnderStreets(whole, acc.roads);
+  const buildings = shapePyramids(withoutHousesUnderStreets(whole, acc.roads), acc.pyramids);
   markInnerWaterEdges(acc.water);
   annotateWorshipBuildings(buildings, acc.objects);
   // Railway station labels drive train stops and timetables: keep every mapped station
@@ -686,7 +693,7 @@ function absorbFeature(acc: NormalizeAccumulator, feature: MapLibreFeature, inde
   } else if (feature.layer === 'building' && (feature.geometry.type === 'Polygon' || feature.geometry.type === 'MultiPolygon')) {
     const polygons = feature.geometry.type === 'Polygon' ? [feature.geometry.coordinates] : feature.geometry.coordinates;
     const value = Number(props.height ?? props.render_height ?? 12);
-    const height = Number.isFinite(value) ? Math.max(3, Math.min(value, 350)) : 12;
+    const height = Number.isFinite(value) ? Math.max(3, Math.min(value, TALLEST_BUILDING)) : 12;
     const rawMinHeight = Number(props.min_height ?? props.render_min_height);
     const minHeight = Number.isFinite(rawMinHeight) && rawMinHeight > 0 && rawMinHeight < height - 0.5
       ? rawMinHeight
@@ -794,6 +801,7 @@ function absorbFeature(acc: NormalizeAccumulator, feature: MapLibreFeature, inde
         acc.objects.push({ id: `${id}:${outdoorKind}`, kind: outdoorKind, point, properties: props });
       }
     }
+    if (isPyramidPoi(props)) acc.pyramids.push(point);
     if (typeof props.name === 'string') {
       const label: WorldLabel = { id, text: props.name, category: 'POI', detail: String(props.class ?? props.subclass ?? 'place'), point };
       acc.labels.push(label);

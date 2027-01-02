@@ -120,6 +120,18 @@ describe('the runs in view', () => {
     });
   }
 
+  it('never asks for more corners to be uploaded than there are, its last run half full', () => {
+    const mesh = strip(true);
+    const corners = mesh.geometry.index!.count;
+    expect(corners % 48).not.toBe(0);
+    const runs = createViewRuns();
+    const watch = createViewWatch();
+    runs.before([mesh], watch, watch.look(cameraAt(-1_100), 5_000));
+    const { index, drawRange } = mesh.geometry;
+    expect(drawRange.count).toBe(corners);
+    for (const { start, count } of index!.updateRanges) expect(start + count).toBeLessThanOrEqual(index!.array.length);
+  });
+
   it('leaves out what is thinner than a quarter of a pixel, more of it the fewer pixels there are', () => {
     const mesh = strip(false);
     mesh.userData.viewDetail = { size: 0.2 };
