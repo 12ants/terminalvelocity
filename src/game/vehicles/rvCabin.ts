@@ -86,11 +86,17 @@ export const DRIVER_SEAT = { x: 0.72, y: 0.68, z: 3.14 } as const;
 export const LADDER_FOOT = { x: -0.75, z: -2.3 } as const;
 export const HATCH_SIDE = { x: 0, z: -2.3 } as const;
 
+/** The ladder up the tail: the ground behind it, and the boards at its top. */
+export const REAR_LADDER_FOOT = { x: 0.8, z: -5.15 } as const;
+export const REAR_LADDER_TOP = { x: 0.8, z: -3.35 } as const;
+/** How near the foot, over the ground, E means this ladder. */
+export const REAR_LADDER_REACH = 1.3;
+
 /** What can be used in the cabin by standing at it. */
 export type CabinStation = 'storage' | 'cook' | 'craft';
-export type CabinAction = 'exit' | 'sit' | 'television' | 'climbUp' | 'climbDown' | CabinStation | null;
+export type CabinAction = 'exit' | 'sit' | 'television' | 'climbUp' | 'climbDown' | 'climbOff' | CabinStation | null;
 
-const CABIN_SPOTS: readonly { action: Exclude<CabinAction, 'climbDown' | null>; x: number; z: number; reach: number }[] = [
+const CABIN_SPOTS: readonly { action: Exclude<CabinAction, 'climbDown' | 'climbOff' | null>; x: number; z: number; reach: number }[] = [
   { action: 'exit', ...CABIN_DOOR_INSIDE, reach: 0.65 },
   { action: 'sit', ...CABIN_SEAT_STAND, reach: 0.7 },
   { action: 'television', x: -0.38, z: 1.24, reach: 0.5 },
@@ -108,7 +114,10 @@ const HATCH_REACH = 0.7;
  */
 export function cabinAction(occupant: Pick<CabinOccupant, 'position' | 'heading' | 'onRoof'>): CabinAction {
   const { position: { x, z }, heading } = occupant;
-  if (occupant.onRoof) return Math.hypot(x - HATCH_SIDE.x, z - HATCH_SIDE.z) <= HATCH_REACH ? 'climbDown' : null;
+  if (occupant.onRoof) {
+    if (Math.hypot(x - REAR_LADDER_TOP.x, z - REAR_LADDER_TOP.z) <= HATCH_REACH) return 'climbOff';
+    return Math.hypot(x - HATCH_SIDE.x, z - HATCH_SIDE.z) <= HATCH_REACH ? 'climbDown' : null;
+  }
   const ahead = { x: x + Math.sin(heading) * FACING_SHARE, z: z + Math.cos(heading) * FACING_SHARE };
   let best: CabinAction = null;
   let bestDistance = Number.POSITIVE_INFINITY;
@@ -163,6 +172,38 @@ export interface CabinOccupant {
   legs: Leg[];
   leg: number;
   elapsed: number;
+  /** On the ladder up the tail, outside: never drawn cut away. */
+  rear?: boolean;
+}
+
+/** The legs of the ladder up the tail, from the ground at `groundY` to the roof. */
+function rearLegs(groundY: number): Leg[] {
+  const foot = new THREE.Vector3(REAR_LADDER_FOOT.x, groundY, REAR_LADDER_FOOT.z);
+  const head = new THREE.Vector3(REAR_LADDER_FOOT.x, ROOF_Y, REAR_LADDER_FOOT.z);
+  const top = new THREE.Vector3(REAR_LADDER_TOP.x, ROOF_Y, REAR_LADDER_TOP.z);
+  return [{ ...leg(foot, head, false, (ROOF_Y - groundY) / LADDER_PACE), facing: 0 }, leg(head, top, false)];
+}
+
+/** Up the tail from where the walker stands, `start` in the body frame. */
+export function beginRearClimb(start: THREE.Vector3, heading: number): CabinOccupant {
+  const [climb, over] = rearLegs(start.y);
+  return {
+    phase: 'climbing', onRoof: true, rear: true, position: start.clone(), heading, doorTarget: 0, hatchTarget: 0, speed: 0,
+    legs: [leg(start, climb.from, false), climb, over], leg: 0, elapsed: 0,
+  };
+}
+
+/** Down the tail again, to the ground behind at `groundY`. */
+export function beginRearDescent(occupant: CabinOccupant, groundY: number): boolean {
+  if (occupant.phase !== 'walking' || !occupant.onRoof) return false;
+  const [climb, over] = rearLegs(groundY);
+  occupant.legs = [leg(occupant.position, over.to, false), leg(over.to, over.from, false), { ...climb, from: climb.to, to: climb.from }];
+  occupant.phase = 'climbing';
+  occupant.onRoof = false;
+  occupant.rear = true;
+  occupant.leg = 0;
+  occupant.elapsed = 0;
+  return true;
 }
 
 function leg(from: THREE.Vector3, to: THREE.Vector3, step: boolean, seconds?: number): Leg {
@@ -216,6 +257,7 @@ export function beginClimb(occupant: CabinOccupant): boolean {
     ...(up ? [climb, leg(top, beside, false)] : [leg(beside, top, false), climb]),
   ];
   occupant.phase = 'climbing';
+  occupant.rear = false;
   occupant.onRoof = up;
   occupant.hatchTarget = 1;
   occupant.leg = 0;
@@ -231,6 +273,7 @@ export function onLadder(occupant: CabinOccupant): boolean {
 /** Whether the cabin should be drawn cut away: from in it, not from the doorstep, where the
  * door is to be seen to swing, nor from the roof. */
 export function seenCutAway(occupant: CabinOccupant): boolean {
+  if (occupant.rear && occupant.phase === 'climbing') return false;
   return (occupant.phase === 'walking' || occupant.phase === 'climbing') && occupant.position.y < HATCH_OUT_HEIGHT;
 }
 
@@ -284,7 +327,8 @@ export function stepCabinScript(occupant: CabinOccupant, dt: number): void {
     // Left open while someone is on the roof: it is their way back.
     occupant.hatchTarget = occupant.onRoof ? 1 : 0;
     occupant.speed = 0;
-    occupant.phase = occupant.phase === 'steppingOut' ? 'outside' : 'walking';
+    const left = occupant.phase === 'steppingOut' || (occupant.rear && !occupant.onRoof);
+    occupant.phase = left ? 'outside' : 'walking';
   }
 }
 

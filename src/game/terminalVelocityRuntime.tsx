@@ -388,7 +388,7 @@ import { instantiateGtaVehicleScene, type FileVehicleKind } from '@/game/vehicle
 import { lightCamperCabin, setCamperCutaway, showOnTelevision } from '@/game/vehicles/rvModel';
 import {
   beginClimb, beginStepIn, beginStepOut, cabinAction, cabinRotation, CABIN_DOOR_OUTSIDE, CABIN_DOOR_REACH, onLadder,
-  seenCutAway, standingOccupant, stepCabinScript, walkCabin, type CabinAction, type CabinOccupant, type CabinStation,
+  seenCutAway, standingOccupant, beginRearClimb, beginRearDescent, REAR_LADDER_FOOT, REAR_LADDER_REACH, stepCabinScript, walkCabin, type CabinAction, type CabinOccupant, type CabinStation,
 } from '@/game/vehicles/rvCabin';
 import { liveriesOf } from '@/game/vehicles/carPaint';
 import {
@@ -731,6 +731,8 @@ interface RuntimeOptions {
   onHeadlights?: (on: boolean) => void;
   /** Whether autopilot is currently driving or flying the player's vehicle. Fired on change. */
   onAutoDrive?: (active: boolean) => void;
+  /** On foot in an RV, and whether on its roof; null once sat or out. */
+  onAboard?: (aboard: 'cabin' | 'roof' | null) => void;
   /** Whether the opening film is holding, waiting for X or WAKE UP: true once
    * the opening ride has boarded, false from the release on. Fired on change. */
   onOpeningHold: (holding: boolean) => void;
@@ -1044,6 +1046,16 @@ const _curtainSubject = new THREE.Vector3();
 
 /** Where a walker stands to step into a camper's side door, in the world. On the ground
  * plane of the body's origin; callers that need the ground under it ask for it. */
+/** The RV, standing, whose tail ladder the walker is at the foot of. */
+function rearLadderAt(vehicles: readonly GtaVehicle[], feet: THREE.Vector3): GtaVehicle | null {
+  for (const vehicle of vehicles) {
+    if (!vehicle.camper || vehicle.wrecked || vehicle.body.linearVelocity.length() > CAMPER_STAND_SPEED) continue;
+    const foot = new THREE.Vector3(REAR_LADDER_FOOT.x, 0, REAR_LADDER_FOOT.z).applyQuaternion(vehicle.body.quaternion).add(vehicle.body.position);
+    if (Math.hypot(foot.x - feet.x, foot.z - feet.z) <= REAR_LADDER_REACH && Math.abs(foot.y - feet.y) < 2) return vehicle;
+  }
+  return null;
+}
+
 function camperDoorPoint(vehicle: GtaVehicle): THREE.Vector3 {
   return new THREE.Vector3(CABIN_DOOR_OUTSIDE.x, -vehicle.restHeight, CABIN_DOOR_OUTSIDE.z)
     .applyQuaternion(vehicle.body.quaternion).add(vehicle.body.position);
@@ -1058,7 +1070,9 @@ const CABIN_HINTS: Record<Exclude<CabinAction, 'television' | null>, string> = {
   craft: 'E · USE THE WORKBENCH',
   climbUp: 'E · CLIMB TO THE ROOF',
   climbDown: 'E · CLIMB BACK IN',
+  climbOff: 'E · CLIMB DOWN THE LADDER',
 };
+const REAR_LADDER_HINT = 'E · CLIMB THE LADDER';
 
 /** Faster than this, m/s, the driver of a camper stays in the seat: nobody is left at the
  * wheel once they are up, and the cabin is only walked while it stands still. */
@@ -1661,7 +1675,7 @@ function WorldScene({
   setCanvasDpr,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onGpsFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onRvStore' | 'onCabinStation' | 'onFuel' | 'onOpeningReady'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onAboard' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onGpsFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onRvStore' | 'onCabinStation' | 'onFuel' | 'onOpeningReady'>;
   onReady: (api: SceneApi) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCanvasDpr: (dpr: number) => void;
@@ -1998,6 +2012,7 @@ function WorldScene({
   const rvStoreReportedRef = useRef<Inventory | null>(null);
   /** The part of the RV being used, its panel up. */
   const cabinStationRef = useRef<CabinStation | null>(null);
+  const aboardReportedRef = useRef<'cabin' | 'roof' | null>(null);
   const openCabinStation = (station: CabinStation | null) => {
     if (cabinStationRef.current === station) return;
     cabinStationRef.current = station;
@@ -4460,7 +4475,7 @@ function WorldScene({
         const seated = vehicleInteractionRef.current?.state;
         if (seated) {
           if (seated.phase !== 'driving') return;
-          if (riddenVehicle.body.linearVelocity.length() > CAMPER_STAND_SPEED) {
+          if (!autoDriveRef.current && riddenVehicle.body.linearVelocity.length() > CAMPER_STAND_SPEED) {
             exitBlockedUntilRef.current = performance.now() + 2000;
             exitBlockedReasonRef.current = 'STOP FIRST';
             setHint('STOP FIRST');
@@ -4478,7 +4493,15 @@ function WorldScene({
           return;
         }
         openCabinStation(null);
-        if (action === 'climbUp' || action === 'climbDown') {
+        if ((action === 'exit' || action === 'climbOff') && riddenVehicle.body.linearVelocity.length() > CAMPER_STAND_SPEED) {
+          exitBlockedUntilRef.current = performance.now() + 2000; exitBlockedReasonRef.current = 'STOP FIRST';
+          setHint('STOP FIRST');
+        } else if (action === 'climbOff') {
+          const body = riddenVehicle.body;
+          const foot = new THREE.Vector3(REAR_LADDER_FOOT.x, 0, REAR_LADDER_FOOT.z).applyQuaternion(body.quaternion).add(body.position);
+          foot.y = groundHeightAt(foot.x, foot.z, foot.y + 0.5);
+          beginRearDescent(occupant, foot.sub(body.position).applyQuaternion(body.quaternion.clone().invert()).y);
+        } else if (action === 'climbUp' || action === 'climbDown') {
           beginClimb(occupant);
         } else if (action === 'television') {
           televisionOnRef.current = !televisionOnRef.current;
@@ -4624,23 +4647,28 @@ function WorldScene({
         takeSeat(peerRide.owner, peerRide.seat, peerRide.name);
         return;
       }
-      if (spawned && spawned.distance < toCar) {
+      const ladder = rearLadderAt(allGtaVehicles(), person.position);
+      if (ladder || (spawned && spawned.distance < toCar)) {
         const model = boxmanRef.current;
         if (!model) { setHint('CHARACTER LOADING'); return; }
-        const body = spawned.vehicle.body;
+        const vehicle = ladder ?? spawned!.vehicle;
+        const body = vehicle.body;
         const inverse = body.quaternion.clone().invert();
         const local = person.position.clone().sub(body.position).applyQuaternion(inverse);
-        if (!spawned.entrance) {
+        if (ladder) {
+          const occupant = beginRearClimb(local, personHeadingRef.current - bodyHeading(body));
+          camperCabinRef.current = { vehicle, occupant, previousPosition: local.clone(), previousRotation: cabinRotation(occupant) };
+        } else if (!spawned!.entrance) {
           // A camper: in through the side door on foot, not straight into a seat.
           const occupant = beginStepIn(local, personHeadingRef.current - bodyHeading(body));
           camperCabinRef.current = {
-            vehicle: spawned.vehicle, occupant, previousPosition: local.clone(), previousRotation: cabinRotation(occupant),
+            vehicle: vehicle, occupant, previousPosition: local.clone(), previousRotation: cabinRotation(occupant),
           };
         } else {
-          const state = createVehicleInteraction(spawned.vehicle.kind, spawned.entrance.seat, spawned.entrance.entrance,
+          const state = createVehicleInteraction(vehicle.kind, spawned!.entrance.seat, spawned!.entrance.entrance,
             local, inverse.clone().multiply(person.quaternion), (clip) => model.duration(clip));
           if (!state) { setHint('VEHICLE ANIMATIONS UNAVAILABLE'); return; }
-          vehicleInteractionRef.current = { vehicle: spawned.vehicle, state, previousPosition: state.localPosition.clone(), previousRotation: state.localRotation.clone() };
+          vehicleInteractionRef.current = { vehicle: vehicle, state, previousPosition: state.localPosition.clone(), previousRotation: state.localRotation.clone() };
         }
         exitBlockedUntilRef.current = 0;
         // Suspension raycasts also see bodies whose contact mask is zero.
@@ -4653,16 +4681,16 @@ function WorldScene({
         insideBusRef.current = false;
         velocityRef.current = 0;
         setHint('GETTING IN…');
-        activeVehicleRef.current = spawned.vehicle;
-        markGtaVehicleEntered(spawned.vehicle);
+        activeVehicleRef.current = vehicle;
+        markGtaVehicleEntered(vehicle);
         // Left in the car if there is no room for it, to be taken another time.
-        if (spawned.vehicle.spareCan && takeItems([{ item: 'gas-can', count: 1 }])) {
-          spareCansTakenRef.current.add(spawned.vehicle.spareCan);
-          spawned.vehicle.spareCan = null;
+        if (vehicle.spareCan && takeItems([{ item: 'gas-can', count: 1 }])) {
+          spareCansTakenRef.current.add(vehicle.spareCan);
+          vehicle.spareCan = null;
           sayRef.current('A gas can on the back seat. Full.');
         }
-        callbacksRef.current.onVehicleKind(spawned.vehicle.kind);
-        callbacksRef.current.onHeadlights?.(spawned.vehicle.headlightsOn);
+        callbacksRef.current.onVehicleKind(vehicle.kind);
+        callbacksRef.current.onHeadlights?.(vehicle.headlightsOn);
         setMode('vehicle');
         return;
       }
@@ -6324,7 +6352,7 @@ function WorldScene({
       } else if (mode === 'horse' && horseStateRef.current.mode === 'mounted') {
         next = createAutoDrive('ground', path, { y: horseStateRef.current.y }, { cruise: GAIT_SPEED_MPS.canter, signalStops, reverses: false });
       } else if (mode === 'vehicle' && activeVehicleRef.current && !activeVehicleRef.current.wrecked
-        && vehicleInteractionRef.current?.state.phase === 'driving') {
+        && (vehicleInteractionRef.current?.state.phase === 'driving' || camperCabinRef.current?.vehicle === activeVehicleRef.current)) {
         const vehicle = activeVehicleRef.current;
         const handling = GTA_VEHICLES[vehicle.kind].handling;
         if (handling === 'helicopter') {
@@ -7855,13 +7883,17 @@ function WorldScene({
         carryDrivenBody(personBody, person, previousPersonPointRef.current, dt);
       }
 
-      const ridden = control.mode === 'vehicle' && control.cameraMode !== 'freecam' && vehicleInteractionRef.current?.state.phase === 'driving' ? activeVehicleRef.current : null;
+      const seated = vehicleInteractionRef.current?.state.phase === 'driving';
+      // An RV on auto drive goes on with its seat empty and its owner in the back or on top.
+      const unmanned = !seated && !!autoDriveRef.current && camperCabinRef.current?.vehicle === activeVehicleRef.current;
+      const ridden = control.mode === 'vehicle' && control.cameraMode !== 'freecam' && (seated || unmanned) ? activeVehicleRef.current : null;
       let riddenControls: GtaVehicleControls | null = null;
       if (ridden) {
         if (ridden.wrecked) {
           clearAutoDrive();
         } else if (autoDriveRef.current) {
-          if (hasAutoDriveOverride(input)) {
+          // The same keys walk the cabin, so only a driver's hands take over.
+          if (seated && hasAutoDriveOverride(input)) {
             clearAutoDrive();
           } else {
             const tickTime = state.clock.elapsedTime - (fixedStepsThisFrame.steps - 1 - fixedStep) * dt;
@@ -7895,8 +7927,8 @@ function WorldScene({
             }
           }
         }
-        if (!riddenControls) riddenControls = gtaControls(input, ridden.kind);
-        if (!ridden.wrecked && !ridden.boat?.model.oars) {
+        if (!riddenControls && seated) riddenControls = gtaControls(input, ridden.kind);
+        if (riddenControls && !ridden.wrecked && !ridden.boat?.model.oars) {
           const before = ridden.fuel;
           ridden.fuel = burnFuel(ridden.kind, before, riddenControls, dt);
           if (ridden.fuel <= 0) {
@@ -7945,7 +7977,10 @@ function WorldScene({
           );
         }
         control.incomingHits.length = 0;
-        const standing = onFoot && !insideBusRef.current && !vehicleInteractionRef.current && !camperCabinRef.current;
+        const aboard = camperCabinRef.current;
+        const onDeck = !!aboard && !vehicleInteractionRef.current && aboard.occupant.onRoof && aboard.occupant.phase === 'walking';
+        const deckYaw = onDeck ? wrapAngle(bodyHeading(aboard.vehicle.body) + aboard.occupant.heading) : 0;
+        const standing = onDeck || (onFoot && !insideBusRef.current && !vehicleInteractionRef.current && !aboard);
         const mounted = control.mode === 'horse' && horseStateRef.current.mode === 'mounted';
         const riderAims = mounted && control.cameraMode !== 'freecam';
         // Firing holds the view where it is aimed, as dragging it does.
@@ -7955,14 +7990,15 @@ function WorldScene({
           dt,
           position: standing ? person.position : playerBody(control.mode, bus).position,
           // A rider aims where the view looks, whichever way the horse is going.
-          aimYaw: mounted ? wrapAngle(horseStateRef.current.heading + lookRef.current.yaw) : personHeadingRef.current,
+          aimYaw: mounted ? wrapAngle(horseStateRef.current.heading + lookRef.current.yaw) : onDeck ? deckYaw : personHeadingRef.current,
           mounted,
-          viewYaw: wrapAngle((mounted ? horseStateRef.current.heading : personHeadingRef.current) + lookRef.current.yaw),
+          viewYaw: wrapAngle((mounted ? horseStateRef.current.heading : onDeck ? deckYaw : personHeadingRef.current) + lookRef.current.yaw),
           aimPitch: aimPitchFromLook(lookRef.current.pitchDeg),
-          walkerBody: personBody,
+          // On the roof it is the RV that shots must not stop at.
+          walkerBody: onDeck ? aboard.vehicle.body : personBody,
           onFoot: standing || mounted,
           armed: riderAims
-            || (standing && walkerCanFight(control.cameraMode, ball.active, personSwimRef.current.swimming, motion.climbing, approaching || scriptHolds)),
+            || onDeck || (standing && walkerCanFight(control.cameraMode, ball.active, personSwimRef.current.swimming, motion.climbing, approaching || scriptHolds)),
           trigger: control.trigger || input.attack,
           enemiesOn: control.enemies,
           night: nightFactorRef.current,
@@ -8550,7 +8586,11 @@ function WorldScene({
         // The same choice E makes: whichever is nearest.
         const spawned = nearestGtaVehicleInReach(allGtaVehicles(), person.position);
         const peerRide = nearestPeerSeatRef.current();
-        if (peerRide && peerRide.distance < Math.min(spawned?.distance ?? Number.POSITIVE_INFINITY, carSpawnedRef.current ? toCar : Number.POSITIVE_INFINITY)) {
+        const ladder = rearLadderAt(allGtaVehicles(), person.position);
+        if (ladder) {
+          setHintRef.current(REAR_LADDER_HINT);
+          enterTarget = null;
+        } else if (peerRide && peerRide.distance < Math.min(spawned?.distance ?? Number.POSITIVE_INFINITY, carSpawnedRef.current ? toCar : Number.POSITIVE_INFINITY)) {
           setHintRef.current(`E · RIDE WITH ${peerRide.name.toUpperCase()}`);
           _peerSeatAnchor.position.set(peerRide.x, peerRide.y, peerRide.z);
           enterTarget = { object: _peerSeatAnchor, label: 'RIDE', lift: ENTER_BUTTON_LIFT.car };
@@ -8865,7 +8905,14 @@ function WorldScene({
       }
       // In the free camera too: his arm is still held out, and would be aiming nothing.
       const riding = control.mode === 'horse' && horseStateRef.current.mode === 'mounted';
-      const showWeapon = riding || control.mode === 'foot' && !control.seat && !insideBusRef.current && !vehicleInteractionRef.current
+      const deck = camperCabinRef.current;
+      const onDeckNow = !!deck && !vehicleInteractionRef.current && deck.occupant.onRoof && deck.occupant.phase === 'walking';
+      const aboardNow = !deck || vehicleInteractionRef.current ? null : onDeckNow ? 'roof' as const : 'cabin' as const;
+      if (aboardReportedRef.current !== aboardNow) {
+        aboardReportedRef.current = aboardNow;
+        callbacksRef.current.onAboard?.(aboardNow);
+      }
+      const showWeapon = riding || onDeckNow || control.mode === 'foot' && !control.seat && !insideBusRef.current && !vehicleInteractionRef.current
         && !camperCabinRef.current
         && walkerCanFight(control.cameraMode, ballRef.current.active, personSwimRef.current.swimming, boxmanMotionRef.current.climbing, !!riderRef.current.squaring);
       combat.draw(simTicksRef.current * SIMULATION.fixedDt, showWeapon, state.camera);
@@ -9824,7 +9871,7 @@ function TerminalVelocityScene({
   onReady,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onGpsFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onRvStore' | 'onCabinStation' | 'onFuel' | 'onOpeningReady'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onAboard' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onGpsFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onRvStore' | 'onCabinStation' | 'onFuel' | 'onOpeningReady'>;
   onReady: (api: SceneApi) => void;
 }) {
   const [shadowsEnabled, setShadowsEnabled] = useState(true);
@@ -9879,7 +9926,7 @@ function TerminalVelocityScene({
 
 export function createTerminalVelocityRuntime({
   host, onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
-  onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onWakeUpKey, onPhoneFound, onGpsFound, onInspection, onCombat, onCombatSound, onRainSound,
+  onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onAboard, onOpeningHold, onWakeUpKey, onPhoneFound, onGpsFound, onInspection, onCombat, onCombatSound, onRainSound,
   onPlaceMemory, onInventory, onRvStore, onCabinStation, onFuel, onOpeningReady, initialStamina, initialPlaces, initialInventory, initialRvStore, startPlace,
   onMultiplayer, onChat,
 }: RuntimeOptions): TerminalVelocityRuntime {
@@ -9952,7 +9999,7 @@ export function createTerminalVelocityRuntime({
   // pill's first line, and onStamina would at the first frame.
   const callbacks = {
     onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
-    onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onWakeUpKey, onPhoneFound, onGpsFound, onInspection, onCombat, onCombatSound, onRainSound,
+    onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onAboard, onOpeningHold, onWakeUpKey, onPhoneFound, onGpsFound, onInspection, onCombat, onCombatSound, onRainSound,
     onPlaceMemory, onInventory, onRvStore, onCabinStation, onFuel, onOpeningReady,
   };
   const performanceCaptureStart = createDeferredPerformanceCaptureStart();
